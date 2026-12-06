@@ -31,6 +31,10 @@ targets:
     sources:
       - path: App
       - path: Core
+      - path: Shaders
+      - path: Widgets/WidgetSnapshotReader.swift
+      - path: Support/PrivacyInfo.xcprivacy
+        buildPhase: resources
       - path: Resources
         buildPhase: resources
         type: folder-reference

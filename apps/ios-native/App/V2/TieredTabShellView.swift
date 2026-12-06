@@ -1,0 +1,330 @@
+// ============================================================================
+// TieredTabShellView.swift — iOS 18+/26+ Flagship Navigation Shell.
+// - iOS 26+: Native SwiftUI `TabView` (4 tabs + `Tab(role: .search)`).
+//   NEVER replaces the system Liquid Glass tab bar on iOS 26+.
+// - iOS 18-25: Solid opaque bar + `RefractiveGlass.metal` `layerEffect`
+//   critically-damped spring lens (`dampingFraction: 1.0`, `bounce = 0`),
+//   honoring `accessibilityReduceMotion` and `accessibilityReduceTransparency`.
+// ============================================================================
+
+import SwiftUI
+
+public enum AtharShellTab: String, CaseIterable, Hashable, Sendable {
+    case today
+    case mushaf
+    case athkar
+    case tools
+    case search
+
+    public static let primaryTabs: [AtharShellTab] = [.today, .mushaf, .athkar, .tools]
+
+    public var title: String {
+        switch self {
+        case .today: return "Today"
+        case .mushaf: return "Mushaf"
+        case .athkar: return "Athkar"
+        case .tools: return "Tools"
+        case .search: return "Search"
+        }
+    }
+
+    public var systemImage: String {
+        switch self {
+        case .today: return "sun.horizon.fill"
+        case .mushaf: return "book.closed.fill"
+        case .athkar: return "hands.sparkles.fill"
+        case .tools: return "safari.fill"
+        case .search: return "magnifyingglass"
+        }
+    }
+}
+
+public struct TieredTabShellView: View {
+    private let core: any CoreAPI
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    @State private var selectedTab: AtharShellTab = .today
+    @State private var searchQuery: String = ""
+    @State private var useArabicIndicDigits: Bool = false
+    @State private var showFavoritesSheet: Bool = false
+    @State private var showSettingsSheet: Bool = false
+    @State private var showLegacySearchSheet: Bool = false
+
+    public init(core: any CoreAPI) {
+        self.core = core
+    }
+
+    private var palette: AtharTheme.Palette {
+        AtharTheme.palette(for: colorScheme)
+    }
+
+    public var body: some View {
+        Group {
+            if #available(iOS 26.0, *) {
+                ios26NativeTabShell
+            } else {
+                ios18RefractiveTabShell
+            }
+        }
+        .sheet(isPresented: $showFavoritesSheet) {
+            FavoritesSheetView(core: core, palette: palette, useArabicIndicDigits: useArabicIndicDigits)
+        }
+        .sheet(isPresented: $showSettingsSheet) {
+            SettingsSheetView(palette: palette, useArabicIndicDigits: $useArabicIndicDigits)
+        }
+    }
+
+    // MARK: - iOS 26+ Native System TabView (Zero Custom Dock)
+
+    @available(iOS 26.0, *)
+    private var ios26NativeTabShell: some View {
+        TabView(selection: $selectedTab) {
+            Tab(AtharShellTab.today.title, systemImage: AtharShellTab.today.systemImage, value: AtharShellTab.today) {
+                tabNavigationContainer(title: "Today") {
+                    TodayPlaceholderView(core: core, palette: palette, useArabicIndicDigits: useArabicIndicDigits)
+                }
+            }
+
+            Tab(AtharShellTab.mushaf.title, systemImage: AtharShellTab.mushaf.systemImage, value: AtharShellTab.mushaf) {
+                tabNavigationContainer(title: "Mushaf") {
+                    MushafPlaceholderView(core: core, palette: palette, useArabicIndicDigits: useArabicIndicDigits)
+                }
+            }
+
+            Tab(AtharShellTab.athkar.title, systemImage: AtharShellTab.athkar.systemImage, value: AtharShellTab.athkar) {
+                tabNavigationContainer(title: "Athkar") {
+                    AthkarPlaceholderView(core: core, palette: palette, useArabicIndicDigits: useArabicIndicDigits)
+                }
+            }
+
+            Tab(AtharShellTab.tools.title, systemImage: AtharShellTab.tools.systemImage, value: AtharShellTab.tools) {
+                tabNavigationContainer(title: "Tools") {
+                    ToolsPlaceholderView(core: core, palette: palette, useArabicIndicDigits: useArabicIndicDigits)
+                }
+            }
+
+            Tab(value: AtharShellTab.search, role: .search) {
+                tabNavigationContainer(title: "Search") {
+                    SearchPlaceholderView(
+                        core: core,
+                        palette: palette,
+                        query: $searchQuery,
+                        useArabicIndicDigits: useArabicIndicDigits
+                    )
+                }
+            }
+        }
+        .tint(palette.goldAccent)
+    }
+
+    // MARK: - iOS 18.0-25.x Metal Refractive Glass Lens Fallback
+
+    private var ios18RefractiveTabShell: some View {
+        ZStack(alignment: .bottom) {
+            Group {
+                switch selectedTab {
+                case .today:
+                    tabNavigationContainer(title: "Today") {
+                        TodayPlaceholderView(core: core, palette: palette, useArabicIndicDigits: useArabicIndicDigits)
+                    }
+                case .mushaf:
+                    tabNavigationContainer(title: "Mushaf") {
+                        MushafPlaceholderView(core: core, palette: palette, useArabicIndicDigits: useArabicIndicDigits)
+                    }
+                case .athkar:
+                    tabNavigationContainer(title: "Athkar") {
+                        AthkarPlaceholderView(core: core, palette: palette, useArabicIndicDigits: useArabicIndicDigits)
+                    }
+                case .tools:
+                    tabNavigationContainer(title: "Tools") {
+                        ToolsPlaceholderView(core: core, palette: palette, useArabicIndicDigits: useArabicIndicDigits)
+                    }
+                case .search:
+                    tabNavigationContainer(title: "Search") {
+                        SearchPlaceholderView(
+                            core: core,
+                            palette: palette,
+                            query: $searchQuery,
+                            useArabicIndicDigits: useArabicIndicDigits
+                        )
+                    }
+                }
+            }
+            .safeAreaInset(edge: .bottom) {
+                Color.clear.frame(height: 80)
+            }
+
+            RefractiveLensTabBar(
+                selectedTab: $selectedTab,
+                palette: palette,
+                reduceMotion: reduceMotion,
+                reduceTransparency: reduceTransparency,
+                onSearchTap: { showLegacySearchSheet = true }
+            )
+            .padding(.horizontal, 16)
+            .padding(.bottom, 10)
+        }
+        .background(palette.canvas.ignoresSafeArea())
+        .sheet(isPresented: $showLegacySearchSheet) {
+            NavigationStack {
+                SearchPlaceholderView(
+                    core: core,
+                    palette: palette,
+                    query: $searchQuery,
+                    useArabicIndicDigits: useArabicIndicDigits
+                )
+                .navigationTitle("Search")
+            }
+        }
+    }
+
+    // MARK: - Top Header (Favorites & Settings live here, never in bottom bar)
+
+    private func tabNavigationContainer<Content: View>(
+        title: String,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        NavigationStack {
+            content()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(palette.canvas.ignoresSafeArea())
+                .navigationTitle(title)
+                .toolbar {
+                    ToolbarItemGroup(placement: .topBarTrailing) {
+                        Button {
+                            showFavoritesSheet = true
+                        } label: {
+                            Image(systemName: "bookmark.fill")
+                                .foregroundStyle(palette.goldAccent)
+                        }
+                        .accessibilityLabel("Favorites")
+
+                        Button {
+                            showSettingsSheet = true
+                        } label: {
+                            Image(systemName: "gearshape.fill")
+                                .foregroundStyle(palette.primaryInk)
+                        }
+                        .accessibilityLabel("Settings")
+                    }
+                }
+        }
+    }
+}
+
+// MARK: - iOS 18-25 Metal Refractive Lens Bar
+
+private struct RefractiveLensTabBar: View {
+    @Binding var selectedTab: AtharShellTab
+    let palette: AtharTheme.Palette
+    let reduceMotion: Bool
+    let reduceTransparency: Bool
+    let onSearchTap: () -> Void
+
+    private let tabs = AtharShellTab.primaryTabs
+
+    private var activeIndex: Int {
+        tabs.firstIndex(of: selectedTab) ?? 0
+    }
+
+    private var springAnimation: Animation? {
+        reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 1.0)
+    }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            GeometryReader { geo in
+                let count = max(tabs.count, 1)
+                let slotWidth = geo.size.width / CGFloat(count)
+                let lensWidth = max(slotWidth - 8, 44)
+                let lensHeight = max(geo.size.height - 8, 40)
+                let centerX = slotWidth * (CGFloat(activeIndex) + 0.5)
+                let centerY = geo.size.height * 0.5
+
+                HStack(spacing: 0) {
+                    ForEach(tabs, id: \.self) { tab in
+                        Button {
+                            withAnimation(springAnimation) {
+                                selectedTab = tab
+                            }
+                        } label: {
+                            VStack(spacing: 3) {
+                                Image(systemName: tab.systemImage)
+                                    .font(.system(size: 16, weight: .semibold))
+                                Text(tab.title)
+                                    .font(.caption2.weight(.semibold))
+                            }
+                            .foregroundStyle(selectedTab == tab ? palette.emeraldAccent : palette.secondaryInk)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .background(palette.surface)
+                .modifier(
+                    RefractiveLensEffectModifier(
+                        enabled: !reduceMotion && !reduceTransparency,
+                        lensCenter: CGPoint(x: centerX, y: centerY),
+                        lensSize: CGSize(width: lensWidth, height: lensHeight),
+                        cornerRadius: lensHeight * 0.5
+                    )
+                )
+                .clipShape(Capsule())
+                .overlay(
+                    Capsule()
+                        .strokeBorder(palette.border, lineWidth: 1)
+                )
+            }
+            .frame(height: 58)
+
+            Button(action: onSearchTap) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(palette.goldAccent)
+                    .frame(width: 56, height: 56)
+                    .background(palette.surface, in: Circle())
+                    .overlay(Circle().strokeBorder(palette.border, lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Search")
+        }
+    }
+}
+
+private struct RefractiveLensEffectModifier: ViewModifier {
+    let enabled: Bool
+    let lensCenter: CGPoint
+    let lensSize: CGSize
+    let cornerRadius: CGFloat
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content.layerEffect(
+                ShaderLibrary.refractiveGlassLens(
+                    .float2(lensCenter),
+                    .float2(lensSize),
+                    .float(cornerRadius),
+                    .float(5.0),
+                    .float(1.06)
+                ),
+                maxSampleOffset: CGSize(width: 12, height: 12)
+            )
+        } else {
+            content
+        }
+    }
+}
+
+#Preview("Deep Forest Emerald") {
+    TieredTabShellView(core: MockCoreAPI())
+        .preferredColorScheme(.dark)
+}
+
+#Preview("Warm Paper") {
+    TieredTabShellView(core: MockCoreAPI())
+        .preferredColorScheme(.light)
+}

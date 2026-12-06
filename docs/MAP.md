@@ -10,11 +10,15 @@ Quick routing map for agents and contributors. Canonical contracts live in [ARCH
 | `crates/core/sql/` | Split SQLite DDLs: `content_schema.sql` (bundled immutable corpus + FTS5) and `user_schema.sql` (private RW state + V2.0 `salah_log`/`exemption_ranges` hooks). | Active (Slice 1.1) |
 | `scripts/build-ios-xcframework.sh` | Reproducible macOS build script for `SadaqaCoreFFI.xcframework` (`aarch64-apple-ios` + `aarch64-apple-ios-sim`), Swift bindings, and embedded `PrivacyInfo.xcprivacy`. | Active (Slice 1.2) |
 | `apps/ios-native/Support/PrivacyInfo.xcprivacy` | Apple Privacy Manifest (Required Reason APIs for file timestamps, boot time, disk space, UserDefaults; zero tracking/data collection). | Active (Slice 1.2) |
+| `apps/ios-native/Core/V2/` | Strictly sync+throws `CoreAPI` protocol, offline `MockCoreAPI`, and `#if canImport(sadaqa_coreFFI)` `RustCoreAPI` adapter (`CoreTypes.swift`, `CoreAPI.swift`, `CoreAPI+FFI.swift`). | Active (Slice 1.3) |
+| `apps/ios-native/App/V2/` | Flagship iOS 18+/26+ shell: Deep Forest Emerald / Warm Paper tokens + `DigitFormatter` (`AtharTheme.swift`) and native iOS 26 `TabView` + iOS 18 Metal fallback (`TieredTabShellView.swift`). | Active (Slice 1.3) |
+| `apps/ios-native/Shaders/` | GPU-lightweight Metal `layerEffect` shader (`RefractiveGlass.metal`) for the iOS 18-25 magnifying refractive glass tab-bar lens fallback. | Active (Slice 1.3) |
+| `apps/ios-native/Widgets/WidgetSnapshotReader.swift` | Pure-`Foundation` App Group (`group.app.sadaqa.shared`) `widget_snapshot.json` reader matching Rust `WidgetSnapshot` field-for-field + `Text(timerInterval:)` helper (zero SQLite/Rust/Adhan). | Active (Slice 1.3) |
 | `packages/core-data/` | Legacy JS canonical reference: `schema.sql`, `engines/*.js`, vendored `adhan@4.4.6`, DB build/verify scripts. | Reference |
 | `packages/design-tokens/` | Design tokens (`tokens.json`, generated CSS/Swift/Kotlin tokens). | Reference |
 | `apps/web-desktop/` | Web PWA + Electron shared frontend (Golden Reference for v2). | Frozen in Slice 1.1 |
 | `apps/electron/` | Electron desktop shell wrapping `apps/web-desktop`. | Frozen in Slice 1.1 |
-| `apps/ios-native/` | Native iOS SwiftUI app (consumes `crates/core` via UniFFI in Slice 1.2+). | Frozen in Slice 1.1 |
+| `apps/ios-native/` | Native iOS SwiftUI app (legacy `SadaqaApp.swift` intact while V2 shell + UniFFI adapters roll out in Slices 1.2-1.4). | Active (Slice 1.3) |
 | `apps/android-native/` | Native Android Compose app. | Frozen in Slice 1.1 |
 | `index.html`, `js/`, `css/`, `sw.js` | Legacy v1 static PWA (do not touch during Phase 1 core work). | Frozen |
 | `tests/parity/fixtures/` | Cross-platform golden parity fixtures (prayer schedules, Qibla bearings). | Shared |
