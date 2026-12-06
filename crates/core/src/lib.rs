@@ -1,0 +1,63 @@
+//! Headless shared Rust core for Sadaqa Jaria.
+//!
+//! Strictly synchronous, FFI-friendly APIs (UniFFI bindings wired in Slice 1.2).
+//! Owns the `content.db` (RO) / `user.db` (RW WAL) split, atomic
+//! `widget_snapshot.json` writes, Batoul Apps Adhan v4.4.6 prayer/sunnah/Qibla
+//! math, offline Umm al-Qura Hijri calendar, and 5-step Arabic FTS5 search.
+
+pub mod hijri;
+pub mod prayer;
+mod prayer_format;
+mod prayer_math;
+mod prayer_polar;
+mod prayer_types;
+pub mod search;
+pub mod storage;
+mod storage_models;
+
+use thiserror::Error;
+
+/// Unified error type returned by all synchronous core operations.
+#[derive(Debug, Error)]
+pub enum CoreError {
+    #[error("storage error: {0}")]
+    Storage(#[from] rusqlite::Error),
+
+    #[error("io error: {0}")]
+    Io(#[from] std::io::Error),
+
+    #[error("json error: {0}")]
+    Json(#[from] serde_json::Error),
+
+    #[error("invalid input: {0}")]
+    InvalidInput(String),
+
+    #[error("not found: {0}")]
+    NotFound(String),
+
+    #[error("invalid timezone: {0}")]
+    Timezone(String),
+
+    #[error("unresolved prayer time: {0}")]
+    UnresolvedPrayerTime(String),
+}
+
+pub type CoreResult<T> = Result<T, CoreError>;
+
+pub use hijri::{
+    HIJRI_OFFSET_MAX, HIJRI_OFFSET_MIN, HijriDate, clamp_hijri_offset, from_hijri, month_name_ar,
+    to_hijri, to_hijri_for_instant, to_hijri_with_offset,
+};
+pub use prayer::{
+    CalculationMethod, Coordinates, DayPrayerTimes, HighLatitudeRule, KAABA_LAT, KAABA_LNG, Madhab,
+    NextPrayerInfo, PolarCircleResolution, PrayerAdjustments, PrayerConfig, PrayerName, Rounding,
+    Shafaq, SunnahWindows, compute_prayer_times, compute_sunnah_windows, distance_to_kaaba_km,
+    format_hm_12h, format_time_12h, next_prayer, qibla_bearing, to_12h, to_arabic_indic_digits,
+};
+pub use search::{fts_query, normalize_arabic, normalize_arabic_strict};
+pub use storage::{
+    AthkarSearchHit, AyahRecord, AyahSearchHit, BookmarkRecord, CONTENT_SCHEMA_SQL, CitySearchHit,
+    ExemptionRange, SalahLogEntry, SalahName, SalahStatus, SqliteStorage, StoragePort, SurahRecord,
+    USER_SCHEMA_SQL, UserProgress, WidgetPrayerItem, WidgetSnapshot, read_widget_snapshot_json,
+    write_widget_snapshot_json,
+};
