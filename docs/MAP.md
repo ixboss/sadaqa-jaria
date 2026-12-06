@@ -6,8 +6,10 @@ Quick routing map for agents and contributors. Canonical contracts live in [ARCH
 
 | Path | Ownership & Role | Status |
 | :--- | :--- | :--- |
-| `crates/core/` | **Headless Shared Rust Core** (Phase 1+): sync, FFI-friendly engines (`prayer`, `hijri`, `search`, `storage`), `content.db` (RO) / `user.db` (RW) split, atomic `widget_snapshot.json`. | Active (Slice 1.1) |
+| `crates/core/` | **Headless Shared Rust Core** (Phase 1+): sync, FFI-friendly engines (`prayer`, `hijri`, `search`, `storage`), pinned `uniffi =0.33.0` sync+throws FFI (`src/ffi.rs`, `src/bin/uniffi-bindgen.rs`), `content.db` (RO) / `user.db` (RW) split, atomic `widget_snapshot.json`. | Active (Slice 1.2) |
 | `crates/core/sql/` | Split SQLite DDLs: `content_schema.sql` (bundled immutable corpus + FTS5) and `user_schema.sql` (private RW state + V2.0 `salah_log`/`exemption_ranges` hooks). | Active (Slice 1.1) |
+| `scripts/build-ios-xcframework.sh` | Reproducible macOS build script for `SadaqaCoreFFI.xcframework` (`aarch64-apple-ios` + `aarch64-apple-ios-sim`), Swift bindings, and embedded `PrivacyInfo.xcprivacy`. | Active (Slice 1.2) |
+| `apps/ios-native/Support/PrivacyInfo.xcprivacy` | Apple Privacy Manifest (Required Reason APIs for file timestamps, boot time, disk space, UserDefaults; zero tracking/data collection). | Active (Slice 1.2) |
 | `packages/core-data/` | Legacy JS canonical reference: `schema.sql`, `engines/*.js`, vendored `adhan@4.4.6`, DB build/verify scripts. | Reference |
 | `packages/design-tokens/` | Design tokens (`tokens.json`, generated CSS/Swift/Kotlin tokens). | Reference |
 | `apps/web-desktop/` | Web PWA + Electron shared frontend (Golden Reference for v2). | Frozen in Slice 1.1 |
@@ -28,6 +30,13 @@ cargo clippy --workspace --all-targets -- -D warnings
 
 # Format check
 cargo fmt --all -- --check
+
+# Verify Swift UniFFI bindings generation on Linux (output outside repo)
+cargo build -p sadaqa-core && cargo run -p sadaqa-core --bin uniffi-bindgen -- generate \
+  --library target/debug/libsadaqa_core.so --language swift --out-dir /tmp/sadaqa-swift-bindings
+
+# Build iOS XCFramework (macOS with Xcode + iOS rustup targets)
+./scripts/build-ios-xcframework.sh
 ```
 
 ## Storage & Extension Contract

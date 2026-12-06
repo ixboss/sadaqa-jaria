@@ -278,7 +278,10 @@ apps/web-desktop/assets/audio/
 .mimosa/
 
 # ----------------------------------------------------------------------------
-#  Rust / Cargo build artifacts (Phase 1+ crates/core)
+#  Rust / Cargo build artifacts & generated UniFFI/XCFramework outputs
 # ----------------------------------------------------------------------------
 /target/
+crates/core/bindings/
+*.xcframework/
+
 

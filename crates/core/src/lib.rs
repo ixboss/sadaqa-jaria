@@ -5,6 +5,9 @@
 //! `widget_snapshot.json` writes, Batoul Apps Adhan v4.4.6 prayer/sunnah/Qibla
 //! math, offline Umm al-Qura Hijri calendar, and 5-step Arabic FTS5 search.
 
+pub mod ffi;
+mod ffi_storage_types;
+mod ffi_types;
 pub mod hijri;
 pub mod prayer;
 mod prayer_format;
@@ -14,6 +17,8 @@ mod prayer_types;
 pub mod search;
 pub mod storage;
 mod storage_models;
+
+uniffi::setup_scaffolding!();
 
 use thiserror::Error;
 

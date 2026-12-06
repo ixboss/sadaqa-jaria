@@ -1,0 +1,156 @@
+//! Strictly synchronous (`throws`) UniFFI surface for Sadaqa Jaria.
+//!
+//! ZERO `async` functions or traits: avoids Swift 6 Sendable/continuation traps.
+
+use crate::hijri::{month_name_ar, to_hijri_with_offset};
+use crate::prayer::{Coordinates, compute_prayer_times, distance_to_kaaba_km, qibla_bearing};
+use crate::storage::{SqliteStorage, StoragePort, write_widget_snapshot_json};
+use std::path::Path;
+use std::sync::{Mutex, MutexGuard};
+
+pub use crate::ffi_storage_types::{
+    FfiAthkarSearchHit, FfiAyahSearchHit, FfiBookmarkRecord, FfiCitySearchHit, FfiSalahLogEntry,
+    FfiSalahName, FfiSalahStatus, FfiUserProgress, FfiWidgetPrayerItem, FfiWidgetSnapshot,
+};
+pub use crate::ffi_types::{
+    CoreFfiError, FfiCalculationMethod, FfiDayPrayerTimes, FfiHighLatitudeRule, FfiHijriDate,
+    FfiMadhab, FfiPrayerConfig, FfiPrayerName, FfiQiblaResult,
+};
+
+#[derive(uniffi::Object)]
+pub struct SadaqaCore {
+    storage: Mutex<SqliteStorage>,
+}
+
+impl SadaqaCore {
+    fn lock_storage(&self) -> Result<MutexGuard<'_, SqliteStorage>, CoreFfiError> {
+        self.storage.lock().map_err(|_| CoreFfiError::LockPoisoned)
+    }
+}
+
+#[uniffi::export]
+impl SadaqaCore {
+    #[uniffi::constructor]
+    pub fn open(content_db_path: String, user_db_path: String) -> Result<Self, CoreFfiError> {
+        let storage = SqliteStorage::open(Path::new(&content_db_path), Path::new(&user_db_path))?;
+        Ok(Self {
+            storage: Mutex::new(storage),
+        })
+    }
+
+    pub fn compute_prayer_times(
+        &self,
+        year: i32,
+        month: u32,
+        day: u32,
+        config: FfiPrayerConfig,
+    ) -> Result<FfiDayPrayerTimes, CoreFfiError> {
+        let times = compute_prayer_times(year, month, day, &config.into())?;
+        Ok(times.into())
+    }
+
+    pub fn compute_qibla(&self, lat: f64, lng: f64) -> Result<FfiQiblaResult, CoreFfiError> {
+        let coords = Coordinates { lat, lng };
+        let bearing_degrees = qibla_bearing(coords)?;
+        let distance_km = distance_to_kaaba_km(coords)?;
+        Ok(FfiQiblaResult {
+            bearing_degrees,
+            distance_km,
+        })
+    }
+
+    pub fn convert_to_hijri(
+        &self,
+        year: i32,
+        month: u8,
+        day: u8,
+        offset_days: i8,
+    ) -> Result<FfiHijriDate, CoreFfiError> {
+        let h = to_hijri_with_offset(year, month, day, offset_days)?;
+        let name = month_name_ar(h.month)?;
+        Ok(FfiHijriDate::from_hijri_with_name(h, name))
+    }
+
+    pub fn search_ayahs(
+        &self,
+        query: String,
+        limit: u32,
+    ) -> Result<Vec<FfiAyahSearchHit>, CoreFfiError> {
+        let guard = self.lock_storage()?;
+        let hits = guard.search_ayahs(&query, limit as usize)?;
+        Ok(hits.into_iter().map(Into::into).collect())
+    }
+
+    pub fn search_athkar(
+        &self,
+        query: String,
+        limit: u32,
+    ) -> Result<Vec<FfiAthkarSearchHit>, CoreFfiError> {
+        let guard = self.lock_storage()?;
+        let hits = guard.search_athkar(&query, limit as usize)?;
+        Ok(hits.into_iter().map(Into::into).collect())
+    }
+
+    pub fn search_cities(
+        &self,
+        query: String,
+        limit: u32,
+    ) -> Result<Vec<FfiCitySearchHit>, CoreFfiError> {
+        let guard = self.lock_storage()?;
+        let hits = guard.search_cities(&query, limit as usize)?;
+        Ok(hits.into_iter().map(Into::into).collect())
+    }
+
+    pub fn get_reading_progress(&self) -> Result<Option<FfiUserProgress>, CoreFfiError> {
+        let guard = self.lock_storage()?;
+        Ok(guard.get_progress()?.map(Into::into))
+    }
+
+    pub fn save_reading_progress(&self, progress: FfiUserProgress) -> Result<(), CoreFfiError> {
+        let guard = self.lock_storage()?;
+        guard.save_progress(&progress.into())?;
+        Ok(())
+    }
+
+    pub fn upsert_bookmark(&self, bookmark: FfiBookmarkRecord) -> Result<(), CoreFfiError> {
+        let guard = self.lock_storage()?;
+        guard.upsert_bookmark(&bookmark.into())?;
+        Ok(())
+    }
+
+    pub fn list_bookmarks(&self) -> Result<Vec<FfiBookmarkRecord>, CoreFfiError> {
+        let guard = self.lock_storage()?;
+        Ok(guard
+            .list_bookmarks()?
+            .into_iter()
+            .map(Into::into)
+            .collect())
+    }
+
+    pub fn log_salah_state(&self, entry: FfiSalahLogEntry) -> Result<(), CoreFfiError> {
+        let guard = self.lock_storage()?;
+        guard.log_salah(&entry.into())?;
+        Ok(())
+    }
+
+    pub fn get_salah_log_for_day(
+        &self,
+        day_key: String,
+    ) -> Result<Vec<FfiSalahLogEntry>, CoreFfiError> {
+        let guard = self.lock_storage()?;
+        Ok(guard
+            .list_salah_log(&day_key)?
+            .into_iter()
+            .map(Into::into)
+            .collect())
+    }
+
+    pub fn write_widget_snapshot_atomic(
+        &self,
+        path: String,
+        snapshot: FfiWidgetSnapshot,
+    ) -> Result<(), CoreFfiError> {
+        write_widget_snapshot_json(Path::new(&path), &snapshot.into())?;
+        Ok(())
+    }
+}
