@@ -2,8 +2,8 @@
 // V2FajrAlarmKitAdapter.swift — Opt-in iOS 26 Fajr AlarmKit Adapter with
 // automatic clean fallback to Time Sensitive UNUserNotificationCenter on
 // iOS 18-25, denied/unavailable authorization, or scheduling error.
-// - Guarded with `#if canImport(AlarmKit)` and `@available(iOS 26.0, *)`.
-// - Fajr ONLY; zero ActivityKit / Live Activity; zero deprecated `stopButton:`.
+// - Guarded with `#if canImport(AlarmKit)` and `@available(iOS 26.1, *)`.
+// - Fajr ONLY; zero ActivityKit / Live Activity; zero deprecated stop-button initializer.
 // ============================================================================
 
 import Foundation
@@ -16,7 +16,7 @@ import AlarmKit
 // MARK: - AlarmKit Metadata (iOS 26+)
 
 #if canImport(AlarmKit)
-@available(iOS 26.0, *)
+@available(iOS 26.1, *)
 nonisolated public struct FajrAlarmMetadata: AlarmMetadata {
     public init() {}
 }
@@ -82,7 +82,7 @@ public struct V2SystemFajrAlarmBackend: V2FajrAlarmBackendProtocol {
 
     public var isOS26Available: Bool {
         #if canImport(AlarmKit)
-        if #available(iOS 26.0, *) {
+        if #available(iOS 26.1, *) {
             return true
         }
         #endif
@@ -91,7 +91,7 @@ public struct V2SystemFajrAlarmBackend: V2FajrAlarmBackendProtocol {
 
     public func currentAuthorizationState() -> V2FajrAlarmAuthorizationState {
         #if canImport(AlarmKit)
-        if #available(iOS 26.0, *) {
+        if #available(iOS 26.1, *) {
             switch AlarmManager.shared.authorizationState {
             case .authorized:
                 return .authorized
@@ -109,7 +109,7 @@ public struct V2SystemFajrAlarmBackend: V2FajrAlarmBackendProtocol {
 
     public func requestAuthorization() async -> V2FajrAlarmAuthorizationState {
         #if canImport(AlarmKit)
-        if #available(iOS 26.0, *) {
+        if #available(iOS 26.1, *) {
             do {
                 let state = try await AlarmManager.shared.requestAuthorization()
                 switch state {
@@ -132,7 +132,7 @@ public struct V2SystemFajrAlarmBackend: V2FajrAlarmBackendProtocol {
 
     public func scheduleFajrAlarm(id: UUID, fireDate: Date, title: String, soundFileName: String) async throws {
         #if canImport(AlarmKit)
-        if #available(iOS 26.0, *) {
+        if #available(iOS 26.1, *) {
             let alertPresentation = AlarmPresentation.Alert(
                 title: LocalizedStringResource(stringLiteral: title)
             )
@@ -156,7 +156,7 @@ public struct V2SystemFajrAlarmBackend: V2FajrAlarmBackendProtocol {
 
     public func cancelFajrAlarm(id: UUID) throws {
         #if canImport(AlarmKit)
-        if #available(iOS 26.0, *) {
+        if #available(iOS 26.1, *) {
             try AlarmManager.shared.cancel(id: id)
             return
         }
