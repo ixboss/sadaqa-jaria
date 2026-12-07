@@ -72,6 +72,7 @@ public struct TieredTabShellView: View {
     @State private var showReliabilitySheet: Bool = false
     @State private var showSettingsSheet: Bool = false
     @State private var showLegacySearchSheet: Bool = false
+    @State private var showFullScreenMushaf: Bool = false
     @State private var showOnboardingCover: Bool
 
     @MainActor
@@ -104,7 +105,11 @@ public struct TieredTabShellView: View {
             V2FavoritesSheetView(
                 core: core, athkarViewModel: athkarViewModel, l10n: l10n, palette: palette,
                 useArabicIndicDigits: todayViewModel.useArabicIndicDigits,
-                onSelectAyahPage: { page in mushafViewModel.goToPage(page); selectedTab = .mushaf },
+                onSelectAyahPage: { page in
+                    mushafViewModel.goToPage(page)
+                    selectedTab = .mushaf
+                    showFullScreenMushaf = true
+                },
                 onSelectAthkarCollection: { kind in athkarViewModel.startCollection(kind); selectedTab = .athkar }
             )
         }
@@ -118,6 +123,13 @@ public struct TieredTabShellView: View {
             }
         }
         .preferredColorScheme(themePreference.preferredColorScheme)
+        .fullScreenCover(isPresented: $showFullScreenMushaf) {
+            V2MushafPagerView(
+                viewModel: mushafViewModel, l10n: l10n, palette: palette,
+                useArabicIndicDigits: todayViewModel.useArabicIndicDigits,
+                onClose: { showFullScreenMushaf = false }
+            )
+        }
         .fullScreenCover(isPresented: $showOnboardingCover) {
             V2OnboardingView(store: onboardingStore) {
                 todayViewModel.syncFromDefaults()
@@ -138,7 +150,7 @@ public struct TieredTabShellView: View {
             }
             Tab(AtharShellTab.mushaf.localizedTitle(l10n), systemImage: AtharShellTab.mushaf.systemImage, value: AtharShellTab.mushaf) {
                 tabNavigationContainer(title: AtharShellTab.mushaf.localizedTitle(l10n)) {
-                    V2MushafPagerView(viewModel: mushafViewModel, palette: palette, useArabicIndicDigits: todayViewModel.useArabicIndicDigits)
+                    mushafHubContent
                 }
             }
             Tab(AtharShellTab.athkar.localizedTitle(l10n), systemImage: AtharShellTab.athkar.systemImage, value: AtharShellTab.athkar) {
@@ -169,7 +181,7 @@ public struct TieredTabShellView: View {
                     }
                 case .mushaf:
                     tabNavigationContainer(title: AtharShellTab.mushaf.localizedTitle(l10n)) {
-                        V2MushafPagerView(viewModel: mushafViewModel, palette: palette, useArabicIndicDigits: todayViewModel.useArabicIndicDigits)
+                        mushafHubContent
                     }
                 case .athkar:
                     tabNavigationContainer(title: AtharShellTab.athkar.localizedTitle(l10n)) {
@@ -204,6 +216,16 @@ public struct TieredTabShellView: View {
         }
     }
 
+    private var mushafHubContent: some View {
+        V2MushafHubView(
+            core: core, viewModel: mushafViewModel, l10n: l10n, defaults: defaults,
+            palette: palette, useArabicIndicDigits: todayViewModel.useArabicIndicDigits
+        ) { page in
+            mushafViewModel.goToPage(page)
+            showFullScreenMushaf = true
+        }
+    }
+
     private var toolsTabContent: some View {
         V2ToolsHubView(
             core: core, todayViewModel: todayViewModel, defaults: defaults, palette: palette,
@@ -217,7 +239,7 @@ public struct TieredTabShellView: View {
             core: core, l10n: l10n, palette: palette, query: $searchQuery,
             useArabicIndicDigits: todayViewModel.useArabicIndicDigits,
             onSelectAyahPage: { page in
-                mushafViewModel.goToPage(page); showLegacySearchSheet = false; selectedTab = .mushaf
+                mushafViewModel.goToPage(page); showLegacySearchSheet = false; selectedTab = .mushaf; showFullScreenMushaf = true
             },
             onSelectAthkarHit: { hit in
                 athkarViewModel.startCollection(V2AthkarCollectionKind(rawValue: hit.categoryId) ?? .morning)
