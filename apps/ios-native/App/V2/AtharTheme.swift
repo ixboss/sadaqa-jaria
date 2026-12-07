@@ -188,9 +188,9 @@ public enum DigitFormatter {
     }
 }
 
-public extension Text {
+public extension View {
     /// Applies tabular monospaced digits for jitter-free prayer times and countdowns.
-    func atharMonospacedDigits() -> Text {
+    func atharMonospacedDigits() -> some View {
         monospacedDigit()
     }
 }
