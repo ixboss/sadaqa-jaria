@@ -144,14 +144,14 @@ public struct V2AthkarHubView: View {
                     Button {
                         let item = V2AthkarItem(
                             id: hit.itemId, categoryId: hit.categoryId,
-                            titleAr: hit.categoryNameAr.isEmpty ? "ذكر" : hit.categoryNameAr, titleEn: "Search Result",
+                            titleAr: hit.categoryId.isEmpty ? "ذكر" : hit.categoryId, titleEn: "Search Result",
                             textAr: hit.textAr, transliteration: "", translationEn: "",
                             sourceAr: "حصن المسلم", sourceEn: "Hisnul Muslim", countTarget: max(1, Int(hit.countTarget))
                         )
                         viewModel.openSession(id: "search.\(hit.itemId)", titleAr: item.titleAr, titleEn: item.titleEn, items: [item])
                     } label: {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(hit.categoryNameAr).font(.caption2.weight(.bold)).foregroundStyle(palette.goldAccent)
+                            Text(hit.categoryId.isEmpty ? "ذكر" : hit.categoryId).font(.caption2.weight(.bold)).foregroundStyle(palette.goldAccent)
                             Text(hit.textAr).font(.subheadline).foregroundStyle(palette.primaryInk).lineLimit(2)
                         }
                         .padding(12).frame(maxWidth: .infinity, alignment: .leading)
