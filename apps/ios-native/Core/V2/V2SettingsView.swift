@@ -44,6 +44,7 @@ public struct V2SettingsView: View {
     private let onOpenReliability: () -> Void
 
     @AppStorage(V2ThemePreference.storageKey) private var themeRaw: String = V2ThemePreference.system.rawValue
+    @AppStorage(V2MushafPageTurnMode.storageKey) private var pageTurnModeRaw: String = V2MushafPageTurnMode.horizontalSlide.rawValue
     @State private var showCityPicker: Bool = false
 
     @MainActor
@@ -67,6 +68,13 @@ public struct V2SettingsView: View {
         Binding(
             get: { V2ThemePreference(rawValue: themeRaw) ?? .system },
             set: { themeRaw = $0.rawValue }
+        )
+    }
+
+    private var pageTurnModeBinding: Binding<V2MushafPageTurnMode> {
+        Binding(
+            get: { V2MushafPageTurnMode(rawValue: pageTurnModeRaw) ?? .horizontalSlide },
+            set: { pageTurnModeRaw = $0.rawValue }
         )
     }
 
@@ -219,6 +227,15 @@ public struct V2SettingsView: View {
                 }
             }
             .tint(palette.emeraldAccent)
+            .listRowBackground(palette.surface)
+
+            Picker(l10n.t(.mushafPageTurnSection), selection: pageTurnModeBinding) {
+                ForEach(V2MushafPageTurnMode.allCases) { mode in
+                    Text(l10n.isArabic ? mode.titleAr : mode.titleEn).tag(mode)
+                }
+            }
+            .foregroundStyle(palette.primaryInk)
+            .tint(palette.goldAccent)
             .listRowBackground(palette.surface)
         }
     }

@@ -28,6 +28,7 @@ public struct V2MushafHubView: View {
     @State private var surahQuery: String = ""
     @State private var showKhatmahSheet: Bool = false
     @State private var khatmahPlan: V2KhatmahPlan
+    @State private var visibleSurahNumbers: Set<Int> = [1]
 
     @MainActor
     public init(
@@ -101,25 +102,37 @@ public struct V2MushafHubView: View {
 
     // MARK: - 1. المصحف (114-Surah List + Trailing 1-30 Juz Quick-Scrubber Rail)
 
-    private var mushafIndexBody: some View {
-        HStack(spacing: 0) {
-            ScrollView {
-                LazyVStack(spacing: 8) {
-                    ForEach(filteredSurahs) { surah in
-                        Button { onOpenPage(surah.startPage) } label: {
-                            surahRow(surah)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(.leading, 14)
-                .padding(.trailing, 6)
-                .padding(.vertical, 6)
-            }
+    private var activeVisibleJuz: Int {
+        V2MushafHubJuzSync.activeJuz(
+            visibleSurahNumbers: visibleSurahNumbers,
+            filteredSurahs: filteredSurahs
+        )
+    }
 
-            juzQuickScrubberRail
-                .padding(.trailing, 6)
-                .padding(.vertical, 6)
+    private var mushafIndexBody: some View {
+        ScrollViewReader { scrollProxy in
+            HStack(spacing: 0) {
+                ScrollView {
+                    LazyVStack(spacing: 8) {
+                        ForEach(filteredSurahs) { surah in
+                            Button { onOpenPage(surah.startPage) } label: {
+                                surahRow(surah)
+                            }
+                            .buttonStyle(.plain)
+                            .id(surah.number)
+                            .onAppear { visibleSurahNumbers.insert(surah.number) }
+                            .onDisappear { visibleSurahNumbers.remove(surah.number) }
+                        }
+                    }
+                    .padding(.leading, 14)
+                    .padding(.trailing, 6)
+                    .padding(.vertical, 6)
+                }
+
+                juzQuickScrubberRail(scrollProxy: scrollProxy)
+                    .padding(.trailing, 6)
+                    .padding(.vertical, 6)
+            }
         }
     }
 
@@ -169,30 +182,46 @@ public struct V2MushafHubView: View {
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(palette.border, lineWidth: 1))
     }
 
-    private var juzQuickScrubberRail: some View {
-        ScrollView(.vertical, showsIndicators: false) {
-            VStack(spacing: 3) {
-                ForEach(1...30, id: \.self) { juz in
-                    Button {
-                        onOpenPage(V2MushafCatalog.startPage(forJuz: juz))
-                    } label: {
-                        Text(DigitFormatter.format("\(juz)", useArabicIndic: useArabicIndicDigits))
-                            .font(.system(size: 10, weight: .bold))
-                            .foregroundStyle(V2MushafCatalog.juz(forPage: viewModel.currentPage) == juz ? palette.activePrayerInk : palette.goldAccent)
-                            .frame(width: 24, height: 20)
-                            .background(
-                                V2MushafCatalog.juz(forPage: viewModel.currentPage) == juz ? palette.activePrayerHero : palette.surface,
-                                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            )
-                            .atharMonospacedDigits()
+    private func juzQuickScrubberRail(scrollProxy: ScrollViewProxy) -> some View {
+        let highlightedJuz = activeVisibleJuz
+        return VStack(spacing: 4) {
+            Text(l10n.t(.mushafJuzLabel))
+                .font(.system(size: 10, weight: .bold))
+                .foregroundStyle(palette.goldAccent)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .frame(width: 30)
+                .accessibilityIdentifier("v2.mushafHub.juzSpineHeader")
+
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(spacing: 3) {
+                    ForEach(1...30, id: \.self) { juz in
+                        let isActive = (highlightedJuz == juz)
+                        Button {
+                            let targetSurah = V2MushafHubJuzSync.firstSurahNumber(forJuz: juz)
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                scrollProxy.scrollTo(targetSurah, anchor: .top)
+                            }
+                            onOpenPage(V2MushafCatalog.startPage(forJuz: juz))
+                        } label: {
+                            Text(DigitFormatter.format("\(juz)", useArabicIndic: useArabicIndicDigits))
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundStyle(isActive ? palette.activePrayerInk : palette.goldAccent)
+                                .frame(width: 26, height: 20)
+                                .background(
+                                    isActive ? palette.activePrayerHero : palette.surface,
+                                    in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                )
+                                .atharMonospacedDigits()
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(l10n.isArabic ? "الجزء \(juz)" : "Juz \(juz)")
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(l10n.isArabic ? "الجزء \(juz)" : "Juz \(juz)")
                 }
+                .padding(.vertical, 4)
             }
-            .padding(.vertical, 4)
         }
-        .frame(width: 28)
+        .frame(width: 32)
     }
 
     // MARK: - 2. قراءاتي (Continue Reading Hero, Active Khatmah & Bookmarks)

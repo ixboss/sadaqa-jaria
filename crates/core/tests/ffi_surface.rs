@@ -245,7 +245,12 @@ fn ffi_real_content_db_queries_pages_tafsir_athkar_and_fts() {
     assert!(morning.len() > 5, "expected >5 morning athkar, got {}", morning.len());
     let evening = core.list_athkar_by_category("evening".into()).expect("evening athkar");
     assert!(evening.len() > 5, "expected >5 evening athkar, got {}", evening.len());
-    assert!(!core.list_athkar_by_category("sleep".into()).unwrap().is_empty());
+    let sleep_items = core.list_athkar_by_category("sleep".into()).expect("sleep athkar");
+    assert!(!sleep_items.is_empty());
+    for item in &sleep_items {
+        assert_ne!(item.category_id, "cat-1", "sleep athkar must never contain waking cat-1");
+        assert!(!item.category_name_ar.contains("الِاسْتِيقَاظ") && !item.category_name_ar.contains("الاستيقاظ"));
+    }
     assert!(!core.list_athkar_by_category("after_prayer".into()).unwrap().is_empty());
     assert!(!core.list_athkar_by_category("ruqyah".into()).unwrap().is_empty());
     assert!(!core.list_athkar_by_category("travel_weather".into()).unwrap().is_empty());

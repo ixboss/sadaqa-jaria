@@ -55,6 +55,21 @@ public enum V2MushafCatalog {
         return surahs.last(where: { $0.startPage <= p }) ?? surahs[0]
     }
 
+    /// Canonical Madina Mushaf Juz (1...30), Hizb (1...60), and Quarter (1...4) metadata for a page.
+    public static func hizbAndQuarter(forPage page: Int, overrideHizb: Int? = nil) -> (juz: Int, hizb: Int, quarter: Int) {
+        let p = V2QPC1FontCache.clampedPage(page)
+        let resolvedJuz = juz(forPage: p)
+        let juzStart = juzStartPages[resolvedJuz - 1]
+        let nextJuzStart = resolvedJuz < 30 ? juzStartPages[resolvedJuz] : 605
+        let span = max(1, nextJuzStart - juzStart)
+        let offset = max(0, p - juzStart)
+        let eighth = min(7, (offset * 8) / span)
+        let computedHizb = (resolvedJuz - 1) * 2 + (eighth / 4) + 1
+        let resolvedHizb = (overrideHizb ?? 0) > 0 ? min(60, max(1, overrideHizb!)) : computedHizb
+        let quarter = (eighth % 4) + 1
+        return (resolvedJuz, resolvedHizb, quarter)
+    }
+
     private static let rawTuples: [(Int, String, String, Bool, Int, Int)] = [
         (1,"سُورَةُ ٱلْفَاتِحَةِ","Al-Faatiha",true,7,1), (2,"سُورَةُ البَقَرَةِ","Al-Baqara",false,286,2), (3,"سُورَةُ آلِ عِمۡرَانَ","Aal-i-Imraan",false,200,50),
         (4,"سُورَةُ النِّسَاءِ","An-Nisaa",false,176,76), (5,"سُورَةُ المَائـِدَةِ","Al-Maaida",false,120,106), (6,"سُورَةُ الأَنۡعَامِ","Al-An'aam",true,165,128),
@@ -125,6 +140,36 @@ public enum V2MushafSpineMath {
         case .surah: return surah(forFraction: fraction).startPage
         case .juz: return V2MushafCatalog.startPage(forJuz: juz(forFraction: fraction))
         }
+    }
+}
+
+/// Pure, testable Juz Spine synchronization for `V2MushafHubView` (1...30 rail).
+/// Syncs active Juz strictly to the top-most currently visible Surah in the list
+/// instead of sticking on a previously saved reading page.
+public enum V2MushafHubJuzSync {
+    public static func activeJuz(
+        visibleSurahNumbers: Set<Int>,
+        filteredSurahs: [V2SurahMeta] = V2MushafCatalog.surahs
+    ) -> Int {
+        let topSurahNumber: Int
+        if let minVisible = visibleSurahNumbers.min(),
+           filteredSurahs.contains(where: { $0.number == minVisible }) {
+            topSurahNumber = minVisible
+        } else if let first = filteredSurahs.first {
+            topSurahNumber = first.number
+        } else {
+            return 1
+        }
+        return juz(forSurahNumber: topSurahNumber)
+    }
+
+    public static func juz(forSurahNumber surahNumber: Int) -> Int {
+        let clamped = min(max(surahNumber, 1), V2MushafCatalog.surahs.count)
+        return V2MushafCatalog.juz(forPage: V2MushafCatalog.surahs[clamped - 1].startPage)
+    }
+
+    public static func firstSurahNumber(forJuz juz: Int) -> Int {
+        V2MushafCatalog.surah(forPage: V2MushafCatalog.startPage(forJuz: juz)).number
     }
 }
 

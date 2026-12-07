@@ -47,6 +47,8 @@ public enum V2StringKey: String, CaseIterable, Sendable {
     case madhabStandard, madhabHanafi
     case displayAndNumerals, themeLabel, themeSystem, themeDark, themeLight
     case appLanguage, arabicIndicNumerals, arabicIndicSubtitle
+    case mushafSettingsTitle, mushafPageTurnSection, mushafDisplaySection, mushafReduceMotionNotice
+    case mushafJuzLabel, mushafHizbLabel, mushafQuarterLabel, dailyAthkarTitle
     case alertsBackupAttribution, adhanReliabilityCenter, backupAndRestore, sourcesAndLicenses
     case selectCity, searchCityOffline
 
@@ -302,6 +304,14 @@ public final class V2L10n: ObservableObject {
         case .appLanguage: return ar ? "لغة التطبيق" : "App Language"
         case .arabicIndicNumerals: return ar ? "الأرقام العربية (١٢٣)" : "Arabic-Indic Numerals (١٢٣)"
         case .arabicIndicSubtitle: return ar ? "الافتراضي 123؛ يتزامن مع الودجت." : "Default Western 123; syncs to Home & Lock Screen widgets."
+        case .mushafSettingsTitle: return ar ? "إعدادات المصحف" : "Mushaf Settings"
+        case .mushafPageTurnSection: return ar ? "طريقة تقليب الصفحات" : "Page Turn Style"
+        case .mushafDisplaySection: return ar ? "عرض المصحف والحفظ" : "Mushaf Display & Hifz"
+        case .mushafReduceMotionNotice: return ar ? "تقليل الحركة مفعّل — يتم استخدام التلاشي السريع تلقائياً." : "Reduce Motion is active — Fast Fade is selected automatically."
+        case .mushafJuzLabel: return ar ? "الجزء" : "Juz"
+        case .mushafHizbLabel: return ar ? "الحزب" : "Hizb"
+        case .mushafQuarterLabel: return ar ? "الربع" : "Q"
+        case .dailyAthkarTitle: return ar ? "الأذكار اليومية" : "Daily Athkar"
         case .alertsBackupAttribution: return ar ? "التنبيهات والنسخ الاحتياطي والمصادر" : "Alerts, Backup & Attribution"
         case .adhanReliabilityCenter: return ar ? "مركز موثوقية الأذان" : "Adhan Reliability Center"
         case .backupAndRestore: return ar ? "النسخ الاحتياطي والاستعادة (.sadaqa)" : ".sadaqa v1 Backup & Restore"

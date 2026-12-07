@@ -1,144 +1,15 @@
 // ============================================================================
-// V2MushafPageCanvas.swift — Ayah-grade 15-line Madina Mushaf Renderer:
-// 1. `.qpc15Line`: ZERO vertical scroll — GeometryReader fits all 15 lines
-//    cleanly between top/bottom safe areas with authentic KFGQPC Uthmani font,
-//    ornamental `\u{06DD}` ayah end markers, and emerald & gold Surah banners.
-// 2. `.reflowDynamicType`: ScrollView reserved strictly for Dynamic Type reflow.
-// 3. Subtle Ayah-grade Clean Mode chrome (Surah top-leading, Juz top-trailing,
-//    compact page pill bottom-trailing) + Hifz hide/reveal + zero color Tajweed.
+// V2MushafPageCanvas.swift — Ayah-grade 15-Line Madina Mushaf Renderer:
+// 1. `.qpc15Line`: ZERO vertical scroll — width+height fitted 15 lines with
+//    safe horizontal margins (zero edge clipping across all iPhone widths) and
+//    AAT-enclosed gold (#D4B56A) ornamental rosettes.
+// 2. Ceremonial opening pages (p. 1 Al-Fatihah & p. 2 Al-Baqarah 1-5):
+//    vertically centered text block inside a subtle geometric gold-hairline
+//    (#D4B56A) frame instead of top-aligning over empty void.
+// 3. `.reflowDynamicType`: ScrollView reserved strictly for Dynamic Type reflow.
 // ============================================================================
 
 import SwiftUI
-
-public enum V2MushafTypography {
-    public static let uthmaniPostScriptName = "KFGQPCHAFSUthmanicScript-Regula"
-    public static let usesVerticalScrollIn15LineMode: Bool = false
-    public static let usesVerticalScrollInReflowMode: Bool = true
-
-    public static func uthmaniFont(size: CGFloat) -> Font {
-        .custom(uthmaniPostScriptName, size: size)
-    }
-
-    /// Gold rosette hex (`#D4B56A`) for end-of-ayah markers (`\u{06DD}` + Arabic-Indic digits).
-    public static let ayahRosetteHex = AtharTheme.Hex.darkGoldAccent
-
-    /// Authentic Quranic ornamental end-of-ayah rosette (`\u{06DD}`) + Arabic-Indic digits (zero space).
-    public static func ornamentalAyahMarker(number: UInt32) -> String {
-        "\u{06DD}\(DigitFormatter.toArabicIndic("\(number)"))"
-    }
-
-    private static let endOfAyahScalar = Unicode.Scalar(0x06DD)!
-
-    /// Normalizes plain `﴿N﴾` markers to ornamental `\u{06DD}N` (zero space) for authentic Uthmani rendering.
-    public static func formatOrnamentalLine(_ text: String, fallbackAyahNumber: UInt32? = nil) -> String {
-        guard !text.isEmpty else { return text }
-        var out = text
-        while let open = out.range(of: "﴿"), let close = out.range(of: "﴾", range: open.upperBound..<out.endIndex) {
-            let inner = String(out[open.upperBound..<close.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
-            let digits = DigitFormatter.toArabicIndic(inner)
-            out.replaceSubrange(open.lowerBound..<close.upperBound, with: "\u{06DD}\(digits)")
-        }
-        // Ensure zero space between `\u{06DD}` and following digits, normalizing Western digits to Arabic-Indic.
-        out = compactOrnamentalMarkers(out)
-        if !out.unicodeScalars.contains(endOfAyahScalar), let num = fallbackAyahNumber, num > 0 {
-            out += " \(ornamentalAyahMarker(number: num))"
-        }
-        return out
-    }
-
-    /// Builds ONE `AttributedString` with `UthmanicHafs1Ver18` (`KFGQPCHAFSUthmanicScript-Regula`),
-    /// styling every `\u{06DD}<arabic-indic-digits>` rosette sequence in `#D4B56A` (never detached digits).
-    public static func attributedAyahText(
-        _ rawText: String,
-        fallbackAyahNumber: UInt32? = nil,
-        fontSize: CGFloat,
-        inkColor: Color,
-        rosetteColor: Color = AtharTheme.color(hex: ayahRosetteHex)
-    ) -> AttributedString {
-        let normalized = formatOrnamentalLine(rawText, fallbackAyahNumber: fallbackAyahNumber)
-        var attributed = AttributedString(normalized)
-        let baseFont = uthmaniFont(size: fontSize)
-        attributed.font = baseFont
-        attributed.foregroundColor = inkColor
-
-        let scalars = normalized.unicodeScalars
-        var cursor = scalars.startIndex
-        while cursor < scalars.endIndex {
-            if scalars[cursor] == endOfAyahScalar {
-                let start = cursor
-                var end = scalars.index(after: cursor)
-                while end < scalars.endIndex, isArabicIndicDigit(scalars[end]) {
-                    end = scalars.index(after: end)
-                }
-                if let attrRange = Range(start..<end, in: attributed) {
-                    attributed[attrRange].foregroundColor = rosetteColor
-                    attributed[attrRange].font = baseFont
-                }
-                cursor = end
-            } else {
-                cursor = scalars.index(after: cursor)
-            }
-        }
-        return attributed
-    }
-
-    /// Clean Arabic VoiceOver label (`الآية <n>`) avoiding raw `\u{06DD}` announcements.
-    public static func ayahAccessibilityLabel(ayahNumbers: [UInt32], fallback: UInt32? = nil) -> String {
-        let nums = ayahNumbers.isEmpty ? (fallback.map { [$0] } ?? []) : ayahNumbers
-        guard let first = nums.first else { return "" }
-        if nums.count == 1 { return "الآية \(first)" }
-        if let last = nums.last, last != first { return "الآية \(first) إلى \(last)" }
-        return "الآية \(first)"
-    }
-
-    private static func isArabicIndicDigit(_ scalar: Unicode.Scalar) -> Bool {
-        scalar.value >= 0x0660 && scalar.value <= 0x0669
-    }
-
-    private static func isAsciiDigit(_ scalar: Unicode.Scalar) -> Bool {
-        scalar.value >= 0x0030 && scalar.value <= 0x0039
-    }
-
-    private static func isMarkerWhitespace(_ scalar: Unicode.Scalar) -> Bool {
-        scalar == " " || scalar == "\u{00A0}" || scalar == "\u{2009}" || scalar == "\u{202F}"
-    }
-
-    /// Operates on `unicodeScalars` because `U+06DD` (`ARABIC END OF AYAH`) has Unicode
-    /// `Grapheme_Cluster_Break = Prepend` and fuses with the following space or digit into one `Character`.
-    private static func compactOrnamentalMarkers(_ text: String) -> String {
-        let scalars = text.unicodeScalars
-        guard scalars.contains(endOfAyahScalar) else { return text }
-        var outScalars = String.UnicodeScalarView()
-        outScalars.reserveCapacity(scalars.count)
-        var i = scalars.startIndex
-        while i < scalars.endIndex {
-            let scalar = scalars[i]
-            if scalar == endOfAyahScalar {
-                outScalars.append(scalar)
-                var j = scalars.index(after: i)
-                while j < scalars.endIndex && isMarkerWhitespace(scalars[j]) {
-                    j = scalars.index(after: j)
-                }
-                while j < scalars.endIndex {
-                    let digit = scalars[j]
-                    if isArabicIndicDigit(digit) {
-                        outScalars.append(digit)
-                    } else if isAsciiDigit(digit), let converted = Unicode.Scalar(0x0660 + (digit.value - 0x0030)) {
-                        outScalars.append(converted)
-                    } else {
-                        break
-                    }
-                    j = scalars.index(after: j)
-                }
-                i = j
-            } else {
-                outScalars.append(scalar)
-                i = scalars.index(after: i)
-            }
-        }
-        return String(outScalars)
-    }
-}
 
 public struct V2MushafPageCanvas: View {
     @ObservedObject private var viewModel: V2MushafViewModel
@@ -184,17 +55,18 @@ public struct V2MushafPageCanvas: View {
         .environment(\.layoutDirection, .rightToLeft)
     }
 
-    // MARK: - 15-Line Zero-Vertical-Scroll Madina Canvas
+    // MARK: - 15-Line Zero-Vertical-Scroll Madina Canvas & Ceremonial p1-2 Frame
 
     private var qpc15LineZeroScrollBody: some View {
         GeometryReader { geo in
+            let isCeremonial = V2MushafLayoutMetrics.isCeremonialPage(pageData.pageNumber)
             let headerHeight: CGFloat = 24
             let footerHeight: CGFloat = 26
             let cardVerticalPad: CGFloat = 10
             let outerVerticalPad: CGFloat = 6
+            let safeHorizontalMargin = V2MushafLayoutMetrics.horizontalSafeMargin(forWidth: geo.size.width)
             let usableHeight = max(240, geo.size.height - headerHeight - footerHeight - (cardVerticalPad * 2) - (outerVerticalPad * 2) - 8)
-            let lineHeight = usableHeight / 15.0
-            let fittedFontSize = min(max(lineHeight * 0.58, 15), 26)
+            let fittedFontSize = V2MushafLayoutMetrics.fittedFontSize(containerSize: geo.size, isCeremonial: isCeremonial)
             let resolvedFont: V2QPC1ResolvedFont? = isActiveOrPrefetchWindow
                 ? viewModel.fontCache.font(forPage: pageData.pageNumber, size: fittedFontSize)
                 : nil
@@ -203,24 +75,34 @@ public struct V2MushafPageCanvas: View {
                 cleanTopHeaderChrome
                     .frame(height: headerHeight)
 
-                VStack(spacing: 0) {
-                    ForEach(pageData.lines) { line in
-                        lineRow(line, resolvedFont: resolvedFont, lineHeight: lineHeight, fontSize: fittedFontSize)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: lineHeight)
+                if isCeremonial {
+                    ceremonialOpeningPlate(
+                        usableHeight: usableHeight,
+                        resolvedFont: resolvedFont,
+                        fontSize: fittedFontSize,
+                        safeHorizontalMargin: safeHorizontalMargin
+                    )
+                } else {
+                    let lineHeight = usableHeight / 15.0
+                    VStack(spacing: 0) {
+                        ForEach(pageData.lines) { line in
+                            lineRow(line, resolvedFont: resolvedFont, fontSize: fittedFontSize)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: lineHeight)
+                        }
                     }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, cardVerticalPad)
+                    .background(
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .fill(palette.canvas)
+                            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(palette.border.opacity(0.65), lineWidth: 1))
+                    )
+                    .padding(.horizontal, safeHorizontalMargin)
+                    .contentShape(Rectangle())
+                    .onTapGesture { onToggleCleanMode() }
+                    .onLongPressGesture(minimumDuration: 0.35) { onLongPressSpine() }
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, cardVerticalPad)
-                .background(
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .fill(palette.canvas)
-                        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(palette.border.opacity(0.65), lineWidth: 1))
-                )
-                .padding(.horizontal, 8)
-                .contentShape(Rectangle())
-                .onTapGesture { onToggleCleanMode() }
-                .onLongPressGesture(minimumDuration: 0.35) { onLongPressSpine() }
 
                 cleanBottomPagePill
                     .frame(height: footerHeight)
@@ -228,6 +110,70 @@ public struct V2MushafPageCanvas: View {
             .padding(.vertical, outerVerticalPad)
             .frame(width: geo.size.width, height: geo.size.height)
         }
+    }
+
+    private func ceremonialOpeningPlate(
+        usableHeight: CGFloat,
+        resolvedFont: V2QPC1ResolvedFont?,
+        fontSize: CGFloat,
+        safeHorizontalMargin: CGFloat
+    ) -> some View {
+        let nonBlank = pageData.lines.filter { $0.kind != .blank }
+        let displayLines = nonBlank.isEmpty ? pageData.lines : nonBlank
+        let rowHeight = min(max(usableHeight / CGFloat(max(displayLines.count + 2, 10)), 34), 48)
+        let goldHairline = AtharTheme.color(hex: V2MushafLayoutMetrics.ceremonialGoldHairlineHex)
+
+        return VStack(spacing: 0) {
+            Spacer(minLength: 0)
+            VStack(spacing: 4) {
+                ForEach(displayLines) { line in
+                    lineRow(line, resolvedFont: resolvedFont, fontSize: fontSize)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: rowHeight)
+                }
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 22)
+            .background(
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .fill(palette.canvas)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .strokeBorder(goldHairline.opacity(0.68), lineWidth: 1.0)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 15, style: .continuous)
+                    .strokeBorder(goldHairline.opacity(0.32), lineWidth: 0.75)
+                    .padding(5)
+            )
+            .overlay(ceremonialCornerOrnaments(color: goldHairline))
+            .padding(.horizontal, safeHorizontalMargin + 6)
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .contentShape(Rectangle())
+        .onTapGesture { onToggleCleanMode() }
+        .onLongPressGesture(minimumDuration: 0.35) { onLongPressSpine() }
+    }
+
+    private func ceremonialCornerOrnaments(color: Color) -> some View {
+        VStack {
+            HStack {
+                Image(systemName: "diamond.fill").font(.system(size: 5))
+                Spacer()
+                Image(systemName: "diamond.fill").font(.system(size: 5))
+            }
+            Spacer()
+            HStack {
+                Image(systemName: "diamond.fill").font(.system(size: 5))
+                Spacer()
+                Image(systemName: "diamond.fill").font(.system(size: 5))
+            }
+        }
+        .foregroundStyle(color.opacity(0.68))
+        .padding(10)
+        .allowsHitTesting(false)
     }
 
     private var cleanTopHeaderChrome: some View {
@@ -266,7 +212,7 @@ public struct V2MushafPageCanvas: View {
     }
 
     @ViewBuilder
-    private func lineRow(_ line: V2MushafLine, resolvedFont: V2QPC1ResolvedFont?, lineHeight: CGFloat, fontSize: CGFloat) -> some View {
+    private func lineRow(_ line: V2MushafLine, resolvedFont: V2QPC1ResolvedFont?, fontSize: CGFloat) -> some View {
         switch line.kind {
         case .surahHeader:
             ornamentalSurahHeaderBanner(title: line.surahTitleAr ?? pageData.surahNameAr)
@@ -276,7 +222,8 @@ public struct V2MushafPageCanvas: View {
                 .foregroundStyle(palette.primaryInk)
                 .multilineTextAlignment(.center)
                 .lineLimit(1)
-                .minimumScaleFactor(0.65)
+                .minimumScaleFactor(0.58)
+                .padding(.horizontal, 4)
         case .ayahLine:
             ayahLineView(line, resolvedFont: resolvedFont, fontSize: fontSize)
         case .blank:
@@ -332,7 +279,10 @@ public struct V2MushafPageCanvas: View {
             }
             .multilineTextAlignment(.center)
             .lineLimit(1)
-            .minimumScaleFactor(0.52)
+            .minimumScaleFactor(0.42)
+            .allowsTightening(true)
+            .padding(.horizontal, 4)
+            .frame(maxWidth: .infinity, alignment: .center)
             .opacity(isHidden ? 0.06 : 1.0)
             .accessibilityLabel(a11yLabel.isEmpty ? line.textQPCHafs : a11yLabel)
 

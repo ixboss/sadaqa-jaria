@@ -54,6 +54,12 @@ public enum V2MushafScrubberMath {
         }
         return surah.nameAr
     }
+
+    /// Selection haptics during drag fire ONLY when crossing a Juz boundary (never per-page spam).
+    public static func shouldFireJuzSelectionHaptic(previousPage: Int?, newPage: Int) -> Bool {
+        guard let prev = previousPage else { return false }
+        return V2MushafCatalog.juz(forPage: prev) != V2MushafCatalog.juz(forPage: newPage)
+    }
 }
 
 public struct V2MushafScrubberView: View {
@@ -69,6 +75,7 @@ public struct V2MushafScrubberView: View {
     @State private var fineAnchorPage: Int = 1
     @State private var fineAnchorX: CGFloat = 0
     @State private var coarseOffsetX: CGFloat = 0
+    @State private var juzHapticTrigger: Int = 0
     @State private var commitTrigger: Int = 0
 
     private let thumbDiameter: CGFloat = 14
@@ -189,18 +196,24 @@ public struct V2MushafScrubberView: View {
                             coarseOffsetX = value.location.x - V2MushafScrubberMath.rtlX(forPage: anchoredPage, width: width)
                         }
 
+                        let previousPreview = previewPage ?? currentPage
+                        let nextPreview: Int
                         if isFineMode {
-                            previewPage = V2MushafScrubberMath.fineModePage(
+                            nextPreview = V2MushafScrubberMath.fineModePage(
                                 anchorPage: fineAnchorPage,
                                 anchorX: fineAnchorX,
                                 currentX: value.location.x
                             )
                         } else {
-                            previewPage = V2MushafScrubberMath.rtlPage(
+                            nextPreview = V2MushafScrubberMath.rtlPage(
                                 forX: value.location.x - coarseOffsetX,
                                 width: width
                             )
                         }
+                        if V2MushafScrubberMath.shouldFireJuzSelectionHaptic(previousPage: previousPreview, newPage: nextPreview) {
+                            juzHapticTrigger += 1
+                        }
+                        previewPage = nextPreview
                     }
                     .onEnded { _ in
                         let finalPage = previewPage ?? currentPage
@@ -218,6 +231,7 @@ public struct V2MushafScrubberView: View {
         .frame(height: 48)
         .contentShape(Rectangle())
         .environment(\.layoutDirection, .leftToRight)
+        .sensoryFeedback(.selection, trigger: juzHapticTrigger)
         .sensoryFeedback(.selection, trigger: commitTrigger)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(l10n.isArabic ? "شريط تصفح صفحات المصحف" : "Mushaf Page Scrubber")

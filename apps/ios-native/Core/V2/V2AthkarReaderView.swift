@@ -7,70 +7,6 @@
 
 import SwiftUI
 
-// MARK: - 50ms Anti-Pocket Debounce & Progressional Haptic Ramp
-
-public struct V2TapDebounceGuard: Sendable {
-    public static let defaultMinimumInterval: TimeInterval = 0.05
-
-    public let minimumInterval: TimeInterval
-    public private(set) var lastAcceptedTimestamp: TimeInterval?
-
-    public init(minimumInterval: TimeInterval = defaultMinimumInterval) {
-        self.minimumInterval = max(0, minimumInterval)
-    }
-
-    public mutating func shouldAcceptTap(at timestamp: TimeInterval, isAppActive: Bool = true) -> Bool {
-        guard isAppActive else { return false }
-        if let last = lastAcceptedTimestamp, (timestamp - last) < minimumInterval {
-            return false
-        }
-        lastAcceptedTimestamp = timestamp
-        return true
-    }
-
-    public mutating func reset() {
-        lastAcceptedTimestamp = nil
-    }
-}
-
-public enum V2ProgressionalHapticTier: Equatable, Sendable {
-    case lightGentle      // remaining >= 4 -> light 0.55
-    case lightFirm        // remaining == 3 -> light 0.75
-    case mediumRising     // remaining == 2 -> medium 0.85
-    case heavyCrescendo   // remaining == 1 -> heavy 0.95
-    case completedSuccess // remaining == 0 -> .success
-
-    public static func tier(forRemaining remaining: Int) -> V2ProgressionalHapticTier {
-        switch remaining {
-        case ...0: return .completedSuccess
-        case 1: return .heavyCrescendo
-        case 2: return .mediumRising
-        case 3: return .lightFirm
-        default: return .lightGentle
-        }
-    }
-
-    public var intensity: Double {
-        switch self {
-        case .lightGentle: return 0.55
-        case .lightFirm: return 0.75
-        case .mediumRising: return 0.85
-        case .heavyCrescendo: return 0.95
-        case .completedSuccess: return 1.0
-        }
-    }
-
-    public var sensoryFeedback: SensoryFeedback {
-        switch self {
-        case .lightGentle: return .impact(weight: .light, intensity: 0.55)
-        case .lightFirm: return .impact(weight: .light, intensity: 0.75)
-        case .mediumRising: return .impact(weight: .medium, intensity: 0.85)
-        case .heavyCrescendo: return .impact(weight: .heavy, intensity: 0.95)
-        case .completedSuccess: return .success
-        }
-    }
-}
-
 // MARK: - Athkar Reader View
 
 public struct V2AthkarReaderView: View {
@@ -88,9 +24,11 @@ public struct V2AthkarReaderView: View {
     @AppStorage(V2AppLanguagePreference.storageKey) private var appLanguageCode: String = V2L10n.defaultLanguageCode
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var tapGuard = V2TapDebounceGuard()
     @State private var hapticTrigger = HapticTrigger()
+    @State private var ringScale: CGFloat = 1.0
 
     public init(viewModel: V2AthkarViewModel, palette: AtharTheme.Palette, useArabicIndicDigits: Bool) {
         self.viewModel = viewModel
@@ -240,21 +178,50 @@ public struct V2AthkarReaderView: View {
         let progress = Double(completed) / Double(max(1, item.countTarget))
         let isDone = viewModel.isItemCompleted(item)
         let isCollectionDone = isDone && viewModel.isActiveSessionCompleted
+        let isQuranic = V2AthkarQuranFormatter.containsQuranicBlock(item.textAr)
+        let isLongQuranic = V2AthkarQuranFormatter.isLongQuranicPassage(item)
+        let hasNextItem = (viewModel.activeSession?.items.count ?? 0) > (viewModel.currentIndex + 1)
 
         return ScrollView {
             VStack(spacing: 18) {
-                Text(isArabic ? item.titleAr : (item.titleEn.isEmpty ? item.titleAr : item.titleEn))
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(palette.goldAccent)
-                    .multilineTextAlignment(.center)
+                HStack(spacing: 8) {
+                    Text(isArabic ? item.titleAr : (item.titleEn.isEmpty ? item.titleAr : item.titleEn))
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(palette.goldAccent)
+                        .multilineTextAlignment(.center)
+                    if isLongQuranic {
+                        Text(label("تلاوة قرآنية", "Quranic"))
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(Self.goldProgressColor)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(Self.goldProgressColor.opacity(0.14), in: Capsule())
+                    }
+                }
 
-                Text(item.textAr)
-                    .font(.system(size: 24, weight: .semibold))
-                    .foregroundStyle(palette.primaryInk)
+                if isQuranic {
+                    Text(V2AthkarQuranFormatter.attributedDhikrText(
+                        item.textAr,
+                        quranFontSize: 25,
+                        hadithFontSize: 21,
+                        inkColor: palette.primaryInk,
+                        secondaryInkColor: palette.secondaryInk,
+                        goldColor: Self.goldProgressColor
+                    ))
                     .multilineTextAlignment(.center)
-                    .lineSpacing(10)
+                    .lineSpacing(16)
                     .environment(\.layoutDirection, .rightToLeft)
                     .frame(maxWidth: .infinity)
+                    .padding(.vertical, 4)
+                } else {
+                    Text(item.textAr)
+                        .font(.system(size: 23, weight: .semibold))
+                        .foregroundStyle(palette.primaryInk)
+                        .multilineTextAlignment(.center)
+                        .lineSpacing(10)
+                        .environment(\.layoutDirection, .rightToLeft)
+                        .frame(maxWidth: .infinity)
+                }
 
                 if viewModel.showTransliteration && !item.transliteration.isEmpty {
                     Text(item.transliteration)
@@ -271,6 +238,21 @@ public struct V2AthkarReaderView: View {
                 }
 
                 progressRing(remaining: remaining, target: item.countTarget, progress: progress, isDone: isDone)
+
+                if isLongQuranic && isDone && !isCollectionDone && hasNextItem {
+                    Button {
+                        viewModel.currentIndex += 1
+                    } label: {
+                        Label(label("الذكر التالي", "Next Dhikr"), systemImage: isArabic ? "chevron.left" : "chevron.right")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(palette.primaryInk)
+                            .padding(.horizontal, 18)
+                            .padding(.vertical, 10)
+                            .background(palette.canvas, in: Capsule())
+                            .overlay(Capsule().strokeBorder(Self.goldProgressColor.opacity(0.5), lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                }
 
                 if isCollectionDone {
                     Button {
@@ -306,7 +288,10 @@ public struct V2AthkarReaderView: View {
         .background(palette.surface, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 24, style: .continuous)
-                .strokeBorder(isDone ? palette.emeraldAccent : palette.border, lineWidth: isDone ? 1.5 : 1)
+                .strokeBorder(
+                    isDone ? palette.emeraldAccent : (isLongQuranic ? Self.goldProgressColor.opacity(0.45) : palette.border),
+                    lineWidth: isDone ? 1.5 : 1
+                )
         )
         .contentShape(Rectangle())
         .onTapGesture {
@@ -330,11 +315,19 @@ public struct V2AthkarReaderView: View {
         switch event {
         case .itemCompleted, .collectionCompleted:
             remainingAfterTap = 0
+            tapGuard.recordCompletion(at: now)
         case .tap:
             remainingAfterTap = viewModel.remainingCount(for: item)
         }
         let tier = V2ProgressionalHapticTier.tier(forRemaining: remainingAfterTap)
         hapticTrigger = HapticTrigger(nonce: hapticTrigger.nonce + 1, tier: tier)
+
+        if !reduceMotion {
+            withAnimation(.spring(response: 0.14, dampingFraction: 0.65)) { ringScale = 0.94 }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.09) {
+                withAnimation(.spring(response: 0.22, dampingFraction: 0.72)) { ringScale = 1.0 }
+            }
+        }
     }
 
     private func progressRing(remaining: Int, target: Int, progress: Double, isDone: Bool) -> some View {
@@ -348,6 +341,7 @@ public struct V2AthkarReaderView: View {
                     style: StrokeStyle(lineWidth: 7, lineCap: .round)
                 )
                 .rotationEffect(.degrees(-90))
+                .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.82), value: progress)
 
             VStack(spacing: 2) {
                 if isDone {
@@ -362,6 +356,8 @@ public struct V2AthkarReaderView: View {
                         .font(.system(size: 30, weight: .bold, design: .rounded))
                         .atharMonospacedDigits()
                         .foregroundStyle(palette.primaryInk)
+                        .contentTransition(.numericText(countsDown: true))
+                        .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: remaining)
                     Text(label("من ", "of ") + viewModel.formattedNumber(target, useArabicIndic: useArabicIndicDigits))
                         .font(.caption2.weight(.medium))
                         .atharMonospacedDigits()
@@ -369,6 +365,7 @@ public struct V2AthkarReaderView: View {
                 }
             }
         }
+        .scaleEffect(ringScale)
         .frame(width: 108, height: 108)
         .padding(.vertical, 6)
     }

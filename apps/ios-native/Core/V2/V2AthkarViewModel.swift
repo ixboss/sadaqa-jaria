@@ -289,7 +289,9 @@ public final class V2AthkarViewModel: ObservableObject {
         let item = session.items[currentIndex]
         let current = completedCount(for: item)
         guard current < item.countTarget else {
-            advanceToNextIncomplete(in: session)
+            if !V2AthkarQuranFormatter.isLongQuranicPassage(item) {
+                advanceToNextIncomplete(in: session)
+            }
             return nil
         }
 
@@ -305,7 +307,9 @@ public final class V2AthkarViewModel: ObservableObject {
                 event = .collectionCompleted
             } else {
                 event = .itemCompleted
-                advanceToNextIncomplete(in: session)
+                if !V2AthkarQuranFormatter.isLongQuranicPassage(item) {
+                    advanceToNextIncomplete(in: session)
+                }
             }
         } else {
             event = .tap
@@ -393,7 +397,8 @@ private extension V2AthkarViewModel {
 
     static func loadItems(from core: any CoreAPI, categoryKey: String, fallbackTitleEn: String) -> [V2AthkarItem] {
         let records = (try? core.listAthkarByCategory(categoryKey: categoryKey)) ?? []
-        return records.map { mapRecord($0, fallbackTitleEn: fallbackTitleEn) }
+        let filtered = V2AthkarCategoryFilter.filterRecords(records, for: categoryKey)
+        return filtered.map { mapRecord($0, fallbackTitleEn: fallbackTitleEn) }
     }
 
     static func loadHisnulGroups(from core: any CoreAPI) -> [V2HisnulGroup] {

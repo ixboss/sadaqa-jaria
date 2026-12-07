@@ -169,7 +169,7 @@ public struct V2AthkarHubView: View {
     private var dailyHeroSection: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text(label("الأذكار اليومية", "Daily Athkar"))
+                Text(V2L10n.text(.dailyAthkarTitle, language: language))
                     .font(.headline.weight(.semibold))
                     .foregroundStyle(palette.primaryInk)
                 Spacer()
@@ -200,8 +200,10 @@ public struct V2AthkarHubView: View {
     private func dailyHeroCard(for kind: V2AthkarCollectionKind) -> some View {
         let isHighlighted = kind == recommendedKind
         let progress = viewModel.collectionProgress(for: kind)
-        let isDone = viewModel.isCollectionCompletedToday(kind.rawValue)
         let itemCount = viewModel.items(for: kind).count
+        let percent = V2AthkarHubBadgePolicy.progressPercent(progress: progress)
+        let isDone = V2AthkarHubBadgePolicy.shouldShowCompletionCheckmark(progress: progress, itemCount: itemCount)
+        let showPercentBadge = V2AthkarHubBadgePolicy.shouldShowProgressBadge(progress: progress)
 
         return Button {
             viewModel.startCollection(kind)
@@ -243,10 +245,12 @@ public struct V2AthkarHubView: View {
                         .atharMonospacedDigits()
                         .foregroundStyle(isHighlighted ? palette.activePrayerInk.opacity(0.75) : palette.secondaryInk)
                     Spacer()
-                    Text(viewModel.formattedNumber(Int((progress * 100).rounded()), useArabicIndic: useArabicIndicDigits) + "%")
-                        .font(.caption2.weight(.bold))
-                        .atharMonospacedDigits()
-                        .foregroundStyle(isHighlighted ? palette.activePrayerInk : palette.emeraldAccent)
+                    if showPercentBadge {
+                        Text(viewModel.formattedNumber(percent, useArabicIndic: useArabicIndicDigits) + "%")
+                            .font(.caption2.weight(.bold))
+                            .atharMonospacedDigits()
+                            .foregroundStyle(isHighlighted ? palette.activePrayerInk : palette.emeraldAccent)
+                    }
                 }
             }
             .padding(14)
@@ -306,69 +310,41 @@ public struct V2AthkarHubView: View {
 
     private var tasbihAndRuqyahSection: some View {
         VStack(spacing: 12) {
-            Button {
-                showTasbihSheet = true
-            } label: {
+            Button { showTasbihSheet = true } label: {
                 HStack(spacing: 14) {
                     ZStack {
-                        Circle()
-                            .fill(palette.emeraldAccent.opacity(0.16))
-                            .frame(width: 44, height: 44)
-                        Image(systemName: "hand.tap.fill")
-                            .font(.system(size: 18, weight: .semibold))
-                            .foregroundStyle(palette.emeraldAccent)
+                        Circle().fill(palette.emeraldAccent.opacity(0.16)).frame(width: 44, height: 44)
+                        Image(systemName: "hand.tap.fill").font(.system(size: 18, weight: .semibold)).foregroundStyle(palette.emeraldAccent)
                     }
-
                     VStack(alignment: .leading, spacing: 3) {
                         Text(label("التسبيح الإلكتروني", "Haptic Tasbih"))
-                            .font(.subheadline.weight(.bold))
-                            .foregroundStyle(palette.primaryInk)
+                            .font(.subheadline.weight(.bold)).foregroundStyle(palette.primaryInk)
                         Text("\(isArabic ? tasbihStore.activePhraseAr : tasbihStore.activePhraseEn) • \(label("اليوم:", "Today:")) \(tasbihStore.formatted(tasbihStore.todayTotal, useArabicIndic: useArabicIndicDigits))")
-                            .font(.caption)
-                            .atharMonospacedDigits()
-                            .foregroundStyle(palette.secondaryInk)
-                            .lineLimit(1)
+                            .font(.caption).atharMonospacedDigits().foregroundStyle(palette.secondaryInk).lineLimit(1)
                     }
                     Spacer()
-                    Image(systemName: isArabic ? "chevron.left" : "chevron.right")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(palette.goldAccent)
+                    Image(systemName: isArabic ? "chevron.left" : "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(palette.goldAccent)
                 }
-                .padding(14)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(14).frame(maxWidth: .infinity, alignment: .leading)
                 .background(palette.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(palette.border, lineWidth: 1))
             }
             .buttonStyle(.plain)
 
-            Button {
-                viewModel.startCollection(.ruqyah)
-            } label: {
+            Button { viewModel.startCollection(.ruqyah) } label: {
                 HStack(spacing: 14) {
                     ZStack {
-                        Circle()
-                            .fill(palette.goldAccent.opacity(0.16))
-                            .frame(width: 44, height: 44)
-                        Image(systemName: V2AthkarCollectionKind.ruqyah.systemImage)
-                            .font(.system(size: 18, weight: .semibold))
-                            .foregroundStyle(palette.goldAccent)
+                        Circle().fill(palette.goldAccent.opacity(0.16)).frame(width: 44, height: 44)
+                        Image(systemName: V2AthkarCollectionKind.ruqyah.systemImage).font(.system(size: 18, weight: .semibold)).foregroundStyle(palette.goldAccent)
                     }
-
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(label("الرقية الشرعية", "Ruqyah"))
-                            .font(.subheadline.weight(.bold))
-                            .foregroundStyle(palette.primaryInk)
-                        Text(label("التحصين بالقرآن والسنة النبوية", V2AthkarCollectionKind.ruqyah.subtitleEn))
-                            .font(.caption)
-                            .foregroundStyle(palette.secondaryInk)
+                        Text(label("الرقية الشرعية", "Ruqyah")).font(.subheadline.weight(.bold)).foregroundStyle(palette.primaryInk)
+                        Text(label("التحصين بالقرآن والسنة النبوية", V2AthkarCollectionKind.ruqyah.subtitleEn)).font(.caption).foregroundStyle(palette.secondaryInk)
                     }
                     Spacer()
-                    Image(systemName: isArabic ? "chevron.left" : "chevron.right")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(palette.goldAccent)
+                    Image(systemName: isArabic ? "chevron.left" : "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(palette.goldAccent)
                 }
-                .padding(14)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(14).frame(maxWidth: .infinity, alignment: .leading)
                 .background(palette.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(palette.border, lineWidth: 1))
             }
@@ -400,7 +376,9 @@ public struct V2AthkarHubView: View {
     }
 
     private func hisnulGroupRow(_ group: V2HisnulGroup) -> some View {
-        let isDone = viewModel.isCollectionCompletedToday("hisn.\(group.groupId.rawValue)")
+        let completedCount = group.items.filter { viewModel.isItemCompleted($0) }.count
+        let groupProgress = group.items.isEmpty ? 0.0 : Double(completedCount) / Double(group.items.count)
+        let isDone = V2AthkarHubBadgePolicy.shouldShowCompletionCheckmark(progress: groupProgress, itemCount: group.items.count)
 
         return Button {
             viewModel.startHisnulGroup(group)

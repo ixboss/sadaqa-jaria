@@ -335,7 +335,7 @@ impl StoragePort for SqliteStorage {
                 None,
             ),
             "sleep" => (
-                " WHERE c.solar_window = 'night' OR c.name_ar LIKE '%النوم%' OR c.category_id = 'sleep'",
+                " WHERE c.category_id IN ('sleep', 'cat-29') OR (c.solar_window = 'night' AND c.category_id NOT IN ('cat-1', 'cat-31') AND c.name_ar NOT LIKE '%الاستيقاظ%' AND c.name_ar NOT LIKE '%الِاسْتِيقَاظ%' AND c.name_ar NOT LIKE '%الفزع%' AND c.name_ar NOT LIKE '%الفَزَع%')",
                 None,
             ),
             "after_prayer" => (
