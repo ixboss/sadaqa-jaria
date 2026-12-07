@@ -130,6 +130,7 @@ public struct V2DailyInspirationItem: Equatable, Sendable {
 public final class V2TodayViewModel: ObservableObject {
     public enum Keys {
         public static let bentoLayout = "sadaqa.v2.bento.layout"
+        public static let madhab = "sadaqa.v2.onboarding.madhab"
     }
 
     /// Non-judgmental auto-expiry window for Salah check-in (default 90 minutes).
@@ -142,6 +143,7 @@ public final class V2TodayViewModel: ObservableObject {
 
     @Published public private(set) var city: V2OfflineCity
     @Published public private(set) var method: CoreCalculationMethod
+    @Published public private(set) var madhab: CoreMadhab
     @Published public var useArabicIndicDigits: Bool
     @Published public var isEditMode: Bool = false
     @Published public private(set) var layout: V2BentoLayoutConfig
@@ -179,6 +181,7 @@ public final class V2TodayViewModel: ObservableObject {
         } else {
             self.method = storedCity.defaultMethod
         }
+        self.madhab = defaults.string(forKey: Keys.madhab).flatMap(CoreMadhab.init(rawValue:)) ?? storedCity.defaultMadhab
 
         self.useArabicIndicDigits = defaults.bool(forKey: V2OnboardingStore.Keys.arabicIndicDigits)
         self.layout = Self.loadLayout(from: defaults)
@@ -190,7 +193,7 @@ public final class V2TodayViewModel: ObservableObject {
     public var isAnchorLocked: Bool { layout.isAnchorLocked }
 
     public var activeConfig: CorePrayerConfig {
-        city.prayerConfig(methodOverride: method)
+        city.prayerConfig(methodOverride: method, madhabOverride: madhab)
     }
 
     public var nextPrayerDate: Date {
@@ -215,34 +218,12 @@ public final class V2TodayViewModel: ObservableObject {
 
     // MARK: - Explicit Edit Mode Mutations
 
-    public func toggleEditMode() {
-        isEditMode.toggle()
-    }
-
-    public func setModuleVisible(_ module: V2BentoModuleKind, visible: Bool) {
-        layout.setVisible(module, visible: visible)
-        persistLayout()
-    }
-
-    public func moveModule(from sourceIndex: Int, to destinationIndex: Int) {
-        layout.move(from: sourceIndex, to: destinationIndex)
-        persistLayout()
-    }
-
-    public func moveModuleUp(_ module: V2BentoModuleKind) {
-        layout.moveUp(module)
-        persistLayout()
-    }
-
-    public func moveModuleDown(_ module: V2BentoModuleKind) {
-        layout.moveDown(module)
-        persistLayout()
-    }
-
-    public func resetLayout() {
-        layout = V2BentoLayoutConfig()
-        persistLayout()
-    }
+    public func toggleEditMode() { isEditMode.toggle() }
+    public func setModuleVisible(_ module: V2BentoModuleKind, visible: Bool) { layout.setVisible(module, visible: visible); persistLayout() }
+    public func moveModule(from sourceIndex: Int, to destinationIndex: Int) { layout.move(from: sourceIndex, to: destinationIndex); persistLayout() }
+    public func moveModuleUp(_ module: V2BentoModuleKind) { layout.moveUp(module); persistLayout() }
+    public func moveModuleDown(_ module: V2BentoModuleKind) { layout.moveDown(module); persistLayout() }
+    public func resetLayout() { layout = V2BentoLayoutConfig(); persistLayout() }
 
     // MARK: - City, Method, Digit Style & Atomic Snapshot Sync
 
@@ -260,6 +241,24 @@ public final class V2TodayViewModel: ObservableObject {
         refresh(now: now, publishSnapshot: true)
     }
 
+    public func updateMadhab(_ newMadhab: CoreMadhab, now: Date = Date()) {
+        madhab = newMadhab
+        defaults.set(newMadhab.rawValue, forKey: Keys.madhab)
+        refresh(now: now, publishSnapshot: true)
+    }
+
+    public func resyncAdhanAlerts(
+        service: V2AdhanNotificationService? = nil,
+        now: Date = Date()
+    ) async {
+        let notifService = service ?? V2AdhanNotificationService(defaults: defaults)
+        var prefs = notifService.loadPreferences()
+        prefs.useArabicIndicDigits = useArabicIndicDigits
+        _ = await notifService.syncSchedule(
+            core: core, city: city, config: activeConfig, preferences: prefs, now: now, requestFajrAlarmAuthIfNeeded: false
+        )
+    }
+
     public func setUseArabicIndicDigits(_ enabled: Bool, now: Date = Date()) {
         useArabicIndicDigits = enabled
         defaults.set(enabled, forKey: V2OnboardingStore.Keys.arabicIndicDigits)
@@ -271,10 +270,10 @@ public final class V2TodayViewModel: ObservableObject {
             .flatMap(V2OfflineCityCatalog.city(byId:)) ?? city
         let latestMethod = defaults.string(forKey: V2OnboardingStore.Keys.method)
             .flatMap(CoreCalculationMethod.init(rawValue:)) ?? latestCity.defaultMethod
+        let latestMadhab = defaults.string(forKey: Keys.madhab)
+            .flatMap(CoreMadhab.init(rawValue:)) ?? latestCity.defaultMadhab
         let latestDigits = defaults.bool(forKey: V2OnboardingStore.Keys.arabicIndicDigits)
-        city = latestCity
-        method = latestMethod
-        useArabicIndicDigits = latestDigits
+        city = latestCity; method = latestMethod; madhab = latestMadhab; useArabicIndicDigits = latestDigits
         refresh(now: now, publishSnapshot: true)
     }
 
@@ -285,13 +284,11 @@ public final class V2TodayViewModel: ObservableObject {
         let year = Int32(comps.year ?? 2026)
         let month = UInt32(comps.month ?? 1)
         let day = UInt32(comps.day ?? 1)
+        let hijriOffset = Int8(V2HijriCalendarHelper.clampOffset(defaults.integer(forKey: V2HijriCalendarHelper.offsetStorageKey)))
 
         prayerTimes = try? core.computePrayerTimes(year: year, month: month, day: day, config: activeConfig)
         hijriDate = try? core.convertToHijri(
-            year: year,
-            month: UInt8(min(max(Int(month), 1), 12)),
-            day: UInt8(min(max(Int(day), 1), 31)),
-            offsetDays: 0
+            year: year, month: UInt8(min(max(Int(month), 1), 12)), day: UInt8(min(max(Int(day), 1), 31)), offsetDays: hijriOffset
         )
         readingProgress = try? core.getReadingProgress()
         dailyInspiration = V2DailyInspirationItem.forDate(now, timeZone: city.timeZone)
@@ -435,13 +432,7 @@ public final class V2TodayViewModel: ObservableObject {
     public static func dayKey(for date: Date, timeZone: TimeZone) -> String {
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = timeZone
-        let comps = cal.dateComponents([.year, .month, .day], from: date)
-        return String(
-            format: "%04d-%02d-%02d",
-            locale: DigitFormatter.posixLocale,
-            comps.year ?? 2026,
-            comps.month ?? 1,
-            comps.day ?? 1
-        )
+        let c = cal.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", locale: DigitFormatter.posixLocale, c.year ?? 2026, c.month ?? 1, c.day ?? 1)
     }
 }

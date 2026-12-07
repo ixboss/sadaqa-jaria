@@ -46,6 +46,7 @@ public struct TieredTabShellView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @AppStorage(V2ThemePreference.storageKey) private var themeRaw: String = V2ThemePreference.system.rawValue
 
     @StateObject private var onboardingStore: V2OnboardingStore
     @StateObject private var todayViewModel: V2TodayViewModel
@@ -80,18 +81,12 @@ public struct TieredTabShellView: View {
         _showOnboardingCover = State(initialValue: showOnboardingIfNeeded && !onboarding.isCompleted)
     }
 
-    private var palette: AtharTheme.Palette {
-        AtharTheme.palette(for: colorScheme)
+    private var themePreference: V2ThemePreference {
+        V2ThemePreference(rawValue: themeRaw) ?? .system
     }
 
-    private var useArabicIndicDigitsBinding: Binding<Bool> {
-        Binding(
-            get: { todayViewModel.useArabicIndicDigits },
-            set: { newValue in
-                todayViewModel.setUseArabicIndicDigits(newValue)
-                onboardingStore.setUseArabicIndicDigits(newValue)
-            }
-        )
+    private var palette: AtharTheme.Palette {
+        AtharTheme.palette(for: themePreference.preferredColorScheme ?? colorScheme)
     }
 
     public var body: some View {
@@ -113,8 +108,15 @@ public struct TieredTabShellView: View {
             )
         }
         .sheet(isPresented: $showSettingsSheet) {
-            SettingsSheetView(palette: palette, useArabicIndicDigits: useArabicIndicDigitsBinding)
+            V2SettingsView(
+                core: core,
+                todayViewModel: todayViewModel,
+                defaults: defaults,
+                palette: palette,
+                onOpenReliability: { showReliabilitySheet = true }
+            )
         }
+        .preferredColorScheme(themePreference.preferredColorScheme)
         .fullScreenCover(isPresented: $showOnboardingCover) {
             V2OnboardingView(store: onboardingStore) {
                 todayViewModel.syncFromDefaults()
@@ -278,6 +280,9 @@ public struct TieredTabShellView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(palette.canvas.ignoresSafeArea())
                 .navigationTitle(title)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbarBackground(palette.canvas, for: .navigationBar)
+                .toolbarBackground(.visible, for: .navigationBar)
                 .toolbar {
                     ToolbarItemGroup(placement: .topBarTrailing) {
                         Button {

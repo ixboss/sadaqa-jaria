@@ -212,22 +212,7 @@ public final class V2AppRootController: ObservableObject {
     public func handleActiveForeground(now: Date = Date()) async {
         let todayVM = V2TodayViewModel(core: core, defaults: defaults, now: now)
         todayVM.refresh(now: now, publishSnapshot: true)
-
-        var prefs = notificationService.loadPreferences()
-        prefs.useArabicIndicDigits = todayVM.useArabicIndicDigits
-        let config = CorePrayerConfig(
-            lat: todayVM.city.lat,
-            lng: todayVM.city.lng,
-            method: todayVM.method
-        )
-        _ = await notificationService.syncSchedule(
-            core: core,
-            city: todayVM.city,
-            config: config,
-            preferences: prefs,
-            now: now,
-            requestFajrAlarmAuthIfNeeded: false
-        )
+        await todayVM.resyncAdhanAlerts(service: notificationService, now: now)
         lastForegroundSyncAt = now
     }
 }

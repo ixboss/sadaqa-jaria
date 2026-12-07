@@ -212,11 +212,14 @@ public struct V2ReliabilityCenterView: View {
                     resyncActionButton
                 }
                 .padding(.horizontal, 16)
-                .padding(.vertical, 12)
+                .padding(.top, 16)
+                .padding(.bottom, 20)
             }
             .background(palette.canvas.ignoresSafeArea())
             .navigationTitle("Reliability Center")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(palette.canvas, for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Done") { dismiss() }
