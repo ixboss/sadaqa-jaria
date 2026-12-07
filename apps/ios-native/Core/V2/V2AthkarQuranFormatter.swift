@@ -297,6 +297,9 @@ public enum V2AthkarQuranFormatter {
 public struct V2TapDebounceGuard: Sendable {
     public static let defaultMinimumInterval: TimeInterval = 0.05
     public static let defaultPostCompletionLockout: TimeInterval = 0.45
+    /// 1µs epsilon absorbs IEEE-754 binary64 subtraction drift at exact boundary timestamps
+    /// (e.g. `10.450 - 10.000 == 0.4499999999999993 < 0.45`) and real Unix epoch ULPs.
+    private static let boundaryEpsilon: TimeInterval = 1e-6
 
     public let minimumInterval: TimeInterval
     public let postCompletionLockout: TimeInterval
@@ -313,10 +316,10 @@ public struct V2TapDebounceGuard: Sendable {
 
     public mutating func shouldAcceptTap(at timestamp: TimeInterval, isAppActive: Bool = true) -> Bool {
         guard isAppActive else { return false }
-        if let completedAt = lastCompletionTimestamp, (timestamp - completedAt) < postCompletionLockout {
+        if let completedAt = lastCompletionTimestamp, (timestamp - completedAt) + Self.boundaryEpsilon < postCompletionLockout {
             return false
         }
-        if let last = lastAcceptedTimestamp, (timestamp - last) < minimumInterval {
+        if let last = lastAcceptedTimestamp, (timestamp - last) + Self.boundaryEpsilon < minimumInterval {
             return false
         }
         lastAcceptedTimestamp = timestamp
