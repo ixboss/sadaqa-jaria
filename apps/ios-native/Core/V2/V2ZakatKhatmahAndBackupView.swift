@@ -71,7 +71,7 @@ public struct V2ZakatCalculatorView: View {
                 Text("Nisab: " + DigitFormatter.format(String(format: "%.2f", result.nisabThreshold), useArabicIndic: useArabicIndicDigits))
             }
             .font(.caption.weight(.medium))
-            .atharMonospacedDigits()
+            .monospacedDigit()
         }
         .foregroundStyle(result.isZakatDue ? palette.activePrayerInk : palette.primaryInk)
         .padding(18)
