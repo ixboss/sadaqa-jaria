@@ -18,6 +18,7 @@ public struct V2MushafPagerView: View {
     private let onClose: (() -> Void)?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @AppStorage(V2MushafPageTurnMode.storageKey) private var preferredTurnModeRaw: String = V2MushafPageTurnMode.horizontalSlide.rawValue
     @State private var showSpineNavigator: Bool = false
     @State private var showMushafSettings: Bool = false
@@ -61,62 +62,148 @@ public struct V2MushafPagerView: View {
     }
 
     public var body: some View {
-        pagerContent
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .overlay {
-                // Zero-reflow overlay HUD (opacity + hit-testing only -> canvas constraints never mutate)
-                VStack(spacing: 0) {
-                    topHUDBar
-                    Spacer(minLength: 0)
-                    bottomHUDBar
+        GeometryReader { geo in
+            let spreadMode = V2AdaptiveLayout.mushafSpreadMode(
+                horizontalSizeClass: horizontalSizeClass,
+                containerWidth: geo.size.width
+            )
+            let isTwoPageSpread = (spreadMode == .twoPageSpread)
+
+            adaptivePagerSurface(spreadMode: spreadMode)
+                .frame(width: geo.size.width, height: geo.size.height)
+                .overlay {
+                    // Zero-reflow overlay HUD (opacity + hit-testing only -> canvas constraints never mutate)
+                    VStack(spacing: 0) {
+                        topHUDBar
+                        Spacer(minLength: 0)
+                        bottomHUDBar(isTwoPageSpread: isTwoPageSpread)
+                    }
+                    .opacity(viewModel.isCleanMode ? 0 : 1)
+                    .allowsHitTesting(!viewModel.isCleanMode)
+                    .animation(cleanModeAnimation, value: viewModel.isCleanMode)
                 }
-                .opacity(viewModel.isCleanMode ? 0 : 1)
-                .allowsHitTesting(!viewModel.isCleanMode)
-                .animation(cleanModeAnimation, value: viewModel.isCleanMode)
-            }
-            .overlay(alignment: .top) {
-                if let session = viewModel.ephemeralSunnahSession, !session.isReturnChipDismissed {
-                    ephemeralWirdReturnChip(session: session)
-                        .padding(.top, viewModel.isCleanMode ? 12 : 76)
-                        .transition(.opacity.combined(with: .move(edge: .top)))
-                        .animation(cleanModeAnimation, value: viewModel.isCleanMode)
-                }
-            }
-            .overlay {
-                if showSpineNavigator {
-                    V2MushafSpineNavigator(
-                        isPresented: $showSpineNavigator,
-                        currentPage: viewModel.currentPage,
-                        palette: palette,
-                        useArabicIndicDigits: useArabicIndicDigits
-                    ) { targetPage in
-                        viewModel.goToPage(targetPage)
+                .overlay(alignment: .top) {
+                    if let session = viewModel.ephemeralSunnahSession, !session.isReturnChipDismissed {
+                        ephemeralWirdReturnChip(session: session)
+                            .padding(.top, viewModel.isCleanMode ? 12 : 82)
+                            .transition(.opacity.combined(with: .move(edge: .top)))
+                            .animation(cleanModeAnimation, value: viewModel.isCleanMode)
                     }
                 }
+                .overlay {
+                    if showSpineNavigator {
+                        V2MushafSpineNavigator(
+                            isPresented: $showSpineNavigator,
+                            currentPage: viewModel.currentPage,
+                            palette: palette,
+                            useArabicIndicDigits: useArabicIndicDigits
+                        ) { targetPage in
+                            viewModel.goToPage(targetPage)
+                        }
+                    }
+                }
+        }
+        .background(palette.canvas.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
+        .toolbar(.hidden, for: .tabBar)
+        .onAppear { viewModel.setCleanMode(true) }
+        .sheet(isPresented: $showMushafSettings) {
+            V2MushafSettingsSheet(
+                viewModel: viewModel,
+                l10n: l10n,
+                preferredTurnModeRaw: $preferredTurnModeRaw,
+                isReduceMotionEnabled: reduceMotion,
+                palette: palette
+            )
+        }
+        .sheet(item: $viewModel.selectedAyahForSheet) { ayah in
+            V2MushafTafsirAndShareView(
+                ayah: ayah,
+                tafsir: viewModel.tafsirAndTranslation(for: ayah),
+                isBookmarked: viewModel.isBookmarked(page: ayah.page, ayahNumber: ayah.ayahNumber),
+                palette: palette,
+                useArabicIndicDigits: useArabicIndicDigits,
+                onToggleBookmark: { viewModel.toggleBookmark(ayah: ayah) }
+            )
+        }
+    }
+
+    // MARK: - Adaptive Surface (Compact / Regular <=840 Centered / Regular >=840 2-Page RTL Spread)
+
+    @ViewBuilder
+    private func adaptivePagerSurface(spreadMode: V2MushafSpreadMode) -> some View {
+        switch spreadMode {
+        case .singleCompact:
+            pagerContent
+        case .singleCentered(let maxWidth):
+            ZStack {
+                palette.canvas.ignoresSafeArea()
+                pagerContent
+                    .frame(maxWidth: maxWidth, maxHeight: .infinity)
             }
-            .background(palette.canvas.ignoresSafeArea())
-            .toolbar(.hidden, for: .navigationBar)
-            .toolbar(.hidden, for: .tabBar)
-            .onAppear { viewModel.setCleanMode(true) }
-            .sheet(isPresented: $showMushafSettings) {
-                V2MushafSettingsSheet(
+        case .twoPageSpread:
+            twoPageSpreadBody
+        }
+    }
+
+    private var twoPageSpreadBody: some View {
+        let pair = V2AdaptiveLayout.spreadPagePair(for: viewModel.currentPage)
+        let rightData = viewModel.pageData(for: pair.rightPage)
+        let leftData = viewModel.pageData(for: pair.leftPage)
+
+        return HStack(spacing: 0) {
+            V2MushafPageCanvas(
+                viewModel: viewModel,
+                pageData: rightData,
+                palette: palette,
+                useArabicIndicDigits: useArabicIndicDigits,
+                isActiveOrPrefetchWindow: true,
+                onToggleCleanMode: toggleHUD,
+                onSelectAyah: { ayah in viewModel.selectedAyahForSheet = ayah },
+                onLongPressSpine: { showSpineNavigator = true }
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            Rectangle()
+                .fill(palette.border.opacity(0.85))
+                .frame(width: 1)
+                .padding(.vertical, 12)
+
+            if pair.leftPage != pair.rightPage {
+                V2MushafPageCanvas(
                     viewModel: viewModel,
-                    l10n: l10n,
-                    preferredTurnModeRaw: $preferredTurnModeRaw,
-                    isReduceMotionEnabled: reduceMotion,
-                    palette: palette
-                )
-            }
-            .sheet(item: $viewModel.selectedAyahForSheet) { ayah in
-                V2MushafTafsirAndShareView(
-                    ayah: ayah,
-                    tafsir: viewModel.tafsirAndTranslation(for: ayah),
-                    isBookmarked: viewModel.isBookmarked(page: ayah.page, ayahNumber: ayah.ayahNumber),
+                    pageData: leftData,
                     palette: palette,
                     useArabicIndicDigits: useArabicIndicDigits,
-                    onToggleBookmark: { viewModel.toggleBookmark(ayah: ayah) }
+                    isActiveOrPrefetchWindow: true,
+                    onToggleCleanMode: toggleHUD,
+                    onSelectAyah: { ayah in viewModel.selectedAyahForSheet = ayah },
+                    onLongPressSpine: { showSpineNavigator = true }
                 )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                palette.canvas
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
+        }
+        .environment(\.layoutDirection, .rightToLeft)
+        .id(pair.rightPage)
+        .transition(.opacity)
+        .animation(reduceMotion ? nil : .easeInOut(duration: V2MushafPageTurnMode.fastFadeDuration), value: pair.rightPage)
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 28, coordinateSpace: .local)
+                .onEnded { value in
+                    guard abs(value.translation.width) > abs(value.translation.height),
+                          abs(value.translation.width) >= 40 else { return }
+                    if value.translation.width > 0 {
+                        // RTL L->R swipe advances spread (+2 pages)
+                        viewModel.goToPage(min(V2MushafViewModel.maxPage, pair.rightPage + 2))
+                    } else {
+                        // RTL R->L swipe retreats spread (-2 pages)
+                        viewModel.goToPage(max(V2MushafViewModel.minPage, pair.rightPage - 2))
+                    }
+                }
+        )
     }
 
     // MARK: - 3-Mode 120fps Pager Content
@@ -224,7 +311,7 @@ public struct V2MushafPagerView: View {
             ? V2MushafCatalog.surah(forPage: viewModel.currentPage).nameAr
             : viewModel.activePageData.surahNameAr
 
-        return HStack(spacing: 8) {
+        return HStack(spacing: 4) {
             if let onClose {
                 Button(action: onClose) {
                     Image(systemName: l10n.isArabic ? "chevron.right" : "chevron.left")
@@ -232,6 +319,8 @@ public struct V2MushafPagerView: View {
                         .foregroundStyle(palette.goldAccent)
                         .frame(width: 34, height: 34)
                         .background(palette.canvas, in: Circle())
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(l10n.isArabic ? "العودة للمصحف" : "Back to Hub")
@@ -255,8 +344,10 @@ public struct V2MushafPagerView: View {
                 Image(systemName: "list.bullet.indent")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(palette.goldAccent)
-                    .frame(width: 32, height: 32)
+                    .frame(width: 34, height: 34)
                     .background(palette.canvas, in: Circle())
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel(l10n.isArabic ? "فهرس السور" : "Surah Spine")
@@ -265,8 +356,10 @@ public struct V2MushafPagerView: View {
                 Image(systemName: "slider.horizontal.3")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(palette.primaryInk)
-                    .frame(width: 32, height: 32)
+                    .frame(width: 34, height: 34)
                     .background(palette.canvas, in: Circle())
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel(l10n.t(.mushafSettingsTitle))
@@ -275,8 +368,10 @@ public struct V2MushafPagerView: View {
                 Image(systemName: viewModel.isHifzMode ? "eye.slash.fill" : "eye")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(viewModel.isHifzMode ? palette.activePrayerInk : palette.primaryInk)
-                    .frame(width: 32, height: 32)
+                    .frame(width: 34, height: 34)
                     .background(viewModel.isHifzMode ? palette.activePrayerHero : palette.canvas, in: Circle())
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Toggle Hifz Mode")
@@ -286,30 +381,36 @@ public struct V2MushafPagerView: View {
                 Image(systemName: marked ? "bookmark.fill" : "bookmark")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(marked ? palette.goldAccent : palette.primaryInk)
-                    .frame(width: 32, height: 32)
+                    .frame(width: 34, height: 34)
                     .background(palette.canvas, in: Circle())
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Bookmark Page")
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .background(palette.surface.opacity(0.95), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(palette.border, lineWidth: 1))
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(palette.surface.opacity(0.95), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(palette.border, lineWidth: 1))
         .padding(.horizontal, 12)
         .padding(.top, 8)
     }
 
     // MARK: - Bottom Floating RTL Scrubber HUD
 
-    private var bottomHUDBar: some View {
-        VStack(spacing: 8) {
-            HStack(spacing: 10) {
-                Button { viewModel.advancePage() } label: {
+    private func bottomHUDBar(isTwoPageSpread: Bool) -> some View {
+        let step = isTwoPageSpread ? 2 : 1
+        return VStack(spacing: 8) {
+            HStack(spacing: 6) {
+                Button {
+                    viewModel.goToPage(min(V2MushafViewModel.maxPage, viewModel.currentPage + step))
+                } label: {
                     Image(systemName: "chevron.left")
                         .font(.subheadline.weight(.bold))
                         .foregroundStyle(viewModel.currentPage < V2MushafViewModel.maxPage ? palette.emeraldAccent : palette.secondaryInk)
-                        .frame(width: 32, height: 32)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .disabled(viewModel.currentPage >= V2MushafViewModel.maxPage)
@@ -323,11 +424,14 @@ public struct V2MushafPagerView: View {
                     viewModel.goToPage(targetPage)
                 }
 
-                Button { viewModel.retreatPage() } label: {
+                Button {
+                    viewModel.goToPage(max(V2MushafViewModel.minPage, viewModel.currentPage - step))
+                } label: {
                     Image(systemName: "chevron.right")
                         .font(.subheadline.weight(.bold))
                         .foregroundStyle(viewModel.currentPage > V2MushafViewModel.minPage ? palette.emeraldAccent : palette.secondaryInk)
-                        .frame(width: 32, height: 32)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .disabled(viewModel.currentPage <= V2MushafViewModel.minPage)

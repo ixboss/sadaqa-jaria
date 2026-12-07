@@ -219,17 +219,52 @@ final class V2Wave22MushafAthkarTests: XCTestCase {
         XCTAssertTrue(V2AthkarQuranFormatter.isLongQuranicText(kursi))
         XCTAssertFalse(V2AthkarQuranFormatter.isLongQuranicText("بِاسْمِكَ اللَّهُمَّ أَمُوتُ وَأَحْيَا"))
 
-        // Never auto-advance on long Quranic passages when completing target count
-        let suite = "app.sadaqa.tests.wave22.noAutoAdvance.\(UUID().uuidString)"
+        // Wave 2.3A: Unified auto-advance across ALL cards (including long Quranic passages)
+        // plus 350-450ms completion beat & Peak-End summary without premature nil-session flash.
+        XCTAssertGreaterThanOrEqual(V2AthkarViewModel.completionBeatDuration, 0.35)
+        XCTAssertLessThanOrEqual(V2AthkarViewModel.completionBeatDuration, 0.45)
+
+        let suite = "app.sadaqa.tests.wave23a.unifiedAutoAdvance.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
 
         let vm = V2AthkarViewModel(core: ContaminatedSleepCoreAPI(), defaults: defaults)
         vm.startCollection(.sleep)
-        XCTAssertEqual(vm.currentIndex, 0) // cat-29-2 Ayat Al-Kursi (target = 1)
-        let event = vm.tapCurrentItem()
-        XCTAssertEqual(event, .itemCompleted)
-        XCTAssertEqual(vm.currentIndex, 0, "Long Quranic passage must NEVER auto-advance on completion")
+        XCTAssertEqual(vm.currentIndex, 0) // cat-29-2 Ayat Al-Kursi (long Quranic, target = 1)
+        XCTAssertFalse(vm.isPresentingCompletionSummary)
+
+        // Immediate mode: completing Quranic card auto-advances directly to index 1
+        let immediateEvent = vm.tapCurrentItem()
+        XCTAssertEqual(immediateEvent, .itemCompleted)
+        XCTAssertEqual(vm.currentIndex, 1, "Wave 2.3A unified auto-advance must advance on Quranic cards")
+        XCTAssertNotNil(vm.activeSession)
+
+        // Reset and test deferred checkmark bounce beat + Peak-End completion without nil-session flash
+        vm.resetActiveSession()
+        XCTAssertEqual(vm.currentIndex, 0)
+        XCTAssertFalse(vm.isPresentingCompletionSummary)
+        XCTAssertNil(vm.completionSummary)
+
+        let deferredFirst = vm.tapCurrentItem(deferAutoAdvance: true)
+        XCTAssertEqual(deferredFirst, .itemCompleted)
+        XCTAssertEqual(vm.pendingAutoAdvanceItemId, "cat-29-2")
+        XCTAssertEqual(vm.currentIndex, 0, "Deferred beat holds index until 400ms checkmark bounce completes")
+        XCTAssertTrue(vm.commitPendingAutoAdvance())
+        XCTAssertEqual(vm.currentIndex, 1, "Committing beat advances RTL to next card even for Quranic cards")
+        XCTAssertNil(vm.pendingAutoAdvanceItemId)
+
+        // Final card completion enters Peak-End completion view while keeping activeSession non-nil
+        let deferredFinal = vm.tapCurrentItem(deferAutoAdvance: true)
+        XCTAssertEqual(deferredFinal, .collectionCompleted)
+        XCTAssertTrue(vm.pendingCompletionSummary)
+        XCTAssertNotNil(vm.activeSession, "activeSession must NEVER become nil prematurely before dismiss")
+        XCTAssertFalse(vm.isPresentingCompletionSummary)
+
+        XCTAssertTrue(vm.commitPendingAutoAdvance())
+        XCTAssertTrue(vm.isPresentingCompletionSummary)
+        XCTAssertNotNil(vm.activeSession, "Peak-End summary keeps activeSession non-nil until user taps Done")
+        XCTAssertEqual(vm.completionSummary?.completedItemsCount, 2)
+        XCTAssertEqual(vm.completionSummary?.totalRecitationsCount, 2)
 
         // 450ms post-completion touch lockout blocks accidental taps immediately after completion
         var guardState = V2TapDebounceGuard()
@@ -239,6 +274,110 @@ final class V2Wave22MushafAthkarTests: XCTestCase {
         XCTAssertFalse(guardState.shouldAcceptTap(at: 10.100, isAppActive: true))
         XCTAssertFalse(guardState.shouldAcceptTap(at: 10.449, isAppActive: true))
         XCTAssertTrue(guardState.shouldAcceptTap(at: 10.450, isAppActive: true))
+    }
+
+    // MARK: - 5. Wave 2.3A Adaptive Layout (>=840pt 2-Page Spread), Contrast & Micro-Craft
+
+    @MainActor
+    func testWave23AAdaptiveLayoutModeMushafContrastAndConcentricRadii() {
+        // Adaptive layout thresholds: compact vs regular (<840 centered 680pt) vs regular (>=840 2-page spread)
+        XCTAssertEqual(V2AdaptiveLayout.twoPageSpreadMinWidth, 840)
+        XCTAssertEqual(V2AdaptiveLayout.singleRegularMaxWidth, 680)
+        XCTAssertEqual(V2AdaptiveLayout.todayAdaptiveMinColumnWidth, 340)
+        XCTAssertEqual(V2AdaptiveLayout.toolsAdaptiveMinColumnWidth, 320)
+
+        XCTAssertFalse(V2AdaptiveLayout.usesAdaptiveGrid(horizontalSizeClass: .compact))
+        XCTAssertFalse(V2AdaptiveLayout.usesAdaptiveGrid(horizontalSizeClass: nil))
+        XCTAssertTrue(V2AdaptiveLayout.usesAdaptiveGrid(horizontalSizeClass: .regular))
+
+        XCTAssertEqual(V2AdaptiveLayout.mushafSpreadMode(horizontalSizeClass: .compact, containerWidth: 393), .singleCompact)
+        XCTAssertEqual(V2AdaptiveLayout.mushafSpreadMode(horizontalSizeClass: .compact, containerWidth: 900), .singleCompact)
+        XCTAssertEqual(V2AdaptiveLayout.mushafSpreadMode(horizontalSizeClass: nil, containerWidth: 1024), .singleCompact)
+        XCTAssertEqual(
+            V2AdaptiveLayout.mushafSpreadMode(horizontalSizeClass: .regular, containerWidth: 768),
+            .singleCentered(maxWidth: 680)
+        )
+        XCTAssertEqual(
+            V2AdaptiveLayout.mushafSpreadMode(horizontalSizeClass: .regular, containerWidth: 839.5),
+            .singleCentered(maxWidth: 680)
+        )
+        XCTAssertEqual(V2AdaptiveLayout.mushafSpreadMode(horizontalSizeClass: .regular, containerWidth: 840), .twoPageSpread)
+        XCTAssertEqual(V2AdaptiveLayout.mushafSpreadMode(horizontalSizeClass: .regular, containerWidth: 1194), .twoPageSpread)
+
+        // RTL 2-page Madina spread pairing (odd page on right, even page on left)
+        let pair1 = V2AdaptiveLayout.spreadPagePair(for: 1)
+        XCTAssertEqual(pair1.rightPage, 1)
+        XCTAssertEqual(pair1.leftPage, 2)
+        let pair2 = V2AdaptiveLayout.spreadPagePair(for: 2)
+        XCTAssertEqual(pair2.rightPage, 1)
+        XCTAssertEqual(pair2.leftPage, 2)
+        let pair604 = V2AdaptiveLayout.spreadPagePair(for: 604)
+        XCTAssertEqual(pair604.rightPage, 603)
+        XCTAssertEqual(pair604.leftPage, 604)
+
+        // Light (#F7F4EC) WCAG contrast: Dark Antique Gold rosette #85651E (>=4.8:1), Quran ink #1E1A14
+        // Dark (#0C1813) halation softening: Quran ink #E6EDE7
+        XCTAssertEqual(AtharTheme.light.mushafInkHex, "#1E1A14")
+        XCTAssertEqual(AtharTheme.light.mushafRosetteHex, "#85651E")
+        XCTAssertEqual(AtharTheme.dark.mushafInkHex, "#E6EDE7")
+        XCTAssertEqual(AtharTheme.dark.mushafRosetteHex, "#D4B56A")
+        XCTAssertGreaterThanOrEqual(
+            AtharTheme.contrastRatio(foregroundHex: AtharTheme.light.mushafRosetteHex, backgroundHex: AtharTheme.Hex.lightCanvas),
+            4.8
+        )
+        XCTAssertGreaterThanOrEqual(
+            AtharTheme.contrastRatio(foregroundHex: AtharTheme.light.mushafInkHex, backgroundHex: AtharTheme.Hex.lightCanvas),
+            15.0
+        )
+        XCTAssertGreaterThanOrEqual(
+            AtharTheme.contrastRatio(foregroundHex: AtharTheme.dark.mushafInkHex, backgroundHex: AtharTheme.Hex.darkCanvas),
+            14.0
+        )
+        XCTAssertGreaterThanOrEqual(
+            AtharTheme.contrastRatio(foregroundHex: AtharTheme.Hex.darkSecondaryInk, backgroundHex: AtharTheme.Hex.darkSurface),
+            4.5
+        )
+        XCTAssertGreaterThanOrEqual(
+            AtharTheme.contrastRatio(foregroundHex: AtharTheme.Hex.lightSecondaryInk, backgroundHex: AtharTheme.Hex.lightCanvas),
+            4.5
+        )
+
+        // Full-bleed 10-12pt horizontal margins & larger width-fitted scale vs legacy boxed scale
+        XCTAssertEqual(V2MushafLayoutMetrics.horizontalSafeMargin(forWidth: 375), 10)
+        XCTAssertEqual(V2MushafLayoutMetrics.horizontalSafeMargin(forWidth: 393), 12)
+        let proSize = CGSize(width: 393, height: 852)
+        XCTAssertGreaterThan(
+            V2MushafPageCanvas.fullBleedFontSize(containerSize: proSize, isCeremonial: false),
+            V2MushafLayoutMetrics.fittedFontSize(containerSize: proSize, isCeremonial: false)
+        )
+
+        // Concentric corner radii helper: inner = max(8, outer - padding)
+        XCTAssertEqual(AtharTheme.concentricInnerRadius(outer: 24, padding: 12), 12)
+        XCTAssertEqual(AtharTheme.concentricInnerRadius(outer: 20, padding: 5), 15)
+        XCTAssertEqual(AtharTheme.concentricInnerRadius(outer: 18, padding: 14), 8)
+        XCTAssertEqual(AtharTheme.concentricInnerRadius(outer: 16, padding: 14), 8)
+
+        // Ramadan countdown Arabic comma spacing (flush comma + single trailing space)
+        let beforeRamadan = V2RamadanCountdown(isRamadanNow: false, daysRemaining: 75, monthsRemaining: 2, remainingDaysAfterMonths: 15, progressFraction: 0.78)
+        let arBadge = V2TodayBentoView.formattedRamadanBadge(
+            beforeRamadan,
+            isArabic: true,
+            ramadanMubarakText: "رمضان مبارك",
+            monthsUnit: "شهر",
+            daysUnit: "يوم",
+            useArabicIndic: false
+        )
+        XCTAssertEqual(arBadge, "2 شهر، 15 يوم")
+        XCTAssertFalse(arBadge.contains(" ،"))
+        let enBadge = V2TodayBentoView.formattedRamadanBadge(
+            beforeRamadan,
+            isArabic: false,
+            ramadanMubarakText: "Ramadan Mubarak",
+            monthsUnit: "mo",
+            daysUnit: "d",
+            useArabicIndic: false
+        )
+        XCTAssertEqual(enBadge, "2 mo, 15 d")
     }
 
     // MARK: - 4. Juz Spine Active Sync & Scrubber Juz-Only Haptics

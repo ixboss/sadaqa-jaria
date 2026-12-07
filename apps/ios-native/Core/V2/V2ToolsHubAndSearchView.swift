@@ -276,7 +276,14 @@ public struct V2FavoritesSheetView: View {
             .navigationTitle(l10n.t(.favorites)).navigationBarTitleDisplayMode(.inline)
             .toolbarBackground(palette.canvas, for: .navigationBar).toolbarBackground(.visible, for: .navigationBar)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) { Button(l10n.t(.done)) { dismiss() }.foregroundStyle(palette.goldAccent) }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { dismiss() } label: {
+                        Text(l10n.t(.done))
+                            .foregroundStyle(palette.goldAccent)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                }
             }
         }
         .environment(\.layoutDirection, l10n.layoutDirection)
@@ -335,6 +342,8 @@ public struct V2FavoritesSheetView: View {
 // MARK: - 3. Tools Hub View
 
 public struct V2ToolsHubView: View {
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+
     private let core: any CoreAPI
     @ObservedObject private var todayViewModel: V2TodayViewModel
     @ObservedObject private var l10n: V2L10n
@@ -354,43 +363,66 @@ public struct V2ToolsHubView: View {
 
     public var body: some View {
         ScrollView {
-            VStack(spacing: 12) {
-                NavigationLink { V2QiblaCompassView(core: core, city: todayViewModel.city, l10n: l10n, palette: palette, useArabicIndicDigits: useArabicIndicDigits) } label: {
-                    toolRow(icon: "safari.fill", title: l10n.t(.toolQiblaTitle), subtitle: "\(l10n.t(.toolQiblaSubtitle)) • \(l10n.cityName(todayViewModel.city))", accent: palette.emeraldAccent)
-                }.buttonStyle(.plain)
-
-                NavigationLink { V2HijriCalendarView(core: core, defaults: defaults, l10n: l10n, maghribTimestampMs: todayViewModel.prayerTimes?.maghrib, timeZone: todayViewModel.city.timeZone, palette: palette, useArabicIndicDigits: useArabicIndicDigits) } label: {
-                    toolRow(icon: "calendar", title: l10n.t(.toolHijriTitle), subtitle: l10n.t(.toolHijriSubtitle), accent: palette.goldAccent)
-                }.buttonStyle(.plain)
-
-                NavigationLink { V2ZakatCalculatorView(l10n: l10n, palette: palette, useArabicIndicDigits: useArabicIndicDigits) } label: {
-                    toolRow(icon: "scale.3d", title: l10n.t(.toolZakatTitle), subtitle: l10n.t(.toolZakatSubtitle), accent: palette.emeraldAccent)
-                }.buttonStyle(.plain)
-
-                NavigationLink { V2KhatmahPlannerView(core: core, defaults: defaults, l10n: l10n, palette: palette, useArabicIndicDigits: useArabicIndicDigits) { todayViewModel.refresh() } } label: {
-                    toolRow(icon: "book.pages.fill", title: l10n.t(.toolKhatmahTitle), subtitle: l10n.t(.toolKhatmahSubtitle), accent: palette.goldAccent)
-                }.buttonStyle(.plain)
-
-                Button(action: onOpenReliability) {
-                    toolRow(icon: "bell.badge.fill", title: l10n.t(.toolReliabilityTitle), subtitle: l10n.t(.toolReliabilitySubtitle), accent: palette.emeraldAccent)
-                }.buttonStyle(.plain)
-
-                NavigationLink { V2BackupManagerView(core: core, defaults: defaults, l10n: l10n, palette: palette) { todayViewModel.syncFromDefaults() } } label: {
-                    toolRow(icon: "externaldrive.badge.checkmark", title: l10n.t(.toolBackupTitle), subtitle: l10n.t(.toolBackupSubtitle), accent: palette.goldAccent)
-                }.buttonStyle(.plain)
-
-                NavigationLink { V2SourcesAndLicensesView(l10n: l10n, palette: palette) } label: {
-                    toolRow(icon: "doc.text.fill", title: l10n.t(.toolSourcesTitle), subtitle: l10n.t(.toolSourcesSubtitle), accent: palette.secondaryInk)
-                }.buttonStyle(.plain)
-            }.padding(16)
+            Group {
+                if V2AdaptiveLayout.usesAdaptiveGrid(horizontalSizeClass: horizontalSizeClass) {
+                    LazyVGrid(
+                        columns: [GridItem(.adaptive(minimum: V2AdaptiveLayout.toolsAdaptiveMinColumnWidth), spacing: 12)],
+                        spacing: 12
+                    ) {
+                        toolsCards
+                    }
+                } else {
+                    VStack(spacing: 12) {
+                        toolsCards
+                    }
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 16)
+            .padding(.bottom, V2TodaySpacing.tabBarBreathingInset)
         }
         .background(palette.canvas.ignoresSafeArea())
     }
 
+    @ViewBuilder
+    private var toolsCards: some View {
+        NavigationLink { V2QiblaCompassView(core: core, city: todayViewModel.city, l10n: l10n, palette: palette, useArabicIndicDigits: useArabicIndicDigits) } label: {
+            toolRow(icon: "safari.fill", title: l10n.t(.toolQiblaTitle), subtitle: "\(l10n.t(.toolQiblaSubtitle)) • \(l10n.cityName(todayViewModel.city))", accent: palette.emeraldAccent)
+        }.buttonStyle(.plain)
+
+        NavigationLink { V2HijriCalendarView(core: core, defaults: defaults, l10n: l10n, maghribTimestampMs: todayViewModel.prayerTimes?.maghrib, timeZone: todayViewModel.city.timeZone, palette: palette, useArabicIndicDigits: useArabicIndicDigits) } label: {
+            toolRow(icon: "calendar", title: l10n.t(.toolHijriTitle), subtitle: l10n.t(.toolHijriSubtitle), accent: palette.goldAccent)
+        }.buttonStyle(.plain)
+
+        NavigationLink { V2ZakatCalculatorView(l10n: l10n, palette: palette, useArabicIndicDigits: useArabicIndicDigits) } label: {
+            toolRow(icon: "scale.3d", title: l10n.t(.toolZakatTitle), subtitle: l10n.t(.toolZakatSubtitle), accent: palette.emeraldAccent)
+        }.buttonStyle(.plain)
+
+        NavigationLink { V2KhatmahPlannerView(core: core, defaults: defaults, l10n: l10n, palette: palette, useArabicIndicDigits: useArabicIndicDigits) { todayViewModel.refresh() } } label: {
+            toolRow(icon: "book.pages.fill", title: l10n.t(.toolKhatmahTitle), subtitle: l10n.t(.toolKhatmahSubtitle), accent: palette.goldAccent)
+        }.buttonStyle(.plain)
+
+        Button(action: onOpenReliability) {
+            toolRow(icon: "bell.badge.fill", title: l10n.t(.toolReliabilityTitle), subtitle: l10n.t(.toolReliabilitySubtitle), accent: palette.emeraldAccent)
+        }.buttonStyle(.plain)
+
+        NavigationLink { V2BackupManagerView(core: core, defaults: defaults, l10n: l10n, palette: palette) { todayViewModel.syncFromDefaults() } } label: {
+            toolRow(icon: "externaldrive.badge.checkmark", title: l10n.t(.toolBackupTitle), subtitle: l10n.t(.toolBackupSubtitle), accent: palette.goldAccent)
+        }.buttonStyle(.plain)
+
+        NavigationLink { V2SourcesAndLicensesView(l10n: l10n, palette: palette) } label: {
+            toolRow(icon: "doc.text.fill", title: l10n.t(.toolSourcesTitle), subtitle: l10n.t(.toolSourcesSubtitle), accent: palette.secondaryInk)
+        }.buttonStyle(.plain)
+    }
+
     private func toolRow(icon: String, title: String, subtitle: String, accent: Color) -> some View {
-        HStack(spacing: 14) {
+        let outerRadius: CGFloat = 18
+        let cardPadding: CGFloat = 14
+        let iconRadius = AtharTheme.concentricInnerRadius(outer: outerRadius, padding: cardPadding)
+
+        return HStack(spacing: 14) {
             Image(systemName: icon).font(.system(size: 18, weight: .semibold)).foregroundStyle(accent)
-                .frame(width: 40, height: 40).background(accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .frame(width: 40, height: 40).background(accent.opacity(0.14), in: RoundedRectangle(cornerRadius: iconRadius, style: .continuous))
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.subheadline.weight(.bold)).foregroundStyle(palette.primaryInk)
                 Text(subtitle).font(.caption).foregroundStyle(palette.secondaryInk)
@@ -398,8 +430,8 @@ public struct V2ToolsHubView: View {
             Spacer()
             Image(systemName: l10n.isArabic ? "chevron.left" : "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(palette.secondaryInk)
         }
-        .padding(14).frame(maxWidth: .infinity, alignment: .leading)
-        .background(palette.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(palette.border, lineWidth: 1))
+        .padding(cardPadding).frame(maxWidth: .infinity, alignment: .leading)
+        .background(palette.surface, in: RoundedRectangle(cornerRadius: outerRadius, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: outerRadius, style: .continuous).strokeBorder(palette.border, lineWidth: 1))
     }
 }

@@ -50,6 +50,55 @@ public enum AtharShellTab: String, CaseIterable, Hashable, Sendable {
     }
 }
 
+// MARK: - Concentric Corner Radii & Adaptive Layout Helpers (iOS 18+ Safe)
+
+public extension AtharTheme {
+    /// Explicit iOS 18+-safe concentric inner corner radius (`max(8, outer - padding)`).
+    static func concentricInnerRadius(outer: CGFloat, padding: CGFloat, minimum: CGFloat = 8) -> CGFloat {
+        max(minimum, outer - padding)
+    }
+}
+
+public enum V2MushafSpreadMode: Equatable, Sendable {
+    case singleCompact
+    case singleCentered(maxWidth: CGFloat)
+    case twoPageSpread
+}
+
+public enum V2AdaptiveLayout {
+    public static let twoPageSpreadMinWidth: CGFloat = 840
+    public static let singleRegularMaxWidth: CGFloat = 680
+    public static let todayAdaptiveMinColumnWidth: CGFloat = 340
+    public static let toolsAdaptiveMinColumnWidth: CGFloat = 320
+
+    public static func usesAdaptiveGrid(horizontalSizeClass: UserInterfaceSizeClass?) -> Bool {
+        horizontalSizeClass == .regular
+    }
+
+    public static func mushafSpreadMode(
+        horizontalSizeClass: UserInterfaceSizeClass?,
+        containerWidth: CGFloat
+    ) -> V2MushafSpreadMode {
+        guard horizontalSizeClass == .regular else { return .singleCompact }
+        if containerWidth >= twoPageSpreadMinWidth {
+            return .twoPageSpread
+        }
+        return .singleCentered(maxWidth: singleRegularMaxWidth)
+    }
+
+    /// RTL 2-page Madina Mushaf spread pairing: odd page on right (leading in RTL), even page on left.
+    public static func spreadPagePair(
+        for page: Int,
+        minPage: Int = V2QPC1FontCache.minPage,
+        maxPage: Int = V2QPC1FontCache.maxPage
+    ) -> (rightPage: Int, leftPage: Int) {
+        let clamped = min(max(page, minPage), maxPage)
+        let rightPage = clamped.isMultiple(of: 2) ? max(minPage, clamped - 1) : clamped
+        let leftPage = min(maxPage, rightPage + 1)
+        return (rightPage, leftPage)
+    }
+}
+
 public struct TieredTabShellView: View {
     private let core: any CoreAPI
     private let defaults: UserDefaults
@@ -190,6 +239,7 @@ public struct TieredTabShellView: View {
                 tabNavigationContainer(title: AtharShellTab.search.localizedTitle(l10n)) { globalSearchContent }
             }
         }
+        .tabViewStyle(.sidebarAdaptable)
         .tint(palette.goldAccent)
         .environment(\.layoutDirection, AtharShellTab.lockedTabBarLayoutDirection)
     }
@@ -303,16 +353,28 @@ public struct TieredTabShellView: View {
                 .toolbar {
                     ToolbarItemGroup(placement: .topBarTrailing) {
                         Button { showFavoritesSheet = true } label: {
-                            Image(systemName: "bookmark.fill").foregroundStyle(palette.goldAccent)
-                        }.accessibilityLabel(l10n.t(.favorites))
+                            Image(systemName: "bookmark.fill")
+                                .foregroundStyle(palette.goldAccent)
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .accessibilityLabel(l10n.t(.favorites))
 
                         Button { showReliabilitySheet = true } label: {
-                            Image(systemName: "bell.badge.fill").foregroundStyle(palette.emeraldAccent)
-                        }.accessibilityLabel(l10n.t(.reliabilityCenter))
+                            Image(systemName: "bell.badge.fill")
+                                .foregroundStyle(palette.emeraldAccent)
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .accessibilityLabel(l10n.t(.reliabilityCenter))
 
                         Button { showSettingsSheet = true } label: {
-                            Image(systemName: "gearshape.fill").foregroundStyle(palette.primaryInk)
-                        }.accessibilityLabel(l10n.t(.settings))
+                            Image(systemName: "gearshape.fill")
+                                .foregroundStyle(palette.primaryInk)
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .accessibilityLabel(l10n.t(.settings))
                     }
                 }
         }

@@ -11,6 +11,35 @@
 
 import SwiftUI
 
+// MARK: - Mushaf Light/Dark High-Contrast Ink & Rosette Tokens
+
+public extension AtharTheme.Hex {
+    /// Warm ink on Light `#F7F4EC` paper (>= 15:1 WCAG AAA).
+    static let lightMushafInk = "#1E1A14"
+    /// Softened off-white Quran ink on Dark `#0C1813` canvas to reduce OLED halation.
+    static let darkMushafInk = "#E6EDE7"
+}
+
+public extension AtharTheme.Palette {
+    var isLightPaper: Bool {
+        canvasHex.caseInsensitiveCompare(AtharTheme.Hex.lightCanvas) == .orderedSame
+    }
+
+    /// Quran script ink: `#1E1A14` in Light Mode, softened `#E6EDE7` in Dark Mode.
+    var mushafInkHex: String {
+        isLightPaper ? AtharTheme.Hex.lightMushafInk : AtharTheme.Hex.darkMushafInk
+    }
+
+    var mushafInk: Color { AtharTheme.color(hex: mushafInkHex) }
+
+    /// Verse rosette color: Dark Antique Gold `#85651E` (>=4.8:1) on Light `#F7F4EC`, `#D4B56A` on Dark.
+    var mushafRosetteHex: String {
+        isLightPaper ? AtharTheme.Hex.lightGoldAccent : AtharTheme.Hex.darkGoldAccent
+    }
+
+    var mushafRosette: Color { AtharTheme.color(hex: mushafRosetteHex) }
+}
+
 public struct V2MushafPageCanvas: View {
     @ObservedObject private var viewModel: V2MushafViewModel
     private let pageData: V2MushafPageData
@@ -55,24 +84,44 @@ public struct V2MushafPageCanvas: View {
         .environment(\.layoutDirection, .rightToLeft)
     }
 
-    // MARK: - 15-Line Zero-Vertical-Scroll Madina Canvas & Ceremonial p1-2 Frame
+    // MARK: - 15-Line Full-Bleed Zero-Vertical-Scroll Madina Canvas & Ceremonial p1-2 Frame
+
+    /// Full-bleed Ayah-scale font sizing fitted to 10-12pt horizontal margins (zero kashida, 15 canonical lines).
+    nonisolated public static func fullBleedFontSize(containerSize: CGSize, isCeremonial: Bool) -> CGFloat {
+        let safeW = max(containerSize.width, 320)
+        let safeH = max(containerSize.height, 480)
+        let horizontalMargin = V2MushafLayoutMetrics.horizontalSafeMargin(forWidth: safeW)
+        if isCeremonial {
+            let usableHeight = max(240, safeH - 24 - 26 - 24 - 12 - 8)
+            let lineHeight = min(usableHeight / 10.2, 50)
+            let heightDriven = min(max(lineHeight * 0.58, 18), 27)
+            let usableWidth = max(220, safeW - (horizontalMargin * 2) - 32)
+            let widthDriven = min(max(usableWidth / 13.8, 18), 27)
+            return min(heightDriven, widthDriven)
+        }
+        let usableHeight = max(240, safeH - 24 - 26 - 12 - 8)
+        let lineHeight = usableHeight / 15.0
+        let heightDriven = min(max(lineHeight * 0.64, 15.5), 28.0)
+        let usableLineWidth = max(240, safeW - (horizontalMargin * 2))
+        let widthDriven = min(max(usableLineWidth / 15.4, 16.5), 28.0)
+        return min(heightDriven, widthDriven)
+    }
 
     private var qpc15LineZeroScrollBody: some View {
         GeometryReader { geo in
             let isCeremonial = V2MushafLayoutMetrics.isCeremonialPage(pageData.pageNumber)
             let headerHeight: CGFloat = 24
             let footerHeight: CGFloat = 26
-            let cardVerticalPad: CGFloat = 10
-            let outerVerticalPad: CGFloat = 6
+            let outerVerticalPad: CGFloat = 4
             let safeHorizontalMargin = V2MushafLayoutMetrics.horizontalSafeMargin(forWidth: geo.size.width)
-            let usableHeight = max(240, geo.size.height - headerHeight - footerHeight - (cardVerticalPad * 2) - (outerVerticalPad * 2) - 8)
-            let fittedFontSize = V2MushafLayoutMetrics.fittedFontSize(containerSize: geo.size, isCeremonial: isCeremonial)
+            let usableHeight = max(240, geo.size.height - headerHeight - footerHeight - (outerVerticalPad * 2) - 8)
+            let fittedFontSize = Self.fullBleedFontSize(containerSize: geo.size, isCeremonial: isCeremonial)
             let resolvedFont: V2QPC1ResolvedFont? = isActiveOrPrefetchWindow
                 ? viewModel.fontCache.font(forPage: pageData.pageNumber, size: fittedFontSize)
                 : nil
 
             VStack(spacing: 4) {
-                cleanTopHeaderChrome
+                cleanTopHeaderChrome(horizontalMargin: safeHorizontalMargin)
                     .frame(height: headerHeight)
 
                 if isCeremonial {
@@ -91,20 +140,13 @@ public struct V2MushafPageCanvas: View {
                                 .frame(height: lineHeight)
                         }
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, cardVerticalPad)
-                    .background(
-                        RoundedRectangle(cornerRadius: 18, style: .continuous)
-                            .fill(palette.canvas)
-                            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(palette.border.opacity(0.65), lineWidth: 1))
-                    )
                     .padding(.horizontal, safeHorizontalMargin)
                     .contentShape(Rectangle())
                     .onTapGesture { onToggleCleanMode() }
                     .onLongPressGesture(minimumDuration: 0.35) { onLongPressSpine() }
                 }
 
-                cleanBottomPagePill
+                cleanBottomPagePill(horizontalMargin: safeHorizontalMargin)
                     .frame(height: footerHeight)
             }
             .padding(.vertical, outerVerticalPad)
@@ -121,7 +163,10 @@ public struct V2MushafPageCanvas: View {
         let nonBlank = pageData.lines.filter { $0.kind != .blank }
         let displayLines = nonBlank.isEmpty ? pageData.lines : nonBlank
         let rowHeight = min(max(usableHeight / CGFloat(max(displayLines.count + 2, 10)), 34), 48)
-        let goldHairline = AtharTheme.color(hex: V2MushafLayoutMetrics.ceremonialGoldHairlineHex)
+        let goldHairline = palette.mushafRosette
+        let outerRadius: CGFloat = 20
+        let insetPadding: CGFloat = 5
+        let innerRadius = AtharTheme.concentricInnerRadius(outer: outerRadius, padding: insetPadding)
 
         return VStack(spacing: 0) {
             Spacer(minLength: 0)
@@ -132,23 +177,23 @@ public struct V2MushafPageCanvas: View {
                         .frame(height: rowHeight)
                 }
             }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 22)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 20)
             .background(
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                RoundedRectangle(cornerRadius: outerRadius, style: .continuous)
                     .fill(palette.canvas)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                RoundedRectangle(cornerRadius: outerRadius, style: .continuous)
                     .strokeBorder(goldHairline.opacity(0.68), lineWidth: 1.0)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 15, style: .continuous)
-                    .strokeBorder(goldHairline.opacity(0.32), lineWidth: 0.75)
-                    .padding(5)
+                RoundedRectangle(cornerRadius: innerRadius, style: .continuous)
+                    .strokeBorder(goldHairline.opacity(0.35), lineWidth: 0.75)
+                    .padding(insetPadding)
             )
             .overlay(ceremonialCornerOrnaments(color: goldHairline))
-            .padding(.horizontal, safeHorizontalMargin + 6)
+            .padding(.horizontal, safeHorizontalMargin)
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -176,12 +221,12 @@ public struct V2MushafPageCanvas: View {
         .allowsHitTesting(false)
     }
 
-    private var cleanTopHeaderChrome: some View {
+    private func cleanTopHeaderChrome(horizontalMargin: CGFloat = 12) -> some View {
         let surahTitle = pageData.surahNameAr.isEmpty ? V2MushafCatalog.surah(forPage: pageData.pageNumber).nameAr : pageData.surahNameAr
         return HStack {
             Text(surahTitle)
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(palette.goldAccent.opacity(0.9))
+                .foregroundStyle(palette.goldAccent)
                 .lineLimit(1)
             Spacer(minLength: 8)
             Text(DigitFormatter.format("الجزء \(pageData.juz)", useArabicIndic: useArabicIndicDigits))
@@ -189,14 +234,14 @@ public struct V2MushafPageCanvas: View {
                 .foregroundStyle(palette.secondaryInk)
                 .atharMonospacedDigits()
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, horizontalMargin)
     }
 
-    private var cleanBottomPagePill: some View {
+    private func cleanBottomPagePill(horizontalMargin: CGFloat = 12) -> some View {
         HStack {
             Text(DigitFormatter.format("الحزب \(pageData.hizb)", useArabicIndic: useArabicIndicDigits))
-                .font(.caption2)
-                .foregroundStyle(palette.secondaryInk.opacity(0.8))
+                .font(.caption2.weight(.medium))
+                .foregroundStyle(palette.secondaryInk)
                 .atharMonospacedDigits()
             Spacer()
             Text(DigitFormatter.format("\(pageData.pageNumber)", useArabicIndic: useArabicIndicDigits))
@@ -208,7 +253,7 @@ public struct V2MushafPageCanvas: View {
                 .overlay(Capsule().strokeBorder(palette.goldAccent.opacity(0.35), lineWidth: 1))
                 .atharMonospacedDigits()
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, horizontalMargin)
     }
 
     @ViewBuilder
@@ -218,12 +263,11 @@ public struct V2MushafPageCanvas: View {
             ornamentalSurahHeaderBanner(title: line.surahTitleAr ?? pageData.surahNameAr)
         case .bismillah:
             Text(line.textQPCHafs.isEmpty ? "بِسْمِ ٱللَّهِ ٱلرَّحْمَـٰنِ ٱلرَّحِيمِ" : line.textQPCHafs)
-                .font(V2MushafTypography.uthmaniFont(size: min(max(fontSize * 0.94, 15), 24)))
-                .foregroundStyle(palette.primaryInk)
+                .font(V2MushafTypography.uthmaniFont(size: min(max(fontSize * 0.94, 15), 25)))
+                .foregroundStyle(palette.mushafInk)
                 .multilineTextAlignment(.center)
                 .lineLimit(1)
-                .minimumScaleFactor(0.58)
-                .padding(.horizontal, 4)
+                .minimumScaleFactor(0.55)
         case .ayahLine:
             ayahLineView(line, resolvedFont: resolvedFont, fontSize: fontSize)
         case .blank:
@@ -232,7 +276,9 @@ public struct V2MushafPageCanvas: View {
     }
 
     private func ornamentalSurahHeaderBanner(title: String) -> some View {
-        HStack(spacing: 10) {
+        let outerRadius: CGFloat = 12
+        let innerRadius = AtharTheme.concentricInnerRadius(outer: outerRadius, padding: 3)
+        return HStack(spacing: 10) {
             Image(systemName: "diamond.fill").font(.system(size: 7)).foregroundStyle(palette.goldAccent)
             Spacer(minLength: 4)
             Text(title)
@@ -245,15 +291,15 @@ public struct V2MushafPageCanvas: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 3)
-        .background(palette.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(palette.surface, in: RoundedRectangle(cornerRadius: outerRadius, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
+            RoundedRectangle(cornerRadius: outerRadius, style: .continuous)
                 .strokeBorder(palette.goldAccent.opacity(0.55), lineWidth: 1.2)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .strokeBorder(palette.goldAccent.opacity(0.22), lineWidth: 0.7)
-                .padding(2.5)
+            RoundedRectangle(cornerRadius: innerRadius, style: .continuous)
+                .strokeBorder(palette.goldAccent.opacity(0.24), lineWidth: 0.7)
+                .padding(3)
         )
     }
 
@@ -268,20 +314,20 @@ public struct V2MushafPageCanvas: View {
                 if useQPCGlyphs {
                     Text(line.codeV1Glyphs)
                         .font(resolvedFont?.swiftUIFont ?? V2MushafTypography.uthmaniFont(size: fontSize))
-                        .foregroundStyle(palette.primaryInk)
+                        .foregroundStyle(palette.mushafInk)
                 } else {
                     Text(V2MushafTypography.attributedAyahText(
                         line.textQPCHafs,
                         fontSize: fontSize,
-                        inkColor: palette.primaryInk
+                        inkColor: palette.mushafInk,
+                        rosetteColor: palette.mushafRosette
                     ))
                 }
             }
             .multilineTextAlignment(.center)
             .lineLimit(1)
-            .minimumScaleFactor(0.42)
+            .minimumScaleFactor(0.45)
             .allowsTightening(true)
-            .padding(.horizontal, 4)
             .frame(maxWidth: .infinity, alignment: .center)
             .opacity(isHidden ? 0.06 : 1.0)
             .accessibilityLabel(a11yLabel.isEmpty ? line.textQPCHafs : a11yLabel)
@@ -322,13 +368,13 @@ public struct V2MushafPageCanvas: View {
                     if ayah.numberInSurah == 1 && ayah.surah != 1 && ayah.surah != 9 {
                         Text("بِسْمِ ٱللَّهِ ٱلرَّحْمَـٰنِ ٱلرَّحِيمِ")
                             .font(V2MushafTypography.uthmaniFont(size: max(18, reflowBodySize - 2)))
-                            .foregroundStyle(palette.primaryInk)
+                            .foregroundStyle(palette.mushafInk)
                             .frame(maxWidth: .infinity, alignment: .center)
                             .padding(.vertical, 4)
                     }
                     reflowAyahCard(ayah)
                 }
-                cleanBottomPagePill.padding(.top, 8).padding(.bottom, 24)
+                cleanBottomPagePill(horizontalMargin: 0).padding(.top, 8).padding(.bottom, 24)
             }
             .padding(.horizontal, 16)
         }
@@ -340,6 +386,9 @@ public struct V2MushafPageCanvas: View {
     private func reflowAyahCard(_ ayah: V2MushafAyah) -> some View {
         let isHidden = viewModel.isAyahHiddenByHifz(ayah.ayahNumber)
         let isMarked = viewModel.isBookmarked(page: ayah.page, ayahNumber: ayah.ayahNumber)
+        let outerRadius: CGFloat = 18
+        let cardPadding: CGFloat = 14
+        let innerRadius = AtharTheme.concentricInnerRadius(outer: outerRadius, padding: cardPadding)
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text(ayah.attributionAr).font(.caption.weight(.semibold)).foregroundStyle(palette.goldAccent)
@@ -358,14 +407,15 @@ public struct V2MushafPageCanvas: View {
                         Text("اضغط لإظهار الآية (وضع الحفظ)").font(.subheadline.weight(.medium))
                     }
                     .foregroundStyle(palette.goldAccent).frame(maxWidth: .infinity).padding(.vertical, 16)
-                    .background(palette.canvas.opacity(0.8), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .background(palette.canvas.opacity(0.8), in: RoundedRectangle(cornerRadius: innerRadius, style: .continuous))
                 }.buttonStyle(.plain)
             } else {
                 Text(V2MushafTypography.attributedAyahText(
                     ayah.textQPCHafs,
                     fallbackAyahNumber: ayah.numberInSurah,
                     fontSize: reflowBodySize,
-                    inkColor: palette.primaryInk
+                    inkColor: palette.mushafInk,
+                    rosetteColor: palette.mushafRosette
                 ))
                 .lineSpacing(10)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -375,8 +425,8 @@ public struct V2MushafPageCanvas: View {
                 }
             }
         }
-        .padding(14)
-        .background(palette.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(palette.border, lineWidth: 1))
+        .padding(cardPadding)
+        .background(palette.surface, in: RoundedRectangle(cornerRadius: outerRadius, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: outerRadius, style: .continuous).strokeBorder(palette.border, lineWidth: 1))
     }
 }

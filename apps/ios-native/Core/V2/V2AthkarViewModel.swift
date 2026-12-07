@@ -152,10 +152,35 @@ public enum V2AthkarHapticEvent: Equatable, Sendable {
     case collectionCompleted
 }
 
+public struct V2AthkarCompletionSummary: Equatable, Sendable {
+    public let sessionId: String
+    public let titleAr: String
+    public let titleEn: String
+    public let completedItemsCount: Int
+    public let totalRecitationsCount: Int
+
+    public init(
+        sessionId: String,
+        titleAr: String,
+        titleEn: String,
+        completedItemsCount: Int,
+        totalRecitationsCount: Int
+    ) {
+        self.sessionId = sessionId
+        self.titleAr = titleAr
+        self.titleEn = titleEn
+        self.completedItemsCount = completedItemsCount
+        self.totalRecitationsCount = totalRecitationsCount
+    }
+}
+
 // MARK: - ViewModel
 
 @MainActor
 public final class V2AthkarViewModel: ObservableObject {
+    /// Checkmark bounce beat duration (350-450ms) before RTL spring auto-advance.
+    public static let completionBeatDuration: TimeInterval = 0.40
+
     private enum StorageKey {
         static let completedPrefix = "v2.athkar.completed."
         static let tapsPrefix = "v2.athkar.taps."
@@ -182,6 +207,10 @@ public final class V2AthkarViewModel: ObservableObject {
         didSet { defaults.set(showTranslation, forKey: StorageKey.showTranslation) }
     }
     @Published public private(set) var lastHapticEvent: V2AthkarHapticEvent?
+    @Published public private(set) var isPresentingCompletionSummary: Bool = false
+    @Published public private(set) var completionSummary: V2AthkarCompletionSummary?
+    @Published public private(set) var pendingAutoAdvanceItemId: String?
+    @Published public private(set) var pendingCompletionSummary: Bool = false
 
     public init(
         core: any CoreAPI,
@@ -244,6 +273,10 @@ public final class V2AthkarViewModel: ObservableObject {
     public func openSession(id: String, titleAr: String, titleEn: String, items: [V2AthkarItem]) {
         activeSession = V2AthkarActiveSession(id: id, titleAr: titleAr, titleEn: titleEn, items: items)
         currentIndex = items.firstIndex(where: { !isItemCompleted($0) }) ?? 0
+        isPresentingCompletionSummary = false
+        completionSummary = nil
+        pendingAutoAdvanceItemId = nil
+        pendingCompletionSummary = false
     }
 
     public var currentItem: V2AthkarItem? {
@@ -284,12 +317,14 @@ public final class V2AthkarViewModel: ObservableObject {
     }
 
     @discardableResult
-    public func tapCurrentItem() -> V2AthkarHapticEvent? {
+    public func tapCurrentItem(deferAutoAdvance: Bool = false) -> V2AthkarHapticEvent? {
         guard let session = activeSession, session.items.indices.contains(currentIndex) else { return nil }
         let item = session.items[currentIndex]
         let current = completedCount(for: item)
         guard current < item.countTarget else {
-            if !V2AthkarQuranFormatter.isLongQuranicPassage(item) {
+            if session.items.allSatisfy({ isItemCompleted($0) }) {
+                presentCompletionSummary(for: session)
+            } else {
                 advanceToNextIncomplete(in: session)
             }
             return nil
@@ -305,9 +340,18 @@ public final class V2AthkarViewModel: ObservableObject {
                 completedCollectionIds.insert(session.id)
                 persistCompletedCollections()
                 event = .collectionCompleted
+                if deferAutoAdvance {
+                    pendingAutoAdvanceItemId = item.id
+                    pendingCompletionSummary = true
+                } else {
+                    presentCompletionSummary(for: session)
+                }
             } else {
                 event = .itemCompleted
-                if !V2AthkarQuranFormatter.isLongQuranicPassage(item) {
+                if deferAutoAdvance {
+                    pendingAutoAdvanceItemId = item.id
+                    pendingCompletionSummary = false
+                } else {
                     advanceToNextIncomplete(in: session)
                 }
             }
@@ -318,10 +362,53 @@ public final class V2AthkarViewModel: ObservableObject {
         return event
     }
 
+    /// Commits a deferred completion beat transition across ALL cards (including Quranic):
+    /// advances to the next incomplete dhikr or enters Peak-End completion without clearing `activeSession`.
+    @discardableResult
+    public func commitPendingAutoAdvance() -> Bool {
+        guard let session = activeSession else {
+            cancelPendingAutoAdvance()
+            return false
+        }
+        if pendingCompletionSummary {
+            cancelPendingAutoAdvance()
+            presentCompletionSummary(for: session)
+            return true
+        }
+        guard pendingAutoAdvanceItemId != nil else { return false }
+        pendingAutoAdvanceItemId = nil
+        if session.items.allSatisfy({ isItemCompleted($0) }) {
+            presentCompletionSummary(for: session)
+        } else {
+            advanceToNextIncomplete(in: session)
+        }
+        return true
+    }
+
+    public func cancelPendingAutoAdvance() {
+        pendingAutoAdvanceItemId = nil
+        pendingCompletionSummary = false
+    }
+
+    private func presentCompletionSummary(for session: V2AthkarActiveSession) {
+        let totalRecitations = session.items.reduce(0) { $0 + $1.countTarget }
+        completionSummary = V2AthkarCompletionSummary(
+            sessionId: session.id,
+            titleAr: session.titleAr,
+            titleEn: session.titleEn,
+            completedItemsCount: session.items.count,
+            totalRecitationsCount: totalRecitations
+        )
+        isPresentingCompletionSummary = true
+    }
+
     public func resetCurrentItem() {
         guard let item = currentItem, let session = activeSession else { return }
         tapCounts[item.id] = 0
         completedCollectionIds.remove(session.id)
+        cancelPendingAutoAdvance()
+        isPresentingCompletionSummary = false
+        completionSummary = nil
         persistTapCounts()
         persistCompletedCollections()
     }
@@ -331,6 +418,9 @@ public final class V2AthkarViewModel: ObservableObject {
         for item in session.items { tapCounts[item.id] = 0 }
         completedCollectionIds.remove(session.id)
         currentIndex = 0
+        cancelPendingAutoAdvance()
+        isPresentingCompletionSummary = false
+        completionSummary = nil
         persistTapCounts()
         persistCompletedCollections()
     }

@@ -35,6 +35,7 @@ public struct V2TactileCardButtonStyle: ButtonStyle {
 
 public struct V2TodayBentoView: View {
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @ObservedObject private var viewModel: V2TodayViewModel
     @ObservedObject private var l10n: V2L10n
     private let palette: AtharTheme.Palette
@@ -73,22 +74,62 @@ public struct V2TodayBentoView: View {
         AtharTheme.activeSurface(for: palette, isNightWindow: viewModel.isNightWindow)
     }
 
+    /// Formats Ramadan countdown badge with clean Arabic comma spacing (`، `) and English comma spacing (`, `).
+    nonisolated public static func formattedRamadanBadge(
+        _ countdown: V2RamadanCountdown,
+        isArabic: Bool,
+        ramadanMubarakText: String,
+        monthsUnit: String,
+        daysUnit: String,
+        useArabicIndic: Bool
+    ) -> String {
+        if countdown.isRamadanNow { return ramadanMubarakText }
+        let separator = isArabic ? "، " : ", "
+        let raw = "\(countdown.monthsRemaining) \(monthsUnit)\(separator)\(countdown.remainingDaysAfterMonths) \(daysUnit)"
+        return DigitFormatter.format(raw, useArabicIndic: useArabicIndic)
+    }
+
     private var bodyContent: some View {
-        VStack(spacing: 12) {
+        let isRegularWidth = V2AdaptiveLayout.usesAdaptiveGrid(horizontalSizeClass: horizontalSizeClass)
+        let adaptiveModules = viewModel.layout.visibleModules.filter { $0 != .salahCheckIn }
+
+        return VStack(spacing: 12) {
             headerStatusRow
             timeOfDayContextPill
-            if viewModel.gravityMode == .critical {
-                prayerHeroSection
-                hijriAndQiblaPairRow
-            } else {
-                hijriAndQiblaPairRow
-                prayerHeroSection
-            }
             if viewModel.isEditMode {
+                if viewModel.gravityMode == .critical {
+                    prayerHeroSection
+                    hijriAndQiblaPairRow
+                } else {
+                    hijriAndQiblaPairRow
+                    prayerHeroSection
+                }
                 editModeBanner
                 ForEach(viewModel.layout.orderedModules) { editableModuleRow(for: $0) }
+            } else if isRegularWidth {
+                LazyVGrid(
+                    columns: [GridItem(.adaptive(minimum: V2AdaptiveLayout.todayAdaptiveMinColumnWidth), spacing: 12)],
+                    alignment: .leading,
+                    spacing: 12
+                ) {
+                    if viewModel.gravityMode == .critical {
+                        prayerHeroSection
+                        hijriAndQiblaPairRow
+                    } else {
+                        hijriAndQiblaPairRow
+                        prayerHeroSection
+                    }
+                    ForEach(adaptiveModules) { moduleView(for: $0) }
+                }
             } else {
-                ForEach(viewModel.layout.visibleModules) { moduleView(for: $0) }
+                if viewModel.gravityMode == .critical {
+                    prayerHeroSection
+                    hijriAndQiblaPairRow
+                } else {
+                    hijriAndQiblaPairRow
+                    prayerHeroSection
+                }
+                ForEach(adaptiveModules) { moduleView(for: $0) }
             }
         }
         .padding(.horizontal, 16)
@@ -137,6 +178,8 @@ public struct V2TodayBentoView: View {
                 .padding(.vertical, 7)
                 .background(viewModel.isEditMode ? activeSurface.background : palette.surface, in: Capsule())
                 .overlay(Capsule().strokeBorder(viewModel.isEditMode ? activeSurface.border : palette.border, lineWidth: 1))
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel(viewModel.isEditMode ? l10n.t(.finishEditingBento) : l10n.t(.editBento))
@@ -191,6 +234,7 @@ public struct V2TodayBentoView: View {
                 if let onOpenPostPrayerAthkar { onOpenPostPrayerAthkar() } else { onSelectTab(.athkar) }
             }
         )
+        .contentTransition(.numericText(countsDown: true))
     }
 
     // MARK: - Drag-and-Drop Edit Mode (Trailing 16pt Reorder Handles, Zero Legacy Arrows)
@@ -291,19 +335,12 @@ public struct V2TodayBentoView: View {
     private func moduleView(for module: V2BentoModuleKind) -> some View {
         switch module {
         case .continueReadingWird:
-            V2TodayReadingCardView(
-                viewModel: viewModel, l10n: l10n, palette: palette,
-                onOpenMushaf: { selectionFeedbackCount += 1; onSelectTab(.mushaf) },
-                onOpenSurahAlKahf: {
-                    selectionFeedbackCount += 1
-                    if let onOpenSurahAlKahf { onOpenSurahAlKahf() } else { onSelectTab(.mushaf) }
-                }
-            )
-            .simultaneousGesture(stationaryEditModeLongPress)
+            continueReadingWirdCard
+                .simultaneousGesture(stationaryEditModeLongPress)
         case .salahCheckIn:
             EmptyView()
         case .dailyInspiration:
-            V2TodayInspirationCardView(viewModel: viewModel, l10n: l10n, palette: palette)
+            dailyInspirationCard
                 .simultaneousGesture(stationaryEditModeLongPress)
         case .quickActions:
             VStack(spacing: 12) {
@@ -314,11 +351,137 @@ public struct V2TodayBentoView: View {
         }
     }
 
+    private var continueReadingWirdCard: some View {
+        let page = viewModel.readingProgress?.page ?? 1
+        let line = viewModel.readingProgress?.lineNumber ?? 1
+        let outerRadius: CGFloat = 18
+        let cardPadding: CGFloat = 14
+        let iconRadius = AtharTheme.concentricInnerRadius(outer: outerRadius, padding: cardPadding)
+
+        return VStack(alignment: .leading, spacing: 10) {
+            Button {
+                selectionFeedbackCount += 1
+                onSelectTab(.mushaf)
+            } label: {
+                HStack(spacing: 14) {
+                    Image(systemName: "book.closed.fill")
+                        .font(.title3)
+                        .foregroundStyle(palette.goldAccent)
+                        .frame(width: 42, height: 42)
+                        .background(palette.canvas, in: RoundedRectangle(cornerRadius: iconRadius, style: .continuous))
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(l10n.t(.continueReadingWird))
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(palette.primaryInk)
+                        Text(DigitFormatter.format("\(l10n.t(.pageLabel)) \(page) • \(l10n.t(.lineLabel)) \(line) • \(l10n.t(.pagesPerDay))", useArabicIndic: viewModel.useArabicIndicDigits))
+                            .font(.caption)
+                            .foregroundStyle(palette.secondaryInk)
+                            .atharMonospacedDigits()
+                    }
+                    Spacer()
+                    Image(systemName: l10n.isArabic ? "chevron.left" : "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(palette.secondaryInk)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if viewModel.isJumuahKahfWindow {
+                Button {
+                    selectionFeedbackCount += 1
+                    if let onOpenSurahAlKahf { onOpenSurahAlKahf() } else { onSelectTab(.mushaf) }
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "sparkles")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(palette.goldAccent)
+                        Text(l10n.t(.surahAlKahfJumuah))
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(palette.primaryInk)
+                        Spacer(minLength: 4)
+                        Image(systemName: l10n.isArabic ? "arrow.left" : "arrow.right")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(palette.goldAccent)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(palette.canvas, in: Capsule())
+                    .overlay(Capsule().strokeBorder(palette.goldAccent.opacity(0.45), lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(l10n.t(.surahAlKahfJumuah))
+            }
+        }
+        .padding(cardPadding)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(palette.surface, in: RoundedRectangle(cornerRadius: outerRadius, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: outerRadius, style: .continuous).strokeBorder(palette.border))
+    }
+
+    private var dailyInspirationCard: some View {
+        let item = viewModel.currentInspirationItem
+        let sharePayload = "\(item.textAr)\n\n\(item.textEn)\n— \(item.source)"
+        let outerRadius: CGFloat = 20
+        let cardPadding: CGFloat = 16
+        let innerRadius = AtharTheme.concentricInnerRadius(outer: outerRadius, padding: cardPadding)
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Picker("", selection: $viewModel.selectedInspirationTab) {
+                    Text(l10n.t(.dailyAyah)).tag(V2InspirationTab.ayah)
+                    Text(l10n.t(.dailyHadith)).tag(V2InspirationTab.hadith)
+                    Text(l10n.t(.dailyDua)).tag(V2InspirationTab.dua)
+                }
+                .pickerStyle(.segmented)
+
+                ShareLink(item: sharePayload) {
+                    Image(systemName: "square.and.arrow.up")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(palette.goldAccent)
+                        .frame(width: 34, height: 34)
+                        .background(palette.canvas, in: RoundedRectangle(cornerRadius: innerRadius, style: .continuous))
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel(l10n.t(.share))
+            }
+            Text(item.textAr)
+                .font(.title3.weight(.semibold))
+                .foregroundStyle(palette.primaryInk)
+                .lineSpacing(8)
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .environment(\.layoutDirection, .rightToLeft)
+                .padding(.vertical, 4)
+            if !l10n.isArabic {
+                Text(item.textEn)
+                    .font(.footnote)
+                    .foregroundStyle(palette.secondaryInk)
+                    .lineSpacing(4)
+            }
+            Text(item.source)
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(palette.goldAccent)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .environment(\.layoutDirection, .rightToLeft)
+        }
+        .padding(cardPadding)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(palette.surface, in: RoundedRectangle(cornerRadius: outerRadius, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: outerRadius, style: .continuous).strokeBorder(palette.border))
+    }
+
     private var ramadanCountdownCard: some View {
         let rc = viewModel.ramadanCountdown
-        let badge = rc.isRamadanNow
-            ? l10n.t(.ramadanMubarak)
-            : DigitFormatter.format("\(rc.monthsRemaining) \(l10n.t(.monthsRemaining)) · \(rc.remainingDaysAfterMonths) \(l10n.t(.daysRemaining))", useArabicIndic: viewModel.useArabicIndicDigits)
+        let badge = Self.formattedRamadanBadge(
+            rc,
+            isArabic: l10n.isArabic,
+            ramadanMubarakText: l10n.t(.ramadanMubarak),
+            monthsUnit: l10n.t(.monthsRemaining),
+            daysUnit: l10n.t(.daysRemaining),
+            useArabicIndic: viewModel.useArabicIndicDigits
+        )
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Label(l10n.t(.ramadanCountdown), systemImage: "moon.stars.fill")
@@ -339,8 +502,8 @@ public struct V2TodayBentoView: View {
             .frame(height: 7)
         }
         .padding(14)
-        .background(palette.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(palette.border, lineWidth: 1))
+        .background(palette.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(palette.border, lineWidth: 1))
     }
 
     private var quickActionsTiles: some View {
