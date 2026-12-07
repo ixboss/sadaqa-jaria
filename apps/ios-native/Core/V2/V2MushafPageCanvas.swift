@@ -27,6 +27,8 @@ public enum V2MushafTypography {
         "\u{06DD}\(DigitFormatter.toArabicIndic("\(number)"))"
     }
 
+    private static let endOfAyahScalar = Unicode.Scalar(0x06DD)!
+
     /// Normalizes plain `﴿N﴾` markers to ornamental `\u{06DD}N` (zero space) for authentic Uthmani rendering.
     public static func formatOrnamentalLine(_ text: String, fallbackAyahNumber: UInt32? = nil) -> String {
         guard !text.isEmpty else { return text }
@@ -38,7 +40,7 @@ public enum V2MushafTypography {
         }
         // Ensure zero space between `\u{06DD}` and following digits, normalizing Western digits to Arabic-Indic.
         out = compactOrnamentalMarkers(out)
-        if !out.contains("\u{06DD}"), let num = fallbackAyahNumber, num > 0 {
+        if !out.unicodeScalars.contains(endOfAyahScalar), let num = fallbackAyahNumber, num > 0 {
             out += " \(ornamentalAyahMarker(number: num))"
         }
         return out
@@ -59,13 +61,14 @@ public enum V2MushafTypography {
         attributed.font = baseFont
         attributed.foregroundColor = inkColor
 
-        var cursor = normalized.startIndex
-        while cursor < normalized.endIndex {
-            if normalized[cursor] == "\u{06DD}" {
+        let scalars = normalized.unicodeScalars
+        var cursor = scalars.startIndex
+        while cursor < scalars.endIndex {
+            if scalars[cursor] == endOfAyahScalar {
                 let start = cursor
-                var end = normalized.index(after: cursor)
-                while end < normalized.endIndex, isArabicIndicDigit(normalized[end]) {
-                    end = normalized.index(after: end)
+                var end = scalars.index(after: cursor)
+                while end < scalars.endIndex, isArabicIndicDigit(scalars[end]) {
+                    end = scalars.index(after: end)
                 }
                 if let attrRange = Range(start..<end, in: attributed) {
                     attributed[attrRange].foregroundColor = rosetteColor
@@ -73,7 +76,7 @@ public enum V2MushafTypography {
                 }
                 cursor = end
             } else {
-                cursor = normalized.index(after: cursor)
+                cursor = scalars.index(after: cursor)
             }
         }
         return attributed
@@ -88,38 +91,52 @@ public enum V2MushafTypography {
         return "الآية \(first)"
     }
 
-    private static func isArabicIndicDigit(_ ch: Character) -> Bool {
-        ch >= "٠" && ch <= "٩"
+    private static func isArabicIndicDigit(_ scalar: Unicode.Scalar) -> Bool {
+        scalar.value >= 0x0660 && scalar.value <= 0x0669
     }
 
-    private static func isAsciiDigit(_ ch: Character) -> Bool {
-        ch >= "0" && ch <= "9"
+    private static func isAsciiDigit(_ scalar: Unicode.Scalar) -> Bool {
+        scalar.value >= 0x0030 && scalar.value <= 0x0039
     }
 
+    private static func isMarkerWhitespace(_ scalar: Unicode.Scalar) -> Bool {
+        scalar == " " || scalar == "\u{00A0}" || scalar == "\u{2009}" || scalar == "\u{202F}"
+    }
+
+    /// Operates on `unicodeScalars` because `U+06DD` (`ARABIC END OF AYAH`) has Unicode
+    /// `Grapheme_Cluster_Break = Prepend` and fuses with the following space or digit into one `Character`.
     private static func compactOrnamentalMarkers(_ text: String) -> String {
-        guard text.contains("\u{06DD}") else { return text }
-        var result = ""
-        result.reserveCapacity(text.count)
-        var i = text.startIndex
-        while i < text.endIndex {
-            let ch = text[i]
-            if ch == "\u{06DD}" {
-                result.append(ch)
-                var j = text.index(after: i)
-                while j < text.endIndex && text[j] == " " {
-                    j = text.index(after: j)
+        let scalars = text.unicodeScalars
+        guard scalars.contains(endOfAyahScalar) else { return text }
+        var outScalars = String.UnicodeScalarView()
+        outScalars.reserveCapacity(scalars.count)
+        var i = scalars.startIndex
+        while i < scalars.endIndex {
+            let scalar = scalars[i]
+            if scalar == endOfAyahScalar {
+                outScalars.append(scalar)
+                var j = scalars.index(after: i)
+                while j < scalars.endIndex && isMarkerWhitespace(scalars[j]) {
+                    j = scalars.index(after: j)
                 }
-                while j < text.endIndex && (isArabicIndicDigit(text[j]) || isAsciiDigit(text[j])) {
-                    result.append(contentsOf: DigitFormatter.toArabicIndic(String(text[j])))
-                    j = text.index(after: j)
+                while j < scalars.endIndex {
+                    let digit = scalars[j]
+                    if isArabicIndicDigit(digit) {
+                        outScalars.append(digit)
+                    } else if isAsciiDigit(digit), let converted = Unicode.Scalar(0x0660 + (digit.value - 0x0030)) {
+                        outScalars.append(converted)
+                    } else {
+                        break
+                    }
+                    j = scalars.index(after: j)
                 }
                 i = j
             } else {
-                result.append(ch)
-                i = text.index(after: i)
+                outScalars.append(scalar)
+                i = scalars.index(after: i)
             }
         }
-        return result
+        return String(outScalars)
     }
 }
 
