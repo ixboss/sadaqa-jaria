@@ -11,6 +11,9 @@
 
 import Combine
 import Foundation
+#if canImport(MetricKit)
+import MetricKit
+#endif
 import SwiftUI
 
 // MARK: - Compile-Time Staged Release Train Guards (Apple Guideline 2.3.1)
@@ -160,6 +163,179 @@ public enum V2AppBootstrapper {
     }
 }
 
+// MARK: - Zero-SDK MetricKit Diagnostics & Sanitized Snapshot (Pillar 5)
+
+public struct V2MetricKitSummary: Codable, Equatable, Sendable {
+    public let lastPayloadAtISO8601: String?
+    public let crashCount: Int
+    public let hangCount: Int
+    public let cpuExceptionCount: Int
+    public let diskWriteExceptionCount: Int
+}
+
+public final class V2MetricKitDiagnosticsManager: NSObject, @unchecked Sendable {
+    public static let shared = V2MetricKitDiagnosticsManager()
+    public static let storageKey = "sadaqa.v2.diagnostics.metricKitSummary"
+
+    private let lock = NSLock()
+    private var isSubscribed: Bool = false
+    private let defaults: UserDefaults
+
+    public init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        super.init()
+    }
+
+    /// Registers Apple MetricKit subscriber once at app startup (zero third-party SDKs).
+    public func start() {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !isSubscribed else { return }
+        isSubscribed = true
+        #if canImport(MetricKit) && os(iOS)
+        MXMetricManager.shared.add(self)
+        #endif
+    }
+
+    public var isActive: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return isSubscribed
+    }
+
+    public func recordSummary(
+        crashCount: Int,
+        hangCount: Int,
+        cpuExceptionCount: Int = 0,
+        diskWriteExceptionCount: Int = 0,
+        at date: Date = Date()
+    ) {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime]
+        let summary = V2MetricKitSummary(
+            lastPayloadAtISO8601: formatter.string(from: date),
+            crashCount: max(0, crashCount),
+            hangCount: max(0, hangCount),
+            cpuExceptionCount: max(0, cpuExceptionCount),
+            diskWriteExceptionCount: max(0, diskWriteExceptionCount)
+        )
+        if let encoded = try? JSONEncoder().encode(summary) {
+            defaults.set(encoded, forKey: Self.storageKey)
+        }
+    }
+
+    public func latestSummary() -> V2MetricKitSummary? {
+        guard let data = defaults.data(forKey: Self.storageKey) else { return nil }
+        return try? JSONDecoder().decode(V2MetricKitSummary.self, from: data)
+    }
+
+    public func statusDescription() -> String {
+        guard let summary = latestSummary(), let ts = summary.lastPayloadAtISO8601 else {
+            return isActive ? "subscribed (no payloads yet)" : "idle"
+        }
+        return "subscribed (last=\(ts), crashes=\(summary.crashCount), hangs=\(summary.hangCount), cpu=\(summary.cpuExceptionCount), disk=\(summary.diskWriteExceptionCount))"
+    }
+}
+
+#if canImport(MetricKit) && os(iOS)
+extension V2MetricKitDiagnosticsManager: MXMetricManagerSubscriber {
+    public func didReceive(_ payloads: [MXMetricPayload]) {
+        guard !payloads.isEmpty else { return }
+        let existing = latestSummary()
+        recordSummary(
+            crashCount: existing?.crashCount ?? 0,
+            hangCount: existing?.hangCount ?? 0,
+            cpuExceptionCount: existing?.cpuExceptionCount ?? 0,
+            diskWriteExceptionCount: existing?.diskWriteExceptionCount ?? 0,
+            at: Date()
+        )
+    }
+
+    public func didReceive(_ payloads: [MXDiagnosticPayload]) {
+        guard !payloads.isEmpty else { return }
+        var crashes = 0
+        var hangs = 0
+        var cpu = 0
+        var disk = 0
+        for payload in payloads {
+            crashes += payload.crashDiagnostics?.count ?? 0
+            hangs += payload.hangDiagnostics?.count ?? 0
+            cpu += payload.cpuExceptionDiagnostics?.count ?? 0
+            disk += payload.diskWriteExceptionDiagnostics?.count ?? 0
+        }
+        recordSummary(
+            crashCount: crashes,
+            hangCount: hangs,
+            cpuExceptionCount: cpu,
+            diskWriteExceptionCount: disk,
+            at: Date()
+        )
+    }
+}
+#endif
+
+/// Strictly sanitized diagnostic snapshot with ZERO PII, ZERO GPS coordinates, and ZERO user content.
+public struct V2DiagnosticSnapshot: Codable, Equatable, Sendable {
+    public static let dbSchemaVersionConstant: String = "v1"
+
+    public let appVersion: String
+    public let buildNumber: String
+    public let iosVersion: String
+    public let deviceModel: String
+    public let dbSchemaVersion: String
+    public let locale: String
+    public let metricKitStatus: String
+
+    /// Hardware identifier (e.g. "iPhone17,1") via POSIX uname — never user-assigned device name.
+    public static func hardwareModelIdentifier() -> String {
+        var systemInfo = utsname()
+        uname(&systemInfo)
+        let bytes = withUnsafeBytes(of: &systemInfo.machine) { raw -> [UInt8] in
+            Array(raw.prefix { $0 != 0 })
+        }
+        let decoded = String(decoding: bytes, as: UTF8.self)
+        return decoded.isEmpty ? "iOS-Device" : decoded
+    }
+
+    public static func current(
+        bundle: Bundle = .main,
+        defaults: UserDefaults = .standard,
+        localeIdentifier: String? = nil,
+        diagnosticsManager: V2MetricKitDiagnosticsManager = .shared
+    ) -> V2DiagnosticSnapshot {
+        let appVersion = (bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "1.0.0"
+        let buildNumber = (bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String) ?? "10"
+        let osVer = ProcessInfo.processInfo.operatingSystemVersion
+        let iosVersion = "\(osVer.majorVersion).\(osVer.minorVersion).\(osVer.patchVersion)"
+        let rawLocale = localeIdentifier
+            ?? defaults.string(forKey: V2AppLanguagePreference.storageKey)
+            ?? Locale.current.language.languageCode?.identifier
+            ?? "ar"
+        let sanitizedLocale = String(rawLocale.prefix(12))
+            .filter { $0.isLetter || $0 == "-" || $0 == "_" }
+
+        return V2DiagnosticSnapshot(
+            appVersion: appVersion,
+            buildNumber: buildNumber,
+            iosVersion: iosVersion,
+            deviceModel: hardwareModelIdentifier(),
+            dbSchemaVersion: dbSchemaVersionConstant,
+            locale: sanitizedLocale.isEmpty ? "ar" : sanitizedLocale,
+            metricKitStatus: diagnosticsManager.statusDescription()
+        )
+    }
+
+    public func sanitizedJSONString() -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        guard let data = try? encoder.encode(self),
+              let str = String(data: data, encoding: .utf8) else {
+            return "{}"
+        }
+        return str
+    }
+}
+
 // MARK: - Root Phase Controller
 
 public enum V2AppRootPhase: Equatable, Sendable {
@@ -201,6 +377,7 @@ public final class V2AppRootController: ObservableObject {
         self.onboardingStore = store
         self.notificationService = notificationService ?? V2AdhanNotificationService(defaults: defaults)
         self.phase = store.isCompleted ? .shell : .onboarding
+        V2MetricKitDiagnosticsManager.shared.start()
     }
 
     public func completeOnboarding() {

@@ -64,12 +64,10 @@ targets:
         CFBundleVersion: "10"
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
-        NSMotionUsageDescription: "اتجاه القبلة عبر حساس البوصلة."
-        NSLocationWhenInUseUsageDescription: "تحديد مدينتك وحساب اتجاه القبلة بدقة دون اتصال بالإنترنت."
-        NSAlarmKitUsageDescription: "تنبيه صلاة الفجر بصوت واضح حتى في وضع عدم الإزعاج عند تفعيلك لهذا الخيار."
+        NSLocationWhenInUseUsageDescription: "تحديد مدينتك وحساب اتجاه القبلة بدقة دون اتصال بالإنترنت. Used offline to select your nearest city and calculate Qibla direction; your location never leaves your device."
+        NSAlarmKitUsageDescription: "تنبيه صلاة الفجر بصوت واضح حتى في وضع عدم الإزعاج عند تفعيلك لهذا الخيار. Used only when you opt in to Fajr AlarmKit alerts."
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
-        UIBackgroundModes: [audio]   # athkar hands-free TTS / recitation playback
         UIAppFonts:
           - Resources/fonts/UthmanicHafs1Ver18.ttf
         ITSAppUsesNonExemptEncryption: false
@@ -89,6 +87,8 @@ targets:
       - path: Widgets/V2
       - path: Widgets/WidgetSnapshotReader.swift
       - path: Core/V2/V2WidgetTimelineBuilder.swift
+      - path: Support/PrivacyInfo.xcprivacy
+        buildPhase: resources
       - path: Resources/fonts/UthmanicHafs1Ver18.ttf
         buildPhase: resources
     info:
@@ -105,6 +105,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.sadaqa.ios.widgets
         CODE_SIGN_ENTITLEMENTS: Support/Widgets.entitlements
+        TARGETED_DEVICE_FAMILY: "1,2"
 
   SadaqaJariaTests:
     type: bundle.unit-test

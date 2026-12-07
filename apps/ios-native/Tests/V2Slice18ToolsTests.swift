@@ -183,6 +183,155 @@ final class V2Slice18ToolsTests: XCTestCase {
         XCTAssertFalse(try rollbackCore.listBookmarks().contains(where: { $0.uuid == "bm-slice18b-1" }))
     }
 
+    func testSadaqaBackupHardeningRejectsPathTraversalOversizedZipBombAndBadSHA256() throws {
+        let (defaults, suite) = makeIsolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let core = MockCoreAPI()
+        try core.upsertBookmark(CoreBookmarkRecord(
+            uuid: "bm-hardening-1", page: 18, lineNumber: 2, ayahNumber: 120,
+            labelAr: "سورة البقرة", createdAt: 100, updatedAt: 200, deleted: false
+        ))
+        try core.logSalahState(CoreSalahLogEntry(
+            uuid: "salah-hardening-1", dayKey: "2026-03-15", prayerName: .fajr,
+            status: .prayed, loggedAt: 100, updatedAt: 200, deleted: false
+        ))
+        let validJSON = try V2SadaqaBackupService.exportBackup(
+            core: core, defaults: defaults, salahDayKeys: ["2026-03-15"]
+        )
+
+        // 1. Valid ZIP-wrapped .sadaqa v1 archive round-trips cleanly
+        let validZip = V2SadaqaBackupService.packageBackupAsZip(validJSON, entryName: "backup.json")
+        let decodedZip = try V2SadaqaBackupService.validate(validZip)
+        XCTAssertEqual(decodedZip.schemaVersion, 1)
+        XCTAssertEqual(decodedZip.payload.bookmarks.first?.uuid, "bm-hardening-1")
+
+        // 2. Reject path traversal (../) in ZIP archive entry
+        let traversalZip = V2SadaqaBackupService.packageBackupAsZip(validJSON, entryName: "../evil.json")
+        XCTAssertThrowsError(try V2SadaqaBackupService.validate(traversalZip)) { err in
+            XCTAssertEqual(err as? V2SadaqaBackupError, .pathTraversalDetected("../evil.json"))
+        }
+
+        // 3. Reject absolute path (/etc/passwd) in ZIP archive entry
+        let absoluteZip = V2SadaqaBackupService.packageBackupAsZip(validJSON, entryName: "/etc/passwd")
+        XCTAssertThrowsError(try V2SadaqaBackupService.validate(absoluteZip)) { err in
+            XCTAssertEqual(err as? V2SadaqaBackupError, .pathTraversalDetected("/etc/passwd"))
+        }
+
+        // 4. Reject path traversal inside JSON record identifier
+        let validEnv = try JSONDecoder().decode(V2SadaqaBackupEnvelope.self, from: validJSON)
+        let badBm = V2BackupBookmark(
+            uuid: "../escape-id", page: 1, lineNumber: nil, ayahNumber: nil,
+            labelAr: nil, createdAt: 1, updatedAt: 2, deleted: false
+        )
+        let badPayload = V2SadaqaBackupPayload(
+            exportedAtMs: validEnv.payload.exportedAtMs,
+            bookmarks: [badBm],
+            salahLog: [],
+            khatmah: validEnv.payload.khatmah,
+            preferences: validEnv.payload.preferences
+        )
+        let badHash = try V2SadaqaBackupService.computeSHA256(for: badPayload)
+        let badJSON = try JSONEncoder().encode(V2SadaqaBackupEnvelope(
+            format: "sadaqa", schemaVersion: 1, sha256: badHash, payload: badPayload
+        ))
+        XCTAssertThrowsError(try V2SadaqaBackupService.validate(badJSON)) { err in
+            XCTAssertEqual(err as? V2SadaqaBackupError, .pathTraversalDetected("../escape-id"))
+        }
+
+        // 5. Reject oversized payload (>50 MB cap)
+        let oversized = Data(count: V2SadaqaBackupEnvelope.maxDecompressedBytes + 1)
+        XCTAssertThrowsError(try V2SadaqaBackupService.validate(oversized)) { err in
+            XCTAssertEqual(err as? V2SadaqaBackupError, .oversizedPayload(V2SadaqaBackupEnvelope.maxDecompressedBytes + 1))
+        }
+
+        // 6. Reject Zip Bomb exceeding max entry count (>64 entries)
+        let tooManyEntries = (0..<(V2SadaqaBackupEnvelope.maxArchiveEntryCount + 1)).map { idx in
+            (name: "entry-\(idx).txt", data: Data("x".utf8))
+        }
+        let bombZip = V2SadaqaBackupService.packageEntriesAsZip(tooManyEntries)
+        XCTAssertThrowsError(try V2SadaqaBackupService.validate(bombZip)) { err in
+            XCTAssertEqual(
+                err as? V2SadaqaBackupError,
+                .archiveEntryLimitExceeded(V2SadaqaBackupEnvelope.maxArchiveEntryCount + 1)
+            )
+        }
+
+        // 7. Reject tampered SHA-256 checksum (raw JSON and ZIP)
+        let badChecksumEnv = V2SadaqaBackupEnvelope(
+            format: "sadaqa",
+            schemaVersion: 1,
+            sha256: String(repeating: "0", count: 64),
+            payload: validEnv.payload
+        )
+        let badChecksumJSON = try JSONEncoder().encode(badChecksumEnv)
+        XCTAssertThrowsError(try V2SadaqaBackupService.validate(badChecksumJSON)) { err in
+            XCTAssertEqual(err as? V2SadaqaBackupError, .checksumMismatch)
+        }
+        let badChecksumZip = V2SadaqaBackupService.packageBackupAsZip(badChecksumJSON)
+        XCTAssertThrowsError(try V2SadaqaBackupService.validate(badChecksumZip)) { err in
+            XCTAssertEqual(err as? V2SadaqaBackupError, .checksumMismatch)
+        }
+
+        // 8. Transactional rollback also restores salahLog on failure
+        let rollbackCore = MockCoreAPI()
+        enum SyntheticRollbackErr: Error { case forced }
+        XCTAssertThrowsError(
+            try V2SadaqaBackupService.restore(data: validZip, core: rollbackCore, defaults: defaults) {
+                throw SyntheticRollbackErr.forced
+            }
+        )
+        let activeSalahAfterRollback = try rollbackCore.getSalahLog(forDay: "2026-03-15").filter { !$0.deleted }
+        XCTAssertTrue(activeSalahAfterRollback.isEmpty)
+    }
+
+    func testDiagnosticSnapshotContainsZeroPIIOrCoordinates() throws {
+        let (defaults, suite) = makeIsolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let diagnostics = V2MetricKitDiagnosticsManager(defaults: defaults)
+        diagnostics.recordSummary(
+            crashCount: 1,
+            hangCount: 2,
+            cpuExceptionCount: 0,
+            diskWriteExceptionCount: 0,
+            at: Date(timeIntervalSince1970: 1_743_465_600)
+        )
+
+        let snapshot = V2DiagnosticSnapshot.current(
+            defaults: defaults,
+            localeIdentifier: "ar",
+            diagnosticsManager: diagnostics
+        )
+        let jsonText = snapshot.sanitizedJSONString()
+        let obj = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: Data(jsonText.utf8)) as? [String: Any]
+        )
+
+        let expectedKeys: Set<String> = [
+            "appVersion", "buildNumber", "iosVersion", "deviceModel",
+            "dbSchemaVersion", "locale", "metricKitStatus"
+        ]
+        XCTAssertEqual(Set(obj.keys), expectedKeys)
+        XCTAssertEqual(snapshot.dbSchemaVersion, "v1")
+        XCTAssertEqual(snapshot.locale, "ar")
+        XCTAssertTrue(snapshot.metricKitStatus.contains("crashes=1"))
+        XCTAssertTrue(snapshot.metricKitStatus.contains("hangs=2"))
+
+        let lowered = jsonText.lowercased()
+        let forbiddenPIIAndCoordTokens = [
+            "latitude", "longitude", "\"lat\"", "\"lng\"", "coordinate", "gps",
+            "city", "email", "phone", "username", "devicename",
+            "bookmark", "note", "dua", "ipaddress", "deviceid", "idfa", "idfv"
+        ]
+        for token in forbiddenPIIAndCoordTokens {
+            XCTAssertFalse(lowered.contains(token), "Diagnostic snapshot leaked forbidden token: \(token)")
+        }
+
+        XCTAssertEqual(V2LegalURLs.privacyPolicy.absoluteString, "https://ixboss.github.io/sadaqa-jaria/privacy.html")
+        XCTAssertEqual(V2LegalURLs.support.absoluteString, "https://ixboss.github.io/sadaqa-jaria/support.html")
+    }
+
     // MARK: - 5. Qibla Bearing & Heading Delta Normalization
 
     func testQiblaBearingAndHeadingDeltaNormalization() throws {

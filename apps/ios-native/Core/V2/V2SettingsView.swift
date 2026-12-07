@@ -7,6 +7,14 @@
 // ============================================================================
 
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
+
+public enum V2LegalURLs {
+    public static let privacyPolicy = URL(string: "https://ixboss.github.io/sadaqa-jaria/privacy.html")!
+    public static let support = URL(string: "https://ixboss.github.io/sadaqa-jaria/support.html")!
+}
 
 public enum V2ThemePreference: String, CaseIterable, Identifiable, Sendable {
     case system
@@ -46,6 +54,9 @@ public struct V2SettingsView: View {
     @AppStorage(V2ThemePreference.storageKey) private var themeRaw: String = V2ThemePreference.system.rawValue
     @AppStorage(V2MushafPageTurnMode.storageKey) private var pageTurnModeRaw: String = V2MushafPageTurnMode.horizontalSlide.rawValue
     @State private var showCityPicker: Bool = false
+    @State private var diagnosticCopied: Bool = false
+
+    private func txt(_ ar: String, _ en: String) -> String { l10n.isArabic ? ar : en }
 
     @MainActor
     public init(
@@ -122,6 +133,7 @@ public struct V2SettingsView: View {
                 calculationSection
                 displaySection
                 shortcutsSection
+                privacySupportAndDiagnosticsSection
             }
             .scrollContentBackground(.hidden)
             .background(palette.canvas.ignoresSafeArea())
@@ -252,7 +264,7 @@ public struct V2SettingsView: View {
             .listRowBackground(palette.surface)
 
             NavigationLink {
-                V2BackupManagerView(core: core, defaults: defaults, palette: palette) {
+                V2BackupManagerView(core: core, defaults: defaults, l10n: l10n, palette: palette) {
                     todayViewModel.syncFromDefaults()
                     Task { await todayViewModel.resyncAdhanAlerts() }
                 }
@@ -263,10 +275,60 @@ public struct V2SettingsView: View {
             .listRowBackground(palette.surface)
 
             NavigationLink {
-                V2SourcesAndLicensesView(palette: palette)
+                V2SourcesAndLicensesView(l10n: l10n, palette: palette)
             } label: {
                 Label(l10n.t(.sourcesAndLicenses), systemImage: "doc.text.fill")
                     .foregroundStyle(palette.primaryInk)
+            }
+            .listRowBackground(palette.surface)
+        }
+    }
+
+    private var privacySupportAndDiagnosticsSection: some View {
+        Section(txt("الخصوصية والدعم والتشخيص", "Privacy, Support & Diagnostics")) {
+            Link(destination: V2LegalURLs.privacyPolicy) {
+                Label(txt("سياسة الخصوصية", "Privacy Policy"), systemImage: "hand.raised.fill")
+                    .foregroundStyle(palette.emeraldAccent)
+            }
+            .listRowBackground(palette.surface)
+
+            Link(destination: V2LegalURLs.support) {
+                Label(txt("الدعم والمساعدة", "Support"), systemImage: "questionmark.circle.fill")
+                    .foregroundStyle(palette.primaryInk)
+            }
+            .listRowBackground(palette.surface)
+
+            Button {
+                let snapshot = V2DiagnosticSnapshot.current(
+                    defaults: defaults,
+                    localeIdentifier: l10n.appLanguage
+                ).sanitizedJSONString()
+                #if canImport(UIKit)
+                UIPasteboard.general.string = snapshot
+                #endif
+                diagnosticCopied = true
+            } label: {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Label(
+                            txt("نسخ لقطة التشخيص", "Copy Diagnostic Snapshot"),
+                            systemImage: "doc.on.clipboard"
+                        )
+                        .foregroundStyle(palette.goldAccent)
+                        Spacer()
+                        if diagnosticCopied {
+                            Text(txt("تم النسخ", "Copied"))
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(palette.emeraldAccent)
+                        }
+                    }
+                    Text(txt(
+                        "معلومات تقنية فقط (الإصدار والنظام) — بدون أي بيانات شخصية أو موقع جغرافي.",
+                        "Technical metadata only (version & OS) — zero PII, zero GPS, zero user data."
+                    ))
+                    .font(.caption2)
+                    .foregroundStyle(palette.secondaryInk)
+                }
             }
             .listRowBackground(palette.surface)
         }

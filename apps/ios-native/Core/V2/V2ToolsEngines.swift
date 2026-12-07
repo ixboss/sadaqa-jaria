@@ -8,6 +8,7 @@
 //   script/HTML injection & schema rejection, and transactional rollback.
 // ============================================================================
 
+import Compression
 import CryptoKit
 import Foundation
 
@@ -217,6 +218,9 @@ public enum V2QiblaHelper {
 
 public enum V2SadaqaBackupError: Error, Equatable, Sendable {
     case oversizedPayload(Int)
+    case archiveEntryLimitExceeded(Int)
+    case pathTraversalDetected(String)
+    case invalidArchive(String)
     case unsafeContentDetected
     case invalidJSON
     case unsupportedSchemaVersion(Int)
@@ -262,7 +266,9 @@ public struct V2SadaqaBackupPayload: Codable, Equatable, Sendable {
 
 public struct V2SadaqaBackupEnvelope: Codable, Equatable, Sendable {
     public static let supportedSchemaVersion: Int = 1
-    public static let maxPayloadBytes: Int = 2 * 1024 * 1024
+    public static let maxDecompressedBytes: Int = 50 * 1024 * 1024
+    public static let maxPayloadBytes: Int = maxDecompressedBytes
+    public static let maxArchiveEntryCount: Int = 64
 
     public let format: String
     public let schemaVersion: Int
@@ -327,11 +333,378 @@ public enum V2SadaqaBackupService {
         return try encoder.encode(envelope)
     }
 
-    public static func validate(_ data: Data) throws -> V2SadaqaBackupEnvelope {
-        if data.count > V2SadaqaBackupEnvelope.maxPayloadBytes {
+    public static func validateArchiveEntryPath(_ rawPath: String) throws {
+        let trimmed = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            throw V2SadaqaBackupError.pathTraversalDetected(rawPath)
+        }
+        if rawPath.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F }) {
+            throw V2SadaqaBackupError.pathTraversalDetected(rawPath)
+        }
+        if rawPath.hasPrefix("/") || rawPath.hasPrefix("\\") || rawPath.contains(":") {
+            throw V2SadaqaBackupError.pathTraversalDetected(rawPath)
+        }
+        let lowered = rawPath.lowercased()
+        if lowered.contains("%2e%2e") || lowered.contains("%2f") || lowered.contains("%5c") {
+            throw V2SadaqaBackupError.pathTraversalDetected(rawPath)
+        }
+        let segments = rawPath.components(separatedBy: CharacterSet(charactersIn: "/\\"))
+        if segments.contains("..") {
+            throw V2SadaqaBackupError.pathTraversalDetected(rawPath)
+        }
+    }
+
+    private static func validateRecordIdentifier(_ value: String) throws {
+        if value.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F }) {
+            throw V2SadaqaBackupError.pathTraversalDetected(value)
+        }
+        if value.hasPrefix("/") || value.hasPrefix("\\") || value.contains("../") || value.contains("..\\") {
+            throw V2SadaqaBackupError.pathTraversalDetected(value)
+        }
+        if value.components(separatedBy: CharacterSet(charactersIn: "/\\")).contains("..") {
+            throw V2SadaqaBackupError.pathTraversalDetected(value)
+        }
+    }
+
+    public static func isZipArchive(_ data: Data) -> Bool {
+        guard data.count >= 4 else { return false }
+        let b0 = data[data.startIndex]
+        let b1 = data[data.startIndex + 1]
+        let b2 = data[data.startIndex + 2]
+        let b3 = data[data.startIndex + 3]
+        return b0 == 0x50 && b1 == 0x4B && ((b2 == 0x03 && b3 == 0x04) || (b2 == 0x05 && b3 == 0x06))
+    }
+
+    /// Packages one or more entries into a standard Stored (method 0) ZIP archive.
+    public static func packageEntriesAsZip(_ entries: [(name: String, data: Data)]) -> Data {
+        var archive = Data()
+        var centralDir = Data()
+
+        func appendLE16(_ target: inout Data, _ value: UInt16) {
+            var le = value.littleEndian
+            withUnsafeBytes(of: &le) { target.append(contentsOf: $0) }
+        }
+        func appendLE32(_ target: inout Data, _ value: UInt32) {
+            var le = value.littleEndian
+            withUnsafeBytes(of: &le) { target.append(contentsOf: $0) }
+        }
+
+        for entry in entries {
+            let nameData = Data(entry.name.utf8)
+            let localOffset = UInt32(archive.count)
+            let crc = crc32(entry.data)
+            let size = UInt32(entry.data.count)
+
+            // Local File Header
+            appendLE32(&archive, 0x04034b50)
+            appendLE16(&archive, 20)
+            appendLE16(&archive, 0)
+            appendLE16(&archive, 0) // Stored
+            appendLE16(&archive, 0)
+            appendLE16(&archive, 0)
+            appendLE32(&archive, crc)
+            appendLE32(&archive, size)
+            appendLE32(&archive, size)
+            appendLE16(&archive, UInt16(nameData.count))
+            appendLE16(&archive, 0)
+            archive.append(nameData)
+            archive.append(entry.data)
+
+            // Central Directory Header
+            appendLE32(&centralDir, 0x02014b50)
+            appendLE16(&centralDir, 20)
+            appendLE16(&centralDir, 20)
+            appendLE16(&centralDir, 0)
+            appendLE16(&centralDir, 0)
+            appendLE16(&centralDir, 0)
+            appendLE16(&centralDir, 0)
+            appendLE32(&centralDir, crc)
+            appendLE32(&centralDir, size)
+            appendLE32(&centralDir, size)
+            appendLE16(&centralDir, UInt16(nameData.count))
+            appendLE16(&centralDir, 0)
+            appendLE16(&centralDir, 0)
+            appendLE16(&centralDir, 0)
+            appendLE16(&centralDir, 0)
+            appendLE32(&centralDir, 0)
+            appendLE32(&centralDir, localOffset)
+            centralDir.append(nameData)
+        }
+
+        let cdOffset = UInt32(archive.count)
+        let cdSize = UInt32(centralDir.count)
+        archive.append(centralDir)
+
+        // End of Central Directory
+        appendLE32(&archive, 0x06054b50)
+        appendLE16(&archive, 0)
+        appendLE16(&archive, 0)
+        appendLE16(&archive, UInt16(entries.count))
+        appendLE16(&archive, UInt16(entries.count))
+        appendLE32(&archive, cdSize)
+        appendLE32(&archive, cdOffset)
+        appendLE16(&archive, 0)
+
+        return archive
+    }
+
+    public static func packageBackupAsZip(_ jsonData: Data, entryName: String = "backup.json") -> Data {
+        packageEntriesAsZip([(name: entryName, data: jsonData)])
+    }
+
+    private static func crc32(_ data: Data) -> UInt32 {
+        var crc: UInt32 = 0xFFFF_FFFF
+        for byte in data {
+            crc ^= UInt32(byte)
+            for _ in 0..<8 {
+                let mask = UInt32(bitPattern: -Int32(crc & 1))
+                crc = (crc >> 1) ^ (0xEDB8_8320 & mask)
+            }
+        }
+        return ~crc
+    }
+
+    private static func readLE16(_ data: Data, at offset: Int) -> UInt16? {
+        guard offset >= 0, offset + 2 <= data.count else { return nil }
+        let base = data.startIndex + offset
+        return UInt16(data[base]) | (UInt16(data[base + 1]) << 8)
+    }
+
+    private static func readLE32(_ data: Data, at offset: Int) -> UInt32? {
+        guard offset >= 0, offset + 4 <= data.count else { return nil }
+        let base = data.startIndex + offset
+        return UInt32(data[base])
+            | (UInt32(data[base + 1]) << 8)
+            | (UInt32(data[base + 2]) << 16)
+            | (UInt32(data[base + 3]) << 24)
+    }
+
+    private static func inflateRawDeflate(_ compressed: Data, maxOutputBytes: Int) throws -> Data {
+        let scratch = UnsafeMutablePointer<UInt8>.allocate(capacity: 1)
+        defer { scratch.deallocate() }
+        var stream = compression_stream(
+            dst_ptr: scratch,
+            dst_size: 0,
+            src_ptr: UnsafePointer(scratch),
+            src_size: 0,
+            state: nil
+        )
+        let initStatus = compression_stream_init(&stream, COMPRESSION_STREAM_DECODE, COMPRESSION_ZLIB)
+        guard initStatus == COMPRESSION_STATUS_OK else {
+            throw V2SadaqaBackupError.invalidArchive("deflate decoder init failed")
+        }
+        defer { compression_stream_destroy(&stream) }
+
+        let chunkSize = 64 * 1024
+        var outBuffer = [UInt8](repeating: 0, count: chunkSize)
+        var result = Data()
+
+        return try compressed.withUnsafeBytes { rawBuf -> Data in
+            guard let basePtr = rawBuf.bindMemory(to: UInt8.self).baseAddress else {
+                return Data()
+            }
+            stream.src_ptr = basePtr
+            stream.src_size = compressed.count
+
+            while true {
+                let status: compression_status = outBuffer.withUnsafeMutableBufferPointer { dstBuf in
+                    stream.dst_ptr = dstBuf.baseAddress!
+                    stream.dst_size = chunkSize
+                    let flags = stream.src_size == 0 ? Int32(COMPRESSION_STREAM_FINALIZE.rawValue) : 0
+                    return compression_stream_process(&stream, flags)
+                }
+                let produced = chunkSize - stream.dst_size
+                if produced > 0 {
+                    if result.count + produced > maxOutputBytes {
+                        throw V2SadaqaBackupError.oversizedPayload(result.count + produced)
+                    }
+                    result.append(contentsOf: outBuffer[0..<produced])
+                }
+                if status == COMPRESSION_STATUS_END {
+                    return result
+                }
+                if status == COMPRESSION_STATUS_ERROR {
+                    throw V2SadaqaBackupError.invalidArchive("corrupt deflate stream")
+                }
+                if produced == 0 && stream.src_size == 0 {
+                    throw V2SadaqaBackupError.invalidArchive("incomplete deflate stream")
+                }
+            }
+        }
+    }
+
+    /// Secure ZIP archive extractor with Zip Bomb guards (50 MB decompressed cap,
+    /// <=64 entries), strict path traversal rejection, and optional manifest SHA-256 check.
+    public static func extractVerifiedZipPayload(_ rawData: Data) throws -> Data {
+        let data = Data(rawData)
+        guard data.count <= V2SadaqaBackupEnvelope.maxDecompressedBytes else {
             throw V2SadaqaBackupError.oversizedPayload(data.count)
         }
-        guard let rawText = String(data: data, encoding: .utf8) else {
+        guard data.count >= 22 else {
+            throw V2SadaqaBackupError.invalidArchive("truncated archive")
+        }
+
+        // Locate End of Central Directory (EOCD) scanning backwards
+        let minEocdOffset = max(0, data.count - 22 - 65_535)
+        var eocdOffset: Int?
+        for pos in stride(from: data.count - 22, through: minEocdOffset, by: -1) {
+            if readLE32(data, at: pos) == 0x06054b50 {
+                eocdOffset = pos
+                break
+            }
+        }
+        guard let eocd = eocdOffset,
+              let entryCount16 = readLE16(data, at: eocd + 10),
+              let cdSize32 = readLE32(data, at: eocd + 12),
+              let cdOffset32 = readLE32(data, at: eocd + 16) else {
+            throw V2SadaqaBackupError.invalidArchive("missing EOCD")
+        }
+
+        let entryCount = Int(entryCount16)
+        guard entryCount > 0 else {
+            throw V2SadaqaBackupError.invalidArchive("empty archive")
+        }
+        guard entryCount <= V2SadaqaBackupEnvelope.maxArchiveEntryCount else {
+            throw V2SadaqaBackupError.archiveEntryLimitExceeded(entryCount)
+        }
+
+        let cdOffset = Int(cdOffset32)
+        let cdEnd = cdOffset + Int(cdSize32)
+        guard cdOffset >= 0, cdEnd <= eocd, cdEnd >= cdOffset else {
+            throw V2SadaqaBackupError.invalidArchive("invalid central directory bounds")
+        }
+
+        var cursor = cdOffset
+        var declaredTotal = 0
+        var actualTotal = 0
+        var extractedFiles: [String: Data] = [:]
+
+        for _ in 0..<entryCount {
+            guard cursor + 46 <= cdEnd,
+                  readLE32(data, at: cursor) == 0x02014b50,
+                  let method = readLE16(data, at: cursor + 10),
+                  let compSize32 = readLE32(data, at: cursor + 20),
+                  let uncompSize32 = readLE32(data, at: cursor + 24),
+                  let nameLen16 = readLE16(data, at: cursor + 28),
+                  let extraLen16 = readLE16(data, at: cursor + 30),
+                  let commentLen16 = readLE16(data, at: cursor + 32),
+                  let lfhOffset32 = readLE32(data, at: cursor + 42) else {
+                throw V2SadaqaBackupError.invalidArchive("malformed central directory header")
+            }
+
+            let nameLen = Int(nameLen16)
+            let nextCursor = cursor + 46 + nameLen + Int(extraLen16) + Int(commentLen16)
+            guard nextCursor <= cdEnd else {
+                throw V2SadaqaBackupError.invalidArchive("central directory entry out of bounds")
+            }
+
+            let nameSlice = data.subdata(in: (cursor + 46)..<(cursor + 46 + nameLen))
+            guard let entryName = String(data: nameSlice, encoding: .utf8) else {
+                throw V2SadaqaBackupError.invalidArchive("non-UTF8 entry name")
+            }
+            try validateArchiveEntryPath(entryName)
+
+            let declUncomp = Int(uncompSize32)
+            if declUncomp > V2SadaqaBackupEnvelope.maxDecompressedBytes {
+                throw V2SadaqaBackupError.oversizedPayload(declUncomp)
+            }
+            declaredTotal += declUncomp
+            if declaredTotal > V2SadaqaBackupEnvelope.maxDecompressedBytes {
+                throw V2SadaqaBackupError.oversizedPayload(declaredTotal)
+            }
+
+            if !entryName.hasSuffix("/") {
+                let lfhOffset = Int(lfhOffset32)
+                guard lfhOffset >= 0,
+                      lfhOffset + 30 <= data.count,
+                      readLE32(data, at: lfhOffset) == 0x04034b50,
+                      let lfhNameLen = readLE16(data, at: lfhOffset + 26),
+                      let lfhExtraLen = readLE16(data, at: lfhOffset + 28) else {
+                    throw V2SadaqaBackupError.invalidArchive("invalid local file header")
+                }
+
+                let lfhNameStart = lfhOffset + 30
+                let lfhNameEnd = lfhNameStart + Int(lfhNameLen)
+                guard lfhNameEnd <= data.count else {
+                    throw V2SadaqaBackupError.invalidArchive("truncated local header name")
+                }
+                let lfhName = String(data: data.subdata(in: lfhNameStart..<lfhNameEnd), encoding: .utf8)
+                guard lfhName == entryName else {
+                    throw V2SadaqaBackupError.invalidArchive("header filename mismatch")
+                }
+
+                let dataStart = lfhNameEnd + Int(lfhExtraLen)
+                let dataEnd = dataStart + Int(compSize32)
+                guard dataEnd <= data.count, dataEnd >= dataStart else {
+                    throw V2SadaqaBackupError.invalidArchive("truncated entry payload")
+                }
+
+                let compressedSlice = data.subdata(in: dataStart..<dataEnd)
+                let remainingBudget = V2SadaqaBackupEnvelope.maxDecompressedBytes - actualTotal
+                let decompressed: Data
+                switch method {
+                case 0: // Stored
+                    guard compressedSlice.count <= remainingBudget else {
+                        throw V2SadaqaBackupError.oversizedPayload(actualTotal + compressedSlice.count)
+                    }
+                    guard compressedSlice.count == declUncomp else {
+                        throw V2SadaqaBackupError.invalidArchive("stored size mismatch")
+                    }
+                    decompressed = compressedSlice
+                case 8: // Deflate
+                    decompressed = try inflateRawDeflate(compressedSlice, maxOutputBytes: remainingBudget)
+                default:
+                    throw V2SadaqaBackupError.invalidArchive("unsupported compression method \(method)")
+                }
+
+                actualTotal += decompressed.count
+                if actualTotal > V2SadaqaBackupEnvelope.maxDecompressedBytes {
+                    throw V2SadaqaBackupError.oversizedPayload(actualTotal)
+                }
+                extractedFiles[entryName] = decompressed
+            }
+
+            cursor = nextCursor
+        }
+
+        // If manifest.json + payload.json exist, verify manifest SHA-256 against payload.json bytes
+        if let manifestData = extractedFiles["manifest.json"],
+           let payloadData = extractedFiles["payload.json"] {
+            if let manifestObj = try? JSONSerialization.jsonObject(with: manifestData) as? [String: Any],
+               let expectedDigest = (manifestObj["integrity"] as? String) ?? (manifestObj["sha256"] as? String) {
+                let actualDigest = sha256Hex(of: payloadData)
+                guard actualDigest == expectedDigest.lowercased() else {
+                    throw V2SadaqaBackupError.checksumMismatch
+                }
+            }
+            return payloadData
+        }
+
+        for preferred in ["backup.sadaqa", "backup.json", "payload.json"] {
+            if let found = extractedFiles[preferred] {
+                return found
+            }
+        }
+        if let firstJSON = extractedFiles.first(where: { $0.key.hasSuffix(".json") || $0.key.hasSuffix(".sadaqa") }) {
+            return firstJSON.value
+        }
+        throw V2SadaqaBackupError.invalidArchive("missing backup JSON entry")
+    }
+
+    public static func validate(_ data: Data) throws -> V2SadaqaBackupEnvelope {
+        if data.count > V2SadaqaBackupEnvelope.maxDecompressedBytes {
+            throw V2SadaqaBackupError.oversizedPayload(data.count)
+        }
+        let jsonBytes: Data
+        if isZipArchive(data) {
+            jsonBytes = try extractVerifiedZipPayload(data)
+        } else {
+            jsonBytes = data
+        }
+        if jsonBytes.count > V2SadaqaBackupEnvelope.maxDecompressedBytes {
+            throw V2SadaqaBackupError.oversizedPayload(jsonBytes.count)
+        }
+        guard let rawText = String(data: jsonBytes, encoding: .utf8) else {
             throw V2SadaqaBackupError.invalidJSON
         }
         let lowered = rawText.lowercased()
@@ -340,7 +713,7 @@ public enum V2SadaqaBackupService {
         }
         let envelope: V2SadaqaBackupEnvelope
         do {
-            envelope = try JSONDecoder().decode(V2SadaqaBackupEnvelope.self, from: data)
+            envelope = try JSONDecoder().decode(V2SadaqaBackupEnvelope.self, from: jsonBytes)
         } catch {
             throw V2SadaqaBackupError.invalidJSON
         }
@@ -356,15 +729,23 @@ public enum V2SadaqaBackupService {
             guard !bm.uuid.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 throw V2SadaqaBackupError.invalidRecord("empty bookmark uuid")
             }
+            try validateRecordIdentifier(bm.uuid)
             guard (1...UInt32(V2KhatmahPlan.totalMushafPages)).contains(bm.page) else {
                 throw V2SadaqaBackupError.invalidRecord("bookmark page out of range")
             }
+        }
+        for entry in envelope.payload.salahLog {
+            guard !entry.uuid.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw V2SadaqaBackupError.invalidRecord("empty salah uuid")
+            }
+            try validateRecordIdentifier(entry.uuid)
+            try validateRecordIdentifier(entry.dayKey)
         }
         return envelope
     }
 
     /// Transactional restore: validates entire payload before mutating any state,
-    /// snapshots previous state, and rolls back cleanly if any write fails.
+    /// snapshots previous state (bookmarks, salah log, progress, prefs), and rolls back cleanly on error.
     @discardableResult
     public static func restore(
         data: Data,
@@ -376,6 +757,11 @@ public enum V2SadaqaBackupService {
 
         // Snapshot prior state for atomic rollback
         let prevBookmarks = (try? core.listBookmarks()) ?? []
+        let affectedDayKeys = Set(envelope.payload.salahLog.map(\.dayKey))
+        var prevSalahEntries: [CoreSalahLogEntry] = []
+        for dayKey in affectedDayKeys {
+            prevSalahEntries.append(contentsOf: (try? core.getSalahLog(forDay: dayKey)) ?? [])
+        }
         let prevProgress = try? core.getReadingProgress()
         let prevArabicDigits = defaults.bool(forKey: V2OnboardingStore.Keys.arabicIndicDigits)
         let prevHijriOffset = defaults.integer(forKey: V2HijriCalendarHelper.offsetStorageKey)
@@ -408,7 +794,7 @@ public enum V2SadaqaBackupService {
             try onBeforeCommit?()
             return envelope
         } catch {
-            // Roll back all mutated state
+            // Roll back all mutated state (bookmarks, salah log, progress, prefs)
             let restoredIds = Set(envelope.payload.bookmarks.map(\.uuid))
             let prevIds = Set(prevBookmarks.map(\.uuid))
             for addedId in restoredIds.subtracting(prevIds) {
@@ -419,6 +805,18 @@ public enum V2SadaqaBackupService {
                 try? core.upsertBookmark(tombstone)
             }
             for oldBm in prevBookmarks { try? core.upsertBookmark(oldBm) }
+
+            let prevSalahIds = Set(prevSalahEntries.map(\.uuid))
+            for addedSalah in envelope.payload.salahLog where !prevSalahIds.contains(addedSalah.uuid) {
+                let tombstone = CoreSalahLogEntry(
+                    uuid: addedSalah.uuid, dayKey: addedSalah.dayKey, prayerName: addedSalah.prayerName,
+                    status: addedSalah.status, loggedAt: addedSalah.loggedAt,
+                    updatedAt: Int64(Date().timeIntervalSince1970 * 1000), deleted: true
+                )
+                try? core.logSalahState(tombstone)
+            }
+            for oldSalah in prevSalahEntries { try? core.logSalahState(oldSalah) }
+
             if let prevProgress { try? core.saveReadingProgress(prevProgress) }
             defaults.set(prevArabicDigits, forKey: V2OnboardingStore.Keys.arabicIndicDigits)
             defaults.set(prevHijriOffset, forKey: V2HijriCalendarHelper.offsetStorageKey)
@@ -433,11 +831,15 @@ public enum V2SadaqaBackupService {
         }
     }
 
+    public static func sha256Hex(of data: Data) -> String {
+        let digest = SHA256.hash(data: data)
+        return digest.map { String(format: "%02x", $0) }.joined()
+    }
+
     public static func computeSHA256(for payload: V2SadaqaBackupPayload) throws -> String {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         let canonical = try encoder.encode(payload)
-        let digest = SHA256.hash(data: canonical)
-        return digest.map { String(format: "%02x", $0) }.joined()
+        return sha256Hex(of: canonical)
     }
 }
