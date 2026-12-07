@@ -46,19 +46,38 @@ public struct TieredTabShellView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
+    @StateObject private var onboardingStore: V2OnboardingStore
+    @StateObject private var todayViewModel: V2TodayViewModel
+
     @State private var selectedTab: AtharShellTab = .today
     @State private var searchQuery: String = ""
-    @State private var useArabicIndicDigits: Bool = false
     @State private var showFavoritesSheet: Bool = false
     @State private var showSettingsSheet: Bool = false
     @State private var showLegacySearchSheet: Bool = false
+    @State private var showOnboardingCover: Bool
 
-    public init(core: any CoreAPI) {
+    @MainActor
+    public init(core: any CoreAPI, defaults: UserDefaults = .standard, showOnboardingIfNeeded: Bool = true) {
         self.core = core
+        let onboarding = V2OnboardingStore(core: core, defaults: defaults)
+        let todayVM = V2TodayViewModel(core: core, defaults: defaults)
+        _onboardingStore = StateObject(wrappedValue: onboarding)
+        _todayViewModel = StateObject(wrappedValue: todayVM)
+        _showOnboardingCover = State(initialValue: showOnboardingIfNeeded && !onboarding.isCompleted)
     }
 
     private var palette: AtharTheme.Palette {
         AtharTheme.palette(for: colorScheme)
+    }
+
+    private var useArabicIndicDigitsBinding: Binding<Bool> {
+        Binding(
+            get: { todayViewModel.useArabicIndicDigits },
+            set: { newValue in
+                todayViewModel.setUseArabicIndicDigits(newValue)
+                onboardingStore.setUseArabicIndicDigits(newValue)
+            }
+        )
     }
 
     public var body: some View {
@@ -70,10 +89,16 @@ public struct TieredTabShellView: View {
             }
         }
         .sheet(isPresented: $showFavoritesSheet) {
-            FavoritesSheetView(core: core, palette: palette, useArabicIndicDigits: useArabicIndicDigits)
+            FavoritesSheetView(core: core, palette: palette, useArabicIndicDigits: todayViewModel.useArabicIndicDigits)
         }
         .sheet(isPresented: $showSettingsSheet) {
-            SettingsSheetView(palette: palette, useArabicIndicDigits: $useArabicIndicDigits)
+            SettingsSheetView(palette: palette, useArabicIndicDigits: useArabicIndicDigitsBinding)
+        }
+        .fullScreenCover(isPresented: $showOnboardingCover) {
+            V2OnboardingView(store: onboardingStore) {
+                todayViewModel.syncFromDefaults()
+                showOnboardingCover = false
+            }
         }
     }
 
@@ -84,25 +109,27 @@ public struct TieredTabShellView: View {
         TabView(selection: $selectedTab) {
             Tab(AtharShellTab.today.title, systemImage: AtharShellTab.today.systemImage, value: AtharShellTab.today) {
                 tabNavigationContainer(title: "Today") {
-                    TodayPlaceholderView(core: core, palette: palette, useArabicIndicDigits: useArabicIndicDigits)
+                    V2TodayBentoView(viewModel: todayViewModel, palette: palette) { tab in
+                        selectedTab = tab
+                    }
                 }
             }
 
             Tab(AtharShellTab.mushaf.title, systemImage: AtharShellTab.mushaf.systemImage, value: AtharShellTab.mushaf) {
                 tabNavigationContainer(title: "Mushaf") {
-                    MushafPlaceholderView(core: core, palette: palette, useArabicIndicDigits: useArabicIndicDigits)
+                    MushafPlaceholderView(core: core, palette: palette, useArabicIndicDigits: todayViewModel.useArabicIndicDigits)
                 }
             }
 
             Tab(AtharShellTab.athkar.title, systemImage: AtharShellTab.athkar.systemImage, value: AtharShellTab.athkar) {
                 tabNavigationContainer(title: "Athkar") {
-                    AthkarPlaceholderView(core: core, palette: palette, useArabicIndicDigits: useArabicIndicDigits)
+                    AthkarPlaceholderView(core: core, palette: palette, useArabicIndicDigits: todayViewModel.useArabicIndicDigits)
                 }
             }
 
             Tab(AtharShellTab.tools.title, systemImage: AtharShellTab.tools.systemImage, value: AtharShellTab.tools) {
                 tabNavigationContainer(title: "Tools") {
-                    ToolsPlaceholderView(core: core, palette: palette, useArabicIndicDigits: useArabicIndicDigits)
+                    ToolsPlaceholderView(core: core, palette: palette, useArabicIndicDigits: todayViewModel.useArabicIndicDigits)
                 }
             }
 
@@ -112,7 +139,7 @@ public struct TieredTabShellView: View {
                         core: core,
                         palette: palette,
                         query: $searchQuery,
-                        useArabicIndicDigits: useArabicIndicDigits
+                        useArabicIndicDigits: todayViewModel.useArabicIndicDigits
                     )
                 }
             }
@@ -128,19 +155,21 @@ public struct TieredTabShellView: View {
                 switch selectedTab {
                 case .today:
                     tabNavigationContainer(title: "Today") {
-                        TodayPlaceholderView(core: core, palette: palette, useArabicIndicDigits: useArabicIndicDigits)
+                        V2TodayBentoView(viewModel: todayViewModel, palette: palette) { tab in
+                            selectedTab = tab
+                        }
                     }
                 case .mushaf:
                     tabNavigationContainer(title: "Mushaf") {
-                        MushafPlaceholderView(core: core, palette: palette, useArabicIndicDigits: useArabicIndicDigits)
+                        MushafPlaceholderView(core: core, palette: palette, useArabicIndicDigits: todayViewModel.useArabicIndicDigits)
                     }
                 case .athkar:
                     tabNavigationContainer(title: "Athkar") {
-                        AthkarPlaceholderView(core: core, palette: palette, useArabicIndicDigits: useArabicIndicDigits)
+                        AthkarPlaceholderView(core: core, palette: palette, useArabicIndicDigits: todayViewModel.useArabicIndicDigits)
                     }
                 case .tools:
                     tabNavigationContainer(title: "Tools") {
-                        ToolsPlaceholderView(core: core, palette: palette, useArabicIndicDigits: useArabicIndicDigits)
+                        ToolsPlaceholderView(core: core, palette: palette, useArabicIndicDigits: todayViewModel.useArabicIndicDigits)
                     }
                 case .search:
                     tabNavigationContainer(title: "Search") {
@@ -148,7 +177,7 @@ public struct TieredTabShellView: View {
                             core: core,
                             palette: palette,
                             query: $searchQuery,
-                            useArabicIndicDigits: useArabicIndicDigits
+                            useArabicIndicDigits: todayViewModel.useArabicIndicDigits
                         )
                     }
                 }
@@ -174,7 +203,7 @@ public struct TieredTabShellView: View {
                     core: core,
                     palette: palette,
                     query: $searchQuery,
-                    useArabicIndicDigits: useArabicIndicDigits
+                    useArabicIndicDigits: todayViewModel.useArabicIndicDigits
                 )
                 .navigationTitle("Search")
             }
