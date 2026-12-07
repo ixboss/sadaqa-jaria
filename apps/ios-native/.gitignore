@@ -2,6 +2,8 @@
 Resources/*
 !Resources/Sounds/
 !Resources/Sounds/*.caf
+!Resources/Assets.xcassets/
+!Resources/Assets.xcassets/**
 Fixtures/
 native-assets-manifest.json
 *.xcodeproj
