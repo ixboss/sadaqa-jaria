@@ -282,6 +282,7 @@ apps/web-desktop/assets/audio/
 # ----------------------------------------------------------------------------
 /target/
 crates/core/bindings/
+apps/ios-native/Core/V2/Generated/
 *.xcframework/
 
 

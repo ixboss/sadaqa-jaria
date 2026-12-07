@@ -8,7 +8,10 @@ Quick routing map for agents and contributors. Canonical contracts live in [ARCH
 | :--- | :--- | :--- |
 | `crates/core/` | **Headless Shared Rust Core** (Phase 1+): sync, FFI-friendly engines (`prayer`, `hijri`, `search`, `storage`), pinned `uniffi =0.33.0` sync+throws FFI (`src/ffi.rs`, `src/bin/uniffi-bindgen.rs`), `content.db` (RO) / `user.db` (RW) split, atomic `widget_snapshot.json`. | Active (Slice 1.2) |
 | `crates/core/sql/` | Split SQLite DDLs: `content_schema.sql` (bundled immutable corpus + FTS5) and `user_schema.sql` (private RW state + V2.0 `salah_log`/`exemption_ranges` hooks). | Active (Slice 1.1) |
-| `scripts/build-ios-xcframework.sh` | Reproducible macOS build script for `SadaqaCoreFFI.xcframework` (`aarch64-apple-ios` + `aarch64-apple-ios-sim`), Swift bindings, and embedded `PrivacyInfo.xcprivacy`. | Active (Slice 1.2) |
+| `scripts/build-ios-xcframework.sh` | Reproducible macOS build script for universal `SadaqaCoreFFI.xcframework` (`aarch64-apple-ios` device + `lipo`-combined `aarch64-apple-ios-sim`/`x86_64-apple-ios` simulator), copies `sadaqa_core.swift` to `Core/V2/Generated/`, and embeds `PrivacyInfo.xcprivacy`. | Active (Slice 1.4) |
+| `scripts/enable-ios-rust-link.mjs` | Idempotent `apps/ios-native/project.yml` toggle (`--disable` to revert) for optional `Frameworks/SadaqaCoreFFI.xcframework` + `Core/V2/Generated/` so `xcodegen generate` works before and after building the XCFramework. | Active (Slice 1.4) |
+| `packages/core-data/tools/build-content-db.mjs` | Immutable read-only `content.db` builder strictly from `crates/core/sql/content_schema.sql` + `packages/core-data/seed/*.json`: 7 canonical Hisnul Muslim `athkar_groups`, FTS5 indexes, zero user tables, `PRAGMA journal_mode=DELETE; VACUUM;`, `meta.sha256`. | Active (Slice 1.4) |
+| `apps/ios-native/Tests/RustCoreIntegrationTests.swift` | Live Swift -> UniFFI -> Rust -> SQLite integration test suite (guarded by `#if canImport(sadaqa_coreFFI)` with `XCTSkip` fallback when XCFramework is not linked yet). | Active (Slice 1.4) |
 | `apps/ios-native/Support/PrivacyInfo.xcprivacy` | Apple Privacy Manifest (Required Reason APIs for file timestamps, boot time, disk space, UserDefaults; zero tracking/data collection). | Active (Slice 1.2) |
 | `apps/ios-native/Core/V2/` | Strictly sync+throws `CoreAPI` protocol, offline `MockCoreAPI`, and `#if canImport(sadaqa_coreFFI)` `RustCoreAPI` adapter (`CoreTypes.swift`, `CoreAPI.swift`, `CoreAPI+FFI.swift`). | Active (Slice 1.3) |
 | `apps/ios-native/App/V2/` | Flagship iOS 18+/26+ shell: Deep Forest Emerald / Warm Paper tokens + `DigitFormatter` (`AtharTheme.swift`) and native iOS 26 `TabView` + iOS 18 Metal fallback (`TieredTabShellView.swift`). | Active (Slice 1.3) |
@@ -39,8 +42,13 @@ cargo fmt --all -- --check
 cargo build -p sadaqa-core && cargo run -p sadaqa-core --bin uniffi-bindgen -- generate \
   --library target/debug/libsadaqa_core.so --language swift --out-dir /tmp/sadaqa-swift-bindings
 
-# Build iOS XCFramework (macOS with Xcode + iOS rustup targets)
+# Build universal iOS XCFramework (macOS with Xcode + iOS arm64/sim-arm64/sim-x86_64 targets)
 ./scripts/build-ios-xcframework.sh
+node scripts/enable-ios-rust-link.mjs && (cd apps/ios-native && xcodegen generate)
+
+# Build immutable RO content.db and run schema/FTS5 tests
+node --test packages/core-data/tests/content-db-schema.test.mjs
+node packages/core-data/tools/build-content-db.mjs
 ```
 
 ## Storage & Extension Contract

@@ -30,7 +30,11 @@ targets:
     platform: iOS
     sources:
       - path: App
+      # BEGIN:RUST_FFI_SOURCES
       - path: Core
+        excludes:
+          - "V2/Generated/**"
+      # END:RUST_FFI_SOURCES
       - path: Shaders
       - path: Widgets/WidgetSnapshotReader.swift
       - path: Support/PrivacyInfo.xcprivacy
@@ -42,6 +46,8 @@ targets:
       - package: GRDB
       - package: Adhan
       - target: PrayerWidgets
+      # BEGIN:RUST_FFI_DEPS
+      # END:RUST_FFI_DEPS
     info:
       path: App/Info.plist
       properties:
