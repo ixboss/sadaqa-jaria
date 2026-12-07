@@ -140,7 +140,13 @@ public final class MockCoreAPI: CoreAPI, @unchecked Sendable {
 
     public func getAyahTafsir(surah: UInt32, ayah: UInt32) throws -> CoreAyahTafsirRecord {
         guard (1...114).contains(surah), ayah >= 1 else { throw CoreAPIError.invalidInput("invalid surah:ayah \(surah):\(ayah)") }
-        return CoreAyahTafsirRecord(ayahNumber: surah == 2 && ayah == 255 ? 262 : ayah, surah: surah, numberInSurah: ayah, tafsirMuyassarAr: "تفسير ميسر للآية \(surah):\(ayah)", translationEn: "Saheeh International translation for \(surah):\(ayah).")
+        if surah == 1 && ayah == 1 {
+            return CoreAyahTafsirRecord(ayahNumber: 1, surah: 1, numberInSurah: 1, tafsirMuyassarAr: "أبتدئ قراءة القرآن باسم الله مستعيناً به، الرحمن ذو الرحمة العامة، الرحيم بالمؤمنين.", translationEn: "In the name of Allah, the Entirely Merciful, the Especially Merciful.")
+        }
+        if surah == 2 && ayah == 255 {
+            return CoreAyahTafsirRecord(ayahNumber: 262, surah: 2, numberInSurah: 255, tafsirMuyassarAr: "الله الذي لا يستحق الألوهية والعبودية إلا هو، الحي القيوم.", translationEn: "Allah - there is no deity except Him, the Ever-Living, the Sustainer of [all] existence.")
+        }
+        return CoreAyahTafsirRecord(ayahNumber: ayah, surah: surah, numberInSurah: ayah, tafsirMuyassarAr: "تفسير ميسر للآية \(surah):\(ayah)", translationEn: "Saheeh International translation for \(surah):\(ayah) — Allah is Most Merciful.")
     }
 
     public func listAthkarGroups() throws -> [CoreAthkarGroupRecord] {
@@ -156,8 +162,15 @@ public final class MockCoreAPI: CoreAPI, @unchecked Sendable {
     }
 
     public func listAthkarByCategory(categoryKey: String) throws -> [CoreAthkarItemRecord] {
-        Self.sampleAthkar.enumerated().map { idx, item in
-            CoreAthkarItemRecord(itemId: item.itemId, categoryId: item.categoryId, categoryNameAr: "أذكار الصباح والمساء", groupId: "morning_evening", sortOrder: UInt32(idx), textAr: item.textAr, countTarget: item.countTarget, sourceAr: "مسلم", fadlAr: nil)
+        let key = categoryKey.lowercased()
+        if key == "sleep" || key == "sleep_waking" {
+            return [
+                CoreAthkarItemRecord(itemId: "sleep-bismika", categoryId: "sleep", categoryNameAr: "أذكار النوم", groupId: "sleep_waking", sortOrder: 0, textAr: "بِاسْمِكَ اللَّهُمَّ أَمُوتُ وَأَحْيَا", countTarget: 1, sourceAr: "صحيح البخاري", fadlAr: nil),
+                CoreAthkarItemRecord(itemId: "sleep-qini", categoryId: "sleep", categoryNameAr: "أذكار النوم", groupId: "sleep_waking", sortOrder: 1, textAr: "اللَّهُمَّ قِنِي عَذَابَكَ يَوْمَ تَبْعَثُ عِبَادَكَ", countTarget: 3, sourceAr: "أبو داود والترمذي", fadlAr: nil)
+            ]
+        }
+        return Self.sampleAthkar.enumerated().map { idx, item in
+            CoreAthkarItemRecord(itemId: item.itemId, categoryId: key, categoryNameAr: "أذكار الصباح والمساء", groupId: "morning_evening", sortOrder: UInt32(idx), textAr: item.textAr, countTarget: item.countTarget, sourceAr: "مسلم", fadlAr: nil)
         }
     }
 

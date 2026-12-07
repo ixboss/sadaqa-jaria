@@ -128,43 +128,135 @@ public struct V2OfflineMushafContentProvider: V2MushafContentProvider {
 
     public func loadPage(_ page: Int) -> V2MushafPageData {
         let p = V2QPC1FontCache.clampedPage(page)
-        switch p {
-        case 1: return Self.makeFatihaPage()
-        case 2: return Self.makeBaqarahStartPage()
-        case 42: return Self.makeAyatAlKursiPage()
-        case 604: return Self.makeFinalPage604()
-        default: return makeFallbackPage(p)
+        guard let record = try? core.getMushafPage(page: UInt32(p)) else {
+            return V2MushafPageData(
+                pageNumber: p,
+                juz: min(30, max(1, ((p - 1) / 20) + 1)),
+                hizb: min(60, max(1, ((p - 1) / 10) + 1)),
+                surahNumber: 1,
+                surahNameAr: "",
+                surahNameEn: "",
+                lines: Self.padTo15Lines([]),
+                ayahs: []
+            )
         }
+
+        let codeByAyah = Dictionary(
+            record.lines.compactMap { line -> (UInt32, String)? in
+                guard let num = line.ayahNumber, !line.codeV1.isEmpty else { return nil }
+                return (num, line.codeV1)
+            },
+            uniquingKeysWith: { first, second in first + " " + second }
+        )
+
+        let ayahs: [V2MushafAyah] = record.ayahs.map { a in
+            let marker = " ﴿\(DigitFormatter.toArabicIndic("\(a.numberInSurah)"))﴾"
+            let textWithMarker = a.textQpcHafs.contains("﴿") ? a.textQpcHafs : a.textQpcHafs + marker
+            return V2MushafAyah(
+                ayahNumber: a.ayahNumber,
+                surah: a.surah,
+                numberInSurah: a.numberInSurah,
+                page: Int(a.page),
+                surahNameAr: a.surahNameAr,
+                surahNameEn: a.surahNameEn,
+                textQPCHafs: textWithMarker,
+                codeV1Glyphs: codeByAyah[a.ayahNumber] ?? ""
+            )
+        }
+
+        let firstAyah = ayahs.first
+        let surahNumber = firstAyah?.surah ?? record.lines.compactMap(\.surah).first ?? 1
+        let surahNameAr = firstAyah?.surahNameAr ?? record.surahHeaders.first ?? ""
+        let surahNameEn = firstAyah?.surahNameEn ?? ""
+
+        let mappedLines = Self.buildCanonicalLines(from: record, ayahs: ayahs, fallbackSurahAr: surahNameAr)
+
+        return V2MushafPageData(
+            pageNumber: Int(record.pageNumber),
+            juz: Int(record.juz),
+            hizb: Int(record.hizb),
+            surahNumber: surahNumber,
+            surahNameAr: surahNameAr,
+            surahNameEn: surahNameEn,
+            lines: Self.padTo15Lines(mappedLines),
+            ayahs: ayahs
+        )
     }
 
     public func loadTafsirAndTranslation(for ayah: V2MushafAyah) -> V2AyahTafsirEntry {
-        if let known = Self.tafsirCatalog[ayah.ayahNumber] { return known }
+        if let record = try? core.getAyahTafsir(surah: ayah.surah, ayah: ayah.numberInSurah) {
+            return V2AyahTafsirEntry(
+                ayahNumber: record.ayahNumber,
+                surah: record.surah,
+                numberInSurah: record.numberInSurah,
+                tafsirMuyassarAr: record.tafsirMuyassarAr,
+                translationEn: record.translationEn
+            )
+        }
         return V2AyahTafsirEntry(
             ayahNumber: ayah.ayahNumber,
             surah: ayah.surah,
             numberInSurah: ayah.numberInSurah,
-            tafsirMuyassarAr: "تفسير ميسر للآية \(DigitFormatter.toArabicIndic("\(ayah.numberInSurah)")) من \(ayah.surahNameAr) محفوظ محلياً للقراءة دون اتصال.",
-            translationEn: "Offline open-license English translation for \(ayah.surahNameEn) (\(ayah.surah):\(ayah.numberInSurah))."
+            tafsirMuyassarAr: "",
+            translationEn: ""
         )
     }
 
-    private func makeFallbackPage(_ page: Int) -> V2MushafPageData {
-        let juz = min(30, max(1, ((page - 1) / 20) + 1))
-        let hizb = min(60, max(1, ((page - 1) / 10) + 1))
-        let surah: UInt32 = page < 50 ? 2 : (page > 580 ? 78 : UInt32(min(114, max(3, page / 5))))
-        let surahAr = surah == 2 ? "سورة البقرة" : "سورة رقم \(DigitFormatter.toArabicIndic("\(surah)"))"
-        let surahEn = surah == 2 ? "Al-Baqarah" : "Surah \(surah)"
-        let coreHits = (try? core.searchAyahs(query: "\(surah)", limit: 5)) ?? []
-        let sampleText = coreHits.first?.textUthmani ?? "بِسْمِ ٱللَّهِ ٱلرَّحْمَـٰنِ ٱلرَّحِيمِ"
-        let ayah = V2MushafAyah(ayahNumber: UInt32(max(1, page * 10)), surah: surah, numberInSurah: 1, page: page, surahNameAr: surahAr, surahNameEn: surahEn, textQPCHafs: "\(sampleText) ﴿١﴾", codeV1Glyphs: "\u{FC41}\u{FC42}\u{FC43}")
-        let lines = Self.padTo15Lines([
-            V2MushafLine(lineNumber: 1, kind: .surahHeader, ayahNumbers: [], codeV1Glyphs: "", textQPCHafs: surahAr, surahTitleAr: surahAr),
-            V2MushafLine(lineNumber: 2, kind: .ayahLine, ayahNumbers: [ayah.ayahNumber], codeV1Glyphs: ayah.codeV1Glyphs, textQPCHafs: ayah.textQPCHafs)
-        ])
-        return V2MushafPageData(pageNumber: page, juz: juz, hizb: hizb, surahNumber: surah, surahNameAr: surahAr, surahNameEn: surahEn, lines: lines, ayahs: [ayah])
-    }
+    private static func buildCanonicalLines(
+        from record: CoreMushafPageRecord,
+        ayahs: [V2MushafAyah],
+        fallbackSurahAr: String
+    ) -> [V2MushafLine] {
+        var headerIndex = 0
+        var mapped: [V2MushafLine] = record.lines.map { line in
+            let kind = V2MushafLineKind(rawValue: line.kind) ?? .ayahLine
+            var titleAr: String?
+            if kind == .surahHeader {
+                if headerIndex < record.surahHeaders.count {
+                    titleAr = record.surahHeaders[headerIndex]
+                    headerIndex += 1
+                } else {
+                    titleAr = line.textQpcHafs.isEmpty ? fallbackSurahAr : line.textQpcHafs
+                }
+            }
+            let ayahIds = line.ayahNumber.map { [$0] } ?? []
+            return V2MushafLine(
+                lineNumber: Int(line.lineNumber),
+                kind: kind,
+                ayahNumbers: ayahIds,
+                codeV1Glyphs: line.codeV1,
+                textQPCHafs: line.textQpcHafs,
+                surahTitleAr: titleAr
+            )
+        }
 
-    // MARK: - Canonical Offline Sample Pages (Zero Network)
+        // Synthesize Basmalah line if ayah 1 begins a Surah (except Surah 1 & 9) and layout omitted it
+        if let opener = ayahs.first, opener.numberInSurah == 1, opener.surah != 1, opener.surah != 9,
+           !mapped.contains(where: { $0.kind == .bismillah }) {
+            let insertAt = mapped.firstIndex(where: { $0.kind == .ayahLine }) ?? mapped.count
+            mapped.insert(
+                V2MushafLine(
+                    lineNumber: insertAt + 1,
+                    kind: .bismillah,
+                    ayahNumbers: [],
+                    codeV1Glyphs: "",
+                    textQPCHafs: "بِسْمِ ٱللَّهِ ٱلرَّحْمَـٰنِ ٱلرَّحِيمِ"
+                ),
+                at: insertAt
+            )
+            mapped = mapped.prefix(15).enumerated().map { idx, ln in
+                V2MushafLine(
+                    lineNumber: idx + 1,
+                    kind: ln.kind,
+                    ayahNumbers: ln.ayahNumbers,
+                    codeV1Glyphs: ln.codeV1Glyphs,
+                    textQPCHafs: ln.textQPCHafs,
+                    surahTitleAr: ln.surahTitleAr
+                )
+            }
+        }
+        return mapped
+    }
 
     private static func padTo15Lines(_ prefix: [V2MushafLine]) -> [V2MushafLine] {
         var result = Array(prefix.prefix(15))
@@ -173,66 +265,6 @@ public struct V2OfflineMushafContentProvider: V2MushafContentProvider {
         }
         return result
     }
-
-    private static func makeFatihaPage() -> V2MushafPageData {
-        let ayahs: [V2MushafAyah] = [
-            V2MushafAyah(ayahNumber: 1, surah: 1, numberInSurah: 1, page: 1, surahNameAr: "سورة الفاتحة", surahNameEn: "Al-Fatihah", textQPCHafs: "بِسْمِ ٱللَّهِ ٱلرَّحْمَـٰنِ ٱلرَّحِيمِ ﴿١﴾", codeV1Glyphs: "\u{FC41}\u{FC42}\u{FC43}\u{FC44}\u{FC45}"),
-            V2MushafAyah(ayahNumber: 2, surah: 1, numberInSurah: 2, page: 1, surahNameAr: "سورة الفاتحة", surahNameEn: "Al-Fatihah", textQPCHafs: "ٱلْحَمْدُ لِلَّهِ رَبِّ ٱلْعَـٰلَمِينَ ﴿٢﴾", codeV1Glyphs: "\u{FC46}\u{FC47}\u{FC48}\u{FC49}\u{FC4A}"),
-            V2MushafAyah(ayahNumber: 3, surah: 1, numberInSurah: 3, page: 1, surahNameAr: "سورة الفاتحة", surahNameEn: "Al-Fatihah", textQPCHafs: "ٱلرَّحْمَـٰنِ ٱلرَّحِيمِ ﴿٣﴾", codeV1Glyphs: "\u{FC4B}\u{FC4C}\u{FC4D}"),
-            V2MushafAyah(ayahNumber: 4, surah: 1, numberInSurah: 4, page: 1, surahNameAr: "سورة الفاتحة", surahNameEn: "Al-Fatihah", textQPCHafs: "مَـٰلِكِ يَوْمِ ٱلدِّينِ ﴿٤﴾", codeV1Glyphs: "\u{FC4E}\u{FC4F}\u{FC50}\u{FC51}"),
-            V2MushafAyah(ayahNumber: 5, surah: 1, numberInSurah: 5, page: 1, surahNameAr: "سورة الفاتحة", surahNameEn: "Al-Fatihah", textQPCHafs: "إِيَّاكَ نَعْبُدُ وَإِيَّاكَ نَسْتَعِينُ ﴿٥﴾", codeV1Glyphs: "\u{FC52}\u{FC53}\u{FC54}\u{FC55}\u{FC56}"),
-            V2MushafAyah(ayahNumber: 6, surah: 1, numberInSurah: 6, page: 1, surahNameAr: "سورة الفاتحة", surahNameEn: "Al-Fatihah", textQPCHafs: "ٱهْدِنَا ٱلصِّرَٰطَ ٱلْمُسْتَقِيمَ ﴿٦﴾", codeV1Glyphs: "\u{FC57}\u{FC58}\u{FC59}\u{FC5A}"),
-            V2MushafAyah(ayahNumber: 7, surah: 1, numberInSurah: 7, page: 1, surahNameAr: "سورة الفاتحة", surahNameEn: "Al-Fatihah", textQPCHafs: "صِرَٰطَ ٱلَّذِينَ أَنْعَمْتَ عَلَيْهِمْ غَيْرِ ٱلْمَغْضُوبِ عَلَيْهِمْ وَلَا ٱلضَّآلِّينَ ﴿٧﴾", codeV1Glyphs: "\u{FC5B}\u{FC5C}\u{FC5D}\u{FC5E}\u{FC5F}")
-        ]
-        var lines = [V2MushafLine(lineNumber: 1, kind: .surahHeader, ayahNumbers: [], codeV1Glyphs: "", textQPCHafs: "سورة الفاتحة", surahTitleAr: "سورة الفاتحة")]
-        lines.append(contentsOf: ayahs.enumerated().map { V2MushafLine(lineNumber: $0.offset + 2, kind: .ayahLine, ayahNumbers: [$0.element.ayahNumber], codeV1Glyphs: $0.element.codeV1Glyphs, textQPCHafs: $0.element.textQPCHafs) })
-        return V2MushafPageData(pageNumber: 1, juz: 1, hizb: 1, surahNumber: 1, surahNameAr: "سورة الفاتحة", surahNameEn: "Al-Fatihah", lines: padTo15Lines(lines), ayahs: ayahs)
-    }
-
-    private static func makeBaqarahStartPage() -> V2MushafPageData {
-        let ayahs: [V2MushafAyah] = [
-            V2MushafAyah(ayahNumber: 8, surah: 2, numberInSurah: 1, page: 2, surahNameAr: "سورة البقرة", surahNameEn: "Al-Baqarah", textQPCHafs: "الٓمٓ ﴿١﴾", codeV1Glyphs: "\u{FC41}\u{FC42}"),
-            V2MushafAyah(ayahNumber: 9, surah: 2, numberInSurah: 2, page: 2, surahNameAr: "سورة البقرة", surahNameEn: "Al-Baqarah", textQPCHafs: "ذَٰلِكَ ٱلْكِتَـٰبُ لَا رَيْبَ ۛ فِيهِ ۛ هُدًى لِّلْمُتَّقِينَ ﴿٢﴾", codeV1Glyphs: "\u{FC43}\u{FC44}\u{FC45}\u{FC46}"),
-            V2MushafAyah(ayahNumber: 10, surah: 2, numberInSurah: 3, page: 2, surahNameAr: "سورة البقرة", surahNameEn: "Al-Baqarah", textQPCHafs: "ٱلَّذِينَ يُؤْمِنُونَ بِٱلْغَيْبِ وَيُقِيمُونَ ٱلصَّلَوٰةَ وَمِمَّا رَزَقْنَـٰهُمْ يُنفِقُونَ ﴿٣﴾", codeV1Glyphs: "\u{FC47}\u{FC48}\u{FC49}\u{FC4A}"),
-            V2MushafAyah(ayahNumber: 11, surah: 2, numberInSurah: 4, page: 2, surahNameAr: "سورة البقرة", surahNameEn: "Al-Baqarah", textQPCHafs: "وَٱلَّذِينَ يُؤْمِنُونَ بِمَآ أُنزِلَ إِلَيْكَ وَمَآ أُنزِلَ مِن قَبْلِكَ وَبِٱلْـَٔاخِرَةِ هُمْ يُوقِنُونَ ﴿٤﴾", codeV1Glyphs: "\u{FC4B}\u{FC4C}\u{FC4D}"),
-            V2MushafAyah(ayahNumber: 12, surah: 2, numberInSurah: 5, page: 2, surahNameAr: "سورة البقرة", surahNameEn: "Al-Baqarah", textQPCHafs: "أُو۟لَـٰٓئِكَ عَلَىٰ هُدًى مِّن رَّبِّهِمْ ۖ وَأُو۟لَـٰٓئِكَ هُمُ ٱلْمُفْلِحُونَ ﴿٥﴾", codeV1Glyphs: "\u{FC4E}\u{FC4F}\u{FC50}")
-        ]
-        var lines = [
-            V2MushafLine(lineNumber: 1, kind: .surahHeader, ayahNumbers: [], codeV1Glyphs: "", textQPCHafs: "سورة البقرة", surahTitleAr: "سورة البقرة"),
-            V2MushafLine(lineNumber: 2, kind: .bismillah, ayahNumbers: [], codeV1Glyphs: "", textQPCHafs: "بِسْمِ ٱللَّهِ ٱلرَّحْمَـٰنِ ٱلرَّحِيمِ")
-        ]
-        lines.append(contentsOf: ayahs.enumerated().map { V2MushafLine(lineNumber: $0.offset + 3, kind: .ayahLine, ayahNumbers: [$0.element.ayahNumber], codeV1Glyphs: $0.element.codeV1Glyphs, textQPCHafs: $0.element.textQPCHafs) })
-        return V2MushafPageData(pageNumber: 2, juz: 1, hizb: 1, surahNumber: 2, surahNameAr: "سورة البقرة", surahNameEn: "Al-Baqarah", lines: padTo15Lines(lines), ayahs: ayahs)
-    }
-
-    private static func makeAyatAlKursiPage() -> V2MushafPageData {
-        let kursi = V2MushafAyah(ayahNumber: 262, surah: 2, numberInSurah: 255, page: 42, surahNameAr: "سورة البقرة", surahNameEn: "Al-Baqarah", textQPCHafs: "ٱللَّهُ لَآ إِلَـٰهَ إِلَّا هُوَ ٱلْحَىُّ ٱلْقَيُّومُ ۚ لَا تَأْخُذُهُۥ سِنَةٌ وَلَا نَوْمٌ ﴿٢٥٥﴾", codeV1Glyphs: "\u{FC41}\u{FC42}\u{FC43}\u{FC44}")
-        let lines = padTo15Lines([V2MushafLine(lineNumber: 1, kind: .ayahLine, ayahNumbers: [262], codeV1Glyphs: kursi.codeV1Glyphs, textQPCHafs: kursi.textQPCHafs)])
-        return V2MushafPageData(pageNumber: 42, juz: 3, hizb: 5, surahNumber: 2, surahNameAr: "سورة البقرة", surahNameEn: "Al-Baqarah", lines: lines, ayahs: [kursi])
-    }
-
-    private static func makeFinalPage604() -> V2MushafPageData {
-        let ayahs: [V2MushafAyah] = [
-            V2MushafAyah(ayahNumber: 6222, surah: 112, numberInSurah: 1, page: 604, surahNameAr: "سورة الإخلاص", surahNameEn: "Al-Ikhlas", textQPCHafs: "قُلْ هُوَ ٱللَّهُ أَحَدٌ ﴿١﴾", codeV1Glyphs: "\u{FC41}\u{FC42}\u{FC43}"),
-            V2MushafAyah(ayahNumber: 6226, surah: 113, numberInSurah: 1, page: 604, surahNameAr: "سورة الفلق", surahNameEn: "Al-Falaq", textQPCHafs: "قُلْ أَعُوذُ بِرَبِّ ٱلْفَلَقِ ﴿١﴾", codeV1Glyphs: "\u{FC44}\u{FC45}\u{FC46}"),
-            V2MushafAyah(ayahNumber: 6231, surah: 114, numberInSurah: 1, page: 604, surahNameAr: "سورة الناس", surahNameEn: "An-Nas", textQPCHafs: "قُلْ أَعُوذُ بِرَبِّ ٱلنَّاسِ ﴿١﴾", codeV1Glyphs: "\u{FC47}\u{FC48}\u{FC49}")
-        ]
-        var lines = [
-            V2MushafLine(lineNumber: 1, kind: .surahHeader, ayahNumbers: [], codeV1Glyphs: "", textQPCHafs: "سورة الإخلاص", surahTitleAr: "سورة الإخلاص"),
-            V2MushafLine(lineNumber: 2, kind: .bismillah, ayahNumbers: [], codeV1Glyphs: "", textQPCHafs: "بِسْمِ ٱللَّهِ ٱلرَّحْمَـٰنِ ٱلرَّحِيمِ")
-        ]
-        lines.append(contentsOf: ayahs.enumerated().map { V2MushafLine(lineNumber: $0.offset + 3, kind: .ayahLine, ayahNumbers: [$0.element.ayahNumber], codeV1Glyphs: $0.element.codeV1Glyphs, textQPCHafs: $0.element.textQPCHafs) })
-        return V2MushafPageData(pageNumber: 604, juz: 30, hizb: 60, surahNumber: 112, surahNameAr: "سورة الإخلاص", surahNameEn: "Al-Ikhlas", lines: padTo15Lines(lines), ayahs: ayahs)
-    }
-
-    private static let tafsirCatalog: [UInt32: V2AyahTafsirEntry] = [
-        1: V2AyahTafsirEntry(ayahNumber: 1, surah: 1, numberInSurah: 1, tafsirMuyassarAr: "أبتدئ قراءة القرآن باسم الله مستعيناً به، الله علم على الرب تبارك وتعالى، الرحمن ذو الرحمة العامة، الرحيم بالمؤمنين.", translationEn: "In the name of Allah, the Entirely Merciful, the Especially Merciful."),
-        2: V2AyahTafsirEntry(ayahNumber: 2, surah: 1, numberInSurah: 2, tafsirMuyassarAr: "الثناء على الله بصفاته التي كلها أوصاف كمال، وبنعمه الظاهرة والباطنة، الدينية والدنيوية.", translationEn: "[All] praise is [due] to Allah, Lord of the worlds."),
-        7: V2AyahTafsirEntry(ayahNumber: 7, surah: 1, numberInSurah: 7, tafsirMuyassarAr: "طريق الذين أنعمت عليهم من النبيين والصديقين والشهداء والصالحين، غير طريق المغضوب عليهم ولا الضالين.", translationEn: "The path of those upon whom You have bestowed favor, not of those who have evoked [Your] anger or of those who are astray."),
-        9: V2AyahTafsirEntry(ayahNumber: 9, surah: 2, numberInSurah: 2, tafsirMuyassarAr: "ذلك القرآن هو الكتاب العظيم الذي لا شك أنه حق من عند الله، فيه هداية للمتقين الذين يخافون ربهم.", translationEn: "This is the Book about which there is no doubt, a guidance for those conscious of Allah."),
-        262: V2AyahTafsirEntry(ayahNumber: 262, surah: 2, numberInSurah: 255, tafsirMuyassarAr: "الله الذي لا يستحق الألوهية والعبودية إلا هو، الحي الذي له جميع معاني الحياة الكاملة، القائم على كل شيء، لا يأخذه نعاس ولا نوم.", translationEn: "Allah - there is no deity except Him, the Ever-Living, the Sustainer of [all] existence. Neither drowsiness overtakes Him nor sleep."),
-        6222: V2AyahTafsirEntry(ayahNumber: 6222, surah: 112, numberInSurah: 1, tafsirMuyassarAr: "قل أيها الرسول: هو الله المتفرد بالألوهية والربوبية والأسماء والصفات، لا يشاركه أحد فيها.", translationEn: "Say, 'He is Allah, [who is] One.'")
-    ]
 }
 
 // MARK: - Mushaf Reader ViewModel

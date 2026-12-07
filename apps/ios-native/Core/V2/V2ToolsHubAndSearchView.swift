@@ -11,6 +11,7 @@ import SwiftUI
 
 public struct V2GlobalSearchResults: Equatable, Sendable {
     public let query: String
+    public let hits: [CoreSearchHitRecord]
     public let ayahs: [CoreAyahSearchHit]
     public let athkar: [CoreAthkarSearchHit]
 
@@ -26,11 +27,35 @@ public enum V2GlobalSearchEngine {
     ) -> V2GlobalSearchResults {
         let normalized = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !normalized.isEmpty else {
-            return V2GlobalSearchResults(query: "", ayahs: [], athkar: [])
+            return V2GlobalSearchResults(query: "", hits: [], ayahs: [], athkar: [])
         }
-        let ayahs = (try? core.searchAyahs(query: normalized, limit: limitPerSection)) ?? []
-        let athkar = (try? core.searchAthkar(query: normalized, limit: limitPerSection)) ?? []
-        return V2GlobalSearchResults(query: normalized, ayahs: ayahs, athkar: athkar)
+        let hits = (try? core.searchContentFts(query: normalized, limit: limitPerSection * 2)) ?? []
+        var ayahs: [CoreAyahSearchHit] = []
+        var athkar: [CoreAthkarSearchHit] = []
+        for hit in hits {
+            if hit.kind == "ayah", let page = hit.page, let surah = hit.surah, let ayah = hit.ayah {
+                ayahs.append(CoreAyahSearchHit(
+                    ayahNumber: UInt32(hit.id) ?? ayah,
+                    surah: surah,
+                    numberInSurah: ayah,
+                    page: page,
+                    textUthmani: hit.snippet
+                ))
+            } else if hit.kind == "athkar" {
+                athkar.append(CoreAthkarSearchHit(
+                    itemId: hit.id,
+                    categoryId: hit.categoryId ?? hit.title,
+                    textAr: hit.snippet,
+                    countTarget: 1
+                ))
+            }
+        }
+        return V2GlobalSearchResults(
+            query: normalized,
+            hits: hits,
+            ayahs: Array(ayahs.prefix(Int(limitPerSection))),
+            athkar: Array(athkar.prefix(Int(limitPerSection)))
+        )
     }
 }
 

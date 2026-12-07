@@ -167,6 +167,7 @@ public final class V2AthkarViewModel: ObservableObject {
     private let core: any CoreAPI
     private let defaults: UserDefaults
     private let dayKey: String
+    private var collectionItemsCache: [String: [V2AthkarItem]] = [:]
 
     @Published public private(set) var hisnulGroups: [V2HisnulGroup]
     @Published public private(set) var completedCollectionIds: Set<String>
@@ -192,7 +193,7 @@ public final class V2AthkarViewModel: ObservableObject {
         self.defaults = defaults
         let key = Self.makeDayKey(for: now, calendar: calendar)
         self.dayKey = key
-        self.hisnulGroups = Self.buildCanonicalHisnulGroups()
+        self.hisnulGroups = Self.loadHisnulGroups(from: core)
         self.completedCollectionIds = Set(defaults.stringArray(forKey: StorageKey.completedPrefix + key) ?? [])
         self.favoriteItemIds = Set(defaults.stringArray(forKey: StorageKey.favorites) ?? [])
 
@@ -215,7 +216,11 @@ public final class V2AthkarViewModel: ObservableObject {
     }
 
     public func items(for collection: V2AthkarCollectionKind) -> [V2AthkarItem] {
-        Self.curatedItems(for: collection)
+        let key = collection.rawValue
+        if let cached = collectionItemsCache[key] { return cached }
+        let loaded = Self.loadItems(from: core, categoryKey: key, fallbackTitleEn: collection.titleEn)
+        collectionItemsCache[key] = loaded
+        return loaded
     }
 
     public func hisnulGroup(for id: V2HisnulGroupID) -> V2HisnulGroup? {
@@ -271,6 +276,11 @@ public final class V2AthkarViewModel: ObservableObject {
     public func activeSessionProgress() -> Double {
         guard let session = activeSession, !session.items.isEmpty else { return 0 }
         return Double(session.items.filter { isItemCompleted($0) }.count) / Double(session.items.count)
+    }
+
+    public var isActiveSessionCompleted: Bool {
+        guard let session = activeSession, !session.items.isEmpty else { return false }
+        return session.items.allSatisfy { isItemCompleted($0) }
     }
 
     @discardableResult
@@ -361,78 +371,61 @@ public final class V2AthkarViewModel: ObservableObject {
     }
 }
 
-// MARK: - Canonical Offline Corpus (Daily Collections + 7 Hisnul Muslim Groups)
+// MARK: - Live CoreAPI Corpus Mapping (Daily Collections + 7 Hisnul Muslim Groups)
 
 private extension V2AthkarViewModel {
-    static func curatedItems(for collection: V2AthkarCollectionKind) -> [V2AthkarItem] {
-        switch collection {
-        case .morning:
-            return [
-                V2AthkarItem(id: "morning-kursi", categoryId: "morning", titleAr: "آية الكرسي", titleEn: "Ayat al-Kursi", textAr: "اللَّهُ لَا إِلَـٰهَ إِلَّا هُوَ الْحَيُّ الْقَيُّومُ ۚ لَا تَأْخُذُهُ سِنَةٌ وَلَا نَوْمٌ", transliteration: "Allahu la ilaha illa Huwal-Hayyul-Qayyum...", translationEn: "Allah — there is no deity except Him, the Ever-Living, the Sustainer of all existence.", sourceAr: "البقرة: ٢٥٥ • رواه النسائي", sourceEn: "Al-Baqarah 2:255 • An-Nasa'i", countTarget: 1),
-                V2AthkarItem(id: "morning-asbahna", categoryId: "morning", titleAr: "أصبحنا وأصبح الملك لله", titleEn: "Morning Praise", textAr: "أَصْبَحْنَا وَأَصْبَحَ الْمُلْكُ لِلَّهِ وَالْحَمْدُ لِلَّهِ، لَا إِلَهَ إِلَّا اللَّهُ وَحْدَهُ لَا شَرِيكَ لَهُ", transliteration: "Asbahna wa asbahal-mulku lillah, walhamdulillahi...", translationEn: "We have reached the morning and at this very time all sovereignty belongs to Allah.", sourceAr: "صحيح مسلم", sourceEn: "Sahih Muslim", countTarget: 1),
-                V2AthkarItem(id: "morning-tasbih", categoryId: "morning", titleAr: "سبحان الله وبحمده", titleEn: "SubhanAllah wa bihamdih", textAr: "سُبْحَانَ اللَّهِ وَبِحَمْدِهِ", transliteration: "SubhanAllahi wa bihamdihi", translationEn: "Glory is to Allah and praise is to Him.", sourceAr: "صحيح مسلم", sourceEn: "Sahih Muslim", countTarget: 3)
-            ]
-        case .evening:
-            return [
-                V2AthkarItem(id: "evening-amsayna", categoryId: "evening", titleAr: "أمسينا وأمسى الملك لله", titleEn: "Evening Praise", textAr: "أَمْسَيْنَا وَأَمْسَى الْمُلْكُ لِلَّهِ وَالْحَمْدُ لِلَّهِ، لَا إِلَهَ إِلَّا اللَّهُ وَحْدَهُ لَا شَرِيكَ لَهُ", transliteration: "Amsayna wa amsal-mulku lillah, walhamdulillahi...", translationEn: "We have reached the evening and at this very time all sovereignty belongs to Allah.", sourceAr: "صحيح مسلم", sourceEn: "Sahih Muslim", countTarget: 1),
-                V2AthkarItem(id: "evening-protection", categoryId: "evening", titleAr: "بسم الله الذي لا يضر مع اسمه شيء", titleEn: "Protection from Harm", textAr: "بِسْمِ اللَّهِ الَّذِي لَا يَضُرُّ مَعَ اسْمِهِ شَيْءٌ فِي الْأَرْضِ وَلَا فِي السَّمَاءِ وَهُوَ السَّمِيعُ الْعَلِيمُ", transliteration: "Bismillahil-ladhi la yadurru ma'as-mihi shay'un...", translationEn: "In the name of Allah with whose name nothing on earth or in heaven can cause harm.", sourceAr: "أبو داود والترمذي", sourceEn: "Abu Dawud & At-Tirmidhi", countTarget: 3)
-            ]
-        case .sleep:
-            return [
-                V2AthkarItem(id: "sleep-bismika", categoryId: "sleep", titleAr: "باسمك اللهم أموت وأحيا", titleEn: "Before Sleeping", textAr: "بِاسْمِكَ اللَّهُمَّ أَمُوتُ وَأَحْيَا", transliteration: "Bismika Allahumma amutu wa ahya", translationEn: "In Your name, O Allah, I die and I live.", sourceAr: "صحيح البخاري", sourceEn: "Sahih al-Bukhari", countTarget: 1),
-                V2AthkarItem(id: "sleep-qini", categoryId: "sleep", titleAr: "اللهم قني عذابك", titleEn: "Protection on Resurrection", textAr: "اللَّهُمَّ قِنِي عَذَابَكَ يَوْمَ تَبْعَثُ عِبَادَكَ", transliteration: "Allahumma qini 'adhabaka yawma tab'athu 'ibadak", translationEn: "O Allah, protect me from Your punishment on the Day You resurrect Your servants.", sourceAr: "أبو داود والترمذي", sourceEn: "Abu Dawud & At-Tirmidhi", countTarget: 3)
-            ]
-        case .afterPrayer:
-            return [
-                V2AthkarItem(id: "after-prayer-istighfar", categoryId: "after_prayer", titleAr: "الاستغفار بعد السلام", titleEn: "Seeking Forgiveness", textAr: "أَسْتَغْفِرُ اللَّهَ", transliteration: "Astaghfirullah", translationEn: "I seek the forgiveness of Allah.", sourceAr: "صحيح مسلم", sourceEn: "Sahih Muslim", countTarget: 3),
-                V2AthkarItem(id: "after-prayer-salam", categoryId: "after_prayer", titleAr: "اللهم أنت السلام", titleEn: "Source of Peace", textAr: "اللَّهُمَّ أَنْتَ السَّلَامُ وَمِنْكَ السَّلَامُ، تَبَارَكْتَ يَا ذَا الْجَلَالِ وَالْإِكْرَامِ", transliteration: "Allahumma Antas-Salam wa minkas-salam...", translationEn: "O Allah, You are Peace and from You comes peace. Blessed are You, O Possessor of majesty and honor.", sourceAr: "صحيح مسلم", sourceEn: "Sahih Muslim", countTarget: 1)
-            ]
-        case .ruqyah:
-            return [
-                V2AthkarItem(id: "ruqyah-fatihah", categoryId: "ruqyah", titleAr: "سورة الفاتحة", titleEn: "Surah Al-Fatihah", textAr: "بِسْمِ اللَّهِ الرَّحْمَـٰنِ الرَّحِيمِ ۝ الْحَمْدُ لِلَّهِ رَبِّ الْعَالَمِينَ", transliteration: "Bismillahir-Rahmanir-Rahim. Al-hamdu lillahi Rabbil-'alamin...", translationEn: "In the name of Allah, the Most Gracious, the Most Merciful. All praise is due to Allah, Lord of the worlds.", sourceAr: "صحيح البخاري", sourceEn: "Sahih al-Bukhari", countTarget: 3),
-                V2AthkarItem(id: "ruqyah-shifa", categoryId: "ruqyah", titleAr: "أذهب الباس رب الناس", titleEn: "Prophetic Healing Supplication", textAr: "اللَّهُمَّ رَبَّ النَّاسِ أَذْهِبِ الْبَاسَ، اشْفِ أَنْتَ الشَّافِي، لَا شِفَاءَ إِلَّا شِفَاؤُكَ", transliteration: "Allahumma Rabban-nasi adhhibil-ba'sa, ishfi Antash-Shafi...", translationEn: "O Allah, Lord of mankind, remove the affliction and heal, for You are the Healer.", sourceAr: "متفق عليه", sourceEn: "Bukhari & Muslim", countTarget: 3)
-            ]
-        }
+    static func mapRecord(_ rec: CoreAthkarItemRecord, fallbackTitleEn: String) -> V2AthkarItem {
+        let source = rec.sourceAr?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let fadl = rec.fadlAr?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return V2AthkarItem(
+            id: rec.itemId,
+            categoryId: rec.categoryId,
+            titleAr: rec.categoryNameAr.isEmpty ? "ذكر" : rec.categoryNameAr,
+            titleEn: fallbackTitleEn,
+            textAr: rec.textAr,
+            transliteration: "",
+            translationEn: fadl,
+            sourceAr: source.isEmpty ? "حصن المسلم" : source,
+            sourceEn: source.isEmpty ? "Hisnul Muslim" : "",
+            countTarget: max(1, Int(rec.countTarget))
+        )
     }
 
-    static func buildCanonicalHisnulGroups() -> [V2HisnulGroup] {
-        V2HisnulGroupID.allCases
+    static func loadItems(from core: any CoreAPI, categoryKey: String, fallbackTitleEn: String) -> [V2AthkarItem] {
+        let records = (try? core.listAthkarByCategory(categoryKey: categoryKey)) ?? []
+        return records.map { mapRecord($0, fallbackTitleEn: fallbackTitleEn) }
+    }
+
+    static func loadHisnulGroups(from core: any CoreAPI) -> [V2HisnulGroup] {
+        let coreGroups = (try? core.listAthkarGroups()) ?? []
+        if !coreGroups.isEmpty {
+            let mapped: [V2HisnulGroup] = coreGroups
+                .sorted { $0.sortOrder < $1.sortOrder }
+                .compactMap { g in
+                    guard let gid = V2HisnulGroupID(rawValue: g.groupId) else { return nil }
+                    let items = loadItems(from: core, categoryKey: g.groupId, fallbackTitleEn: g.nameEn)
+                    return V2HisnulGroup(
+                        groupId: gid,
+                        nameAr: g.nameAr,
+                        nameEn: g.nameEn,
+                        systemImage: gid.systemImage,
+                        sortOrder: Int(g.sortOrder),
+                        items: items
+                    )
+                }
+            if !mapped.isEmpty { return mapped }
+        }
+        return V2HisnulGroupID.allCases
             .sorted { $0.sortOrder < $1.sortOrder }
-            .map { g in
-                V2HisnulGroup(groupId: g, nameAr: g.nameAr, nameEn: g.nameEn, systemImage: g.systemImage, sortOrder: g.sortOrder, items: hisnulItems(for: g))
+            .map { gid in
+                V2HisnulGroup(
+                    groupId: gid,
+                    nameAr: gid.nameAr,
+                    nameEn: gid.nameEn,
+                    systemImage: gid.systemImage,
+                    sortOrder: gid.sortOrder,
+                    items: loadItems(from: core, categoryKey: gid.rawValue, fallbackTitleEn: gid.nameEn)
+                )
             }
-    }
-
-    static func hisnulItems(for groupId: V2HisnulGroupID) -> [V2AthkarItem] {
-        switch groupId {
-        case .morningEvening:
-            return curatedItems(for: .morning) + curatedItems(for: .evening)
-        case .prayerMosque:
-            return curatedItems(for: .afterPrayer) + [
-                V2AthkarItem(id: "hisn-mosque-enter", categoryId: groupId.rawValue, titleAr: "دعاء دخول المسجد", titleEn: "Entering the Mosque", textAr: "اللَّهُمَّ افْتَحْ لِي أَبْوَابَ رَحْمَتِكَ", transliteration: "Allahummaf-tah li abwaba rahmatik", translationEn: "O Allah, open for me the doors of Your mercy.", sourceAr: "صحيح مسلم", sourceEn: "Sahih Muslim", countTarget: 1)
-            ]
-        case .sleepWaking:
-            return curatedItems(for: .sleep) + [
-                V2AthkarItem(id: "hisn-waking", categoryId: groupId.rawValue, titleAr: "دعاء الاستيقاظ من النوم", titleEn: "Upon Waking", textAr: "الْحَمْدُ لِلَّهِ الَّذِي أَحْيَانَا بَعْدَ مَا أَمَاتَنَا وَإِلَيْهِ النُّشُورُ", transliteration: "Al-hamdu lillahil-ladhi ahyana ba'da ma amatana wa ilayhin-nushur", translationEn: "All praise is for Allah who gave us life after having taken it from us and unto Him is the resurrection.", sourceAr: "صحيح البخاري", sourceEn: "Sahih al-Bukhari", countTarget: 1)
-            ]
-        case .dailyHome:
-            return [
-                V2AthkarItem(id: "hisn-home-leave", categoryId: groupId.rawValue, titleAr: "دعاء الخروج من المنزل", titleEn: "Leaving the Home", textAr: "بِسْمِ اللَّهِ، تَوَكَّلْتُ عَلَى اللَّهِ، وَلَا حَوْلَ وَلَا قُوَّةَ إِلَّا بِاللَّهِ", transliteration: "Bismillahi tawakkaltu 'alallah, wa la hawla wa la quwwata illa billah", translationEn: "In the name of Allah, I place my trust in Allah, and there is no might nor power except with Allah.", sourceAr: "أبو داود والترمذي", sourceEn: "Abu Dawud & At-Tirmidhi", countTarget: 1)
-            ]
-        case .distressRuqyah:
-            return curatedItems(for: .ruqyah) + [
-                V2AthkarItem(id: "hisn-distress", categoryId: groupId.rawValue, titleAr: "دعاء الكرب", titleEn: "Supplication in Distress", textAr: "لَا إِلَهَ إِلَّا أَنْتَ سُبْحَانَكَ إِنِّي كُنْتُ مِنَ الظَّالِمِينَ", transliteration: "La ilaha illa Anta subhanaka inni kuntu minaz-zalimin", translationEn: "There is no deity except You; exalted are You. Indeed, I have been of the wrongdoers.", sourceAr: "الترمذي • صحيح", sourceEn: "At-Tirmidhi • Sahih", countTarget: 3)
-            ]
-        case .travelWeather:
-            return [
-                V2AthkarItem(id: "hisn-travel", categoryId: groupId.rawValue, titleAr: "دعاء السفر", titleEn: "Supplication for Travel", textAr: "سُبْحَانَ الَّذِي سَخَّرَ لَنَا هَـٰذَا وَمَا كُنَّا لَهُ مُقْرِنِينَ وَإِنَّا إِلَىٰ رَبِّنَا لَمُنقَلِبُونَ", transliteration: "Subhanal-ladhi sakhkhara lana hadha wa ma kunna lahu muqrinin...", translationEn: "Glory is to Him Who has provided this for us though we could never have had it by our efforts.", sourceAr: "صحيح مسلم", sourceEn: "Sahih Muslim", countTarget: 1),
-                V2AthkarItem(id: "hisn-rain", categoryId: groupId.rawValue, titleAr: "دعاء نزول المطر", titleEn: "When It Rains", textAr: "اللَّهُمَّ صَيِّبًا نَافِعًا", transliteration: "Allahumma sayyiban nafi'a", translationEn: "O Allah, make it a beneficial downpour.", sourceAr: "صحيح البخاري", sourceEn: "Sahih al-Bukhari", countTarget: 1)
-            ]
-        case .praiseIstighfar:
-            return [
-                V2AthkarItem(id: "hisn-sayyid-istighfar", categoryId: groupId.rawValue, titleAr: "سيد الاستغفار", titleEn: "Master of Istighfar", textAr: "اللَّهُمَّ أَنْتَ رَبِّي لَا إِلَهَ إِلَّا أَنْتَ، خَلَقْتَنِي وَأَنَا عَبْدُكَ", transliteration: "Allahumma Anta Rabbi la ilaha illa Anta, khalaqtani wa ana 'abduka...", translationEn: "O Allah, You are my Lord, none has the right to be worshipped except You. You created me and I am Your servant.", sourceAr: "صحيح البخاري", sourceEn: "Sahih al-Bukhari", countTarget: 1),
-                V2AthkarItem(id: "hisn-tahlil", categoryId: groupId.rawValue, titleAr: "التهليل والتحميد", titleEn: "Tahlil & Praise", textAr: "لَا إِلَهَ إِلَّا اللَّهُ وَحْدَهُ لَا شَرِيكَ لَهُ، لَهُ الْمُلْكُ وَلَهُ الْحَمْدُ وَهُوَ عَلَى كُلِّ شَيْءٍ قَدِيرٌ", transliteration: "La ilaha illallahu wahdahu la sharika lah...", translationEn: "None has the right to be worshipped except Allah alone without partner; to Him belongs all sovereignty and praise.", sourceAr: "متفق عليه", sourceEn: "Bukhari & Muslim", countTarget: 10)
-            ]
-        }
     }
 }

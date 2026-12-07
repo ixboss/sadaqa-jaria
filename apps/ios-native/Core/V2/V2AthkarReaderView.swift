@@ -167,63 +167,82 @@ public struct V2AthkarReaderView: View {
         let remaining = viewModel.remainingCount(for: item)
         let progress = Double(completed) / Double(max(1, item.countTarget))
         let isDone = viewModel.isItemCompleted(item)
+        let isCollectionDone = isDone && viewModel.isActiveSessionCompleted
 
-        return Button {
-            if let event = viewModel.tapCurrentItem() {
-                triggerHaptic(for: event)
-            }
-        } label: {
-            ScrollView {
-                VStack(spacing: 18) {
-                    Text(item.titleAr)
-                        .font(.subheadline.weight(.semibold))
+        return ScrollView {
+            VStack(spacing: 18) {
+                Text(item.titleAr)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(palette.goldAccent)
+                    .multilineTextAlignment(.center)
+
+                Text(item.textAr)
+                    .font(.system(size: 24, weight: .semibold))
+                    .foregroundStyle(palette.primaryInk)
+                    .multilineTextAlignment(.center)
+                    .lineSpacing(10)
+                    .environment(\.layoutDirection, .rightToLeft)
+                    .frame(maxWidth: .infinity)
+
+                if viewModel.showTransliteration && !item.transliteration.isEmpty {
+                    Text(item.transliteration)
+                        .font(.footnote.italic())
+                        .foregroundStyle(palette.secondaryInk)
+                        .multilineTextAlignment(.center)
+                }
+
+                if viewModel.showTranslation && !item.translationEn.isEmpty {
+                    Text(item.translationEn)
+                        .font(.subheadline)
+                        .foregroundStyle(palette.primaryInk.opacity(0.88))
+                        .multilineTextAlignment(.center)
+                }
+
+                progressRing(remaining: remaining, target: item.countTarget, progress: progress, isDone: isDone)
+
+                if isCollectionDone {
+                    Button {
+                        viewModel.activeSession = nil
+                        dismiss()
+                    } label: {
+                        Label("إنهاء الأذكار · Finish", systemImage: "checkmark.circle.fill")
+                            .font(.subheadline.weight(.bold))
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 14)
+                            .background(palette.emeraldAccent, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("v2.athkar.finishCollectionButton")
+                }
+
+                VStack(spacing: 3) {
+                    Text(item.sourceAr)
+                        .font(.caption.weight(.medium))
                         .foregroundStyle(palette.goldAccent)
-                        .multilineTextAlignment(.center)
-
-                    Text(item.textAr)
-                        .font(.system(size: 24, weight: .semibold))
-                        .foregroundStyle(palette.primaryInk)
-                        .multilineTextAlignment(.center)
-                        .lineSpacing(10)
-                        .environment(\.layoutDirection, .rightToLeft)
-                        .frame(maxWidth: .infinity)
-
-                    if viewModel.showTransliteration {
-                        Text(item.transliteration)
-                            .font(.footnote.italic())
-                            .foregroundStyle(palette.secondaryInk)
-                            .multilineTextAlignment(.center)
-                    }
-
-                    if viewModel.showTranslation {
-                        Text(item.translationEn)
-                            .font(.subheadline)
-                            .foregroundStyle(palette.primaryInk.opacity(0.88))
-                            .multilineTextAlignment(.center)
-                    }
-
-                    progressRing(remaining: remaining, target: item.countTarget, progress: progress, isDone: isDone)
-
-                    VStack(spacing: 3) {
-                        Text(item.sourceAr)
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(palette.goldAccent)
+                    if !item.sourceEn.isEmpty {
                         Text(item.sourceEn)
                             .font(.caption2)
                             .foregroundStyle(palette.secondaryInk)
                     }
-                    .padding(.top, 4)
                 }
-                .padding(20)
-                .frame(maxWidth: .infinity)
+                .padding(.top, 4)
             }
-            .background(palette.surface, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 24, style: .continuous)
-                    .strokeBorder(isDone ? palette.emeraldAccent : palette.border, lineWidth: isDone ? 1.5 : 1)
-            )
+            .padding(20)
+            .frame(maxWidth: .infinity)
         }
-        .buttonStyle(.plain)
+        .background(palette.surface, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .strokeBorder(isDone ? palette.emeraldAccent : palette.border, lineWidth: isDone ? 1.5 : 1)
+        )
+        .contentShape(Rectangle())
+        .onTapGesture {
+            if let event = viewModel.tapCurrentItem() {
+                triggerHaptic(for: event)
+            }
+        }
+        .accessibilityElement(children: .contain)
         .accessibilityLabel("\(item.titleEn). \(remaining) remaining of \(item.countTarget). Tap to count.")
     }
 

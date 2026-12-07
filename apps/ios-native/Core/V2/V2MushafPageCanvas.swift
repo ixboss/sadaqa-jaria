@@ -55,41 +55,46 @@ public struct V2MushafPageCanvas: View {
 
     private var qpc15LineBody: some View {
         GeometryReader { geo in
-            let verticalPadding: CGFloat = 16
+            let verticalPadding: CGFloat = 14
             let footerHeight: CGFloat = 28
-            let usableHeight = max(240, geo.size.height - (verticalPadding * 2) - footerHeight)
-            let lineHeight = usableHeight / 15.0
-            let fontSize = min(max(lineHeight * 0.56, 16), 30)
+            let chromeInset: CGFloat = viewModel.isCleanMode ? 8 : 16
+            let usableHeight = max(270, geo.size.height - (verticalPadding * 2) - footerHeight - chromeInset)
+            let lineHeight = max(22, usableHeight / 15.0)
+            let fontSize = min(max(lineHeight * 0.56, 16), 28)
             let resolvedFont: V2QPC1ResolvedFont? = isActiveOrPrefetchWindow
                 ? viewModel.fontCache.font(forPage: pageData.pageNumber, size: fontSize)
                 : nil
 
-            VStack(spacing: 0) {
+            ScrollView(.vertical, showsIndicators: false) {
                 VStack(spacing: 0) {
-                    ForEach(pageData.lines) { line in
-                        lineRow(line, resolvedFont: resolvedFont, lineHeight: lineHeight)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: lineHeight)
+                    VStack(spacing: 0) {
+                        ForEach(pageData.lines) { line in
+                            lineRow(line, resolvedFont: resolvedFont, lineHeight: lineHeight)
+                                .frame(maxWidth: .infinity)
+                                .frame(minHeight: lineHeight)
+                        }
                     }
-                }
-                .padding(.horizontal, 18)
-                .padding(.vertical, verticalPadding)
-                .background(
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .fill(palette.canvas)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                .strokeBorder(palette.border.opacity(0.65), lineWidth: 1)
-                        )
-                )
-                .padding(.horizontal, 10)
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    onToggleCleanMode()
-                }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, verticalPadding)
+                    .background(
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .fill(palette.canvas)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                    .strokeBorder(palette.border.opacity(0.65), lineWidth: 1)
+                            )
+                    )
+                    .padding(.horizontal, 10)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        onToggleCleanMode()
+                    }
 
-                pageFooter
-                    .frame(height: footerHeight)
+                    pageFooter
+                        .frame(height: footerHeight)
+                        .padding(.top, 4)
+                }
+                .frame(minHeight: geo.size.height)
             }
         }
     }
@@ -100,7 +105,7 @@ public struct V2MushafPageCanvas: View {
         case .surahHeader:
             surahHeaderBanner(title: line.surahTitleAr ?? pageData.surahNameAr)
         case .bismillah:
-            Text(line.textQPCHafs)
+            Text(line.textQPCHafs.isEmpty ? "بِسْمِ ٱللَّهِ ٱلرَّحْمَـٰنِ ٱلرَّحِيمِ" : line.textQPCHafs)
                 .font(.system(size: min(max(lineHeight * 0.52, 16), 24), weight: .regular, design: .serif))
                 .foregroundStyle(palette.primaryInk)
                 .multilineTextAlignment(.center)
@@ -187,10 +192,19 @@ public struct V2MushafPageCanvas: View {
     private var reflowDynamicTypeBody: some View {
         ScrollView {
             VStack(alignment: .trailing, spacing: 14) {
-                surahHeaderBanner(title: pageData.surahNameAr)
-                    .padding(.top, 8)
-
-                ForEach(pageData.ayahs) { ayah in
+                ForEach(Array(pageData.ayahs.enumerated()), id: \.element.id) { idx, ayah in
+                    let isNewSurah = idx == 0 || pageData.ayahs[idx - 1].surah != ayah.surah
+                    if isNewSurah && !ayah.surahNameAr.isEmpty {
+                        surahHeaderBanner(title: ayah.surahNameAr)
+                            .padding(.top, idx == 0 ? 8 : 12)
+                    }
+                    if ayah.numberInSurah == 1 && ayah.surah != 1 && ayah.surah != 9 {
+                        Text("بِسْمِ ٱللَّهِ ٱلرَّحْمَـٰنِ ٱلرَّحِيمِ")
+                            .font(.system(size: max(18, reflowBodySize - 2), weight: .regular, design: .serif))
+                            .foregroundStyle(palette.primaryInk)
+                            .frame(maxWidth: .infinity, alignment: .center)
+                            .padding(.vertical, 4)
+                    }
                     reflowAyahCard(ayah)
                 }
 
