@@ -1,26 +1,33 @@
 // ============================================================================
-// V2HapticTasbihView.swift — Phase 1 Slice 1.8a Haptic Tasbih Counter.
+// V2HapticTasbihView.swift — Wave 2.0c Haptic Tasbih Counter.
 // Preset dhikr pills (SubhanAllah 33, Alhamdulillah 33, AllahuAkbar 33,
-// Istighfar 100, Custom), large ergonomic tap zone, UIImpactFeedbackGenerator
-// (soft tap + rigid/success pulse at 33/66/99/100), and reset confirmation.
+// Istighfar 100, Custom), large ergonomic tap zone, 50ms anti-pocket debounce
+// + active-app guard, progressional SwiftUI .sensoryFeedback ramp, and V2L10n.
 // ============================================================================
 
 import SwiftUI
-#if canImport(UIKit)
-import UIKit
-#endif
 
 public struct V2HapticTasbihView: View {
+    private struct HapticTrigger: Equatable {
+        var nonce: Int = 0
+        var tier: V2ProgressionalHapticTier = .lightGentle
+    }
+
     @ObservedObject private var store: V2TasbihStore
     private let palette: AtharTheme.Palette
     private let useArabicIndicDigits: Bool
 
+    @AppStorage(V2AppLanguagePreference.storageKey) private var appLanguageCode: String = V2L10n.defaultLanguageCode
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
+
     @State private var showResetDialog: Bool = false
     @State private var showCustomEditor: Bool = false
     @State private var draftPhraseAr: String = ""
     @State private var draftPhraseEn: String = ""
     @State private var draftTarget: Int = 33
+    @State private var tapGuard = V2TapDebounceGuard()
+    @State private var hapticTrigger = HapticTrigger()
 
     public init(
         store: V2TasbihStore,
@@ -30,6 +37,16 @@ public struct V2HapticTasbihView: View {
         self.store = store
         self.palette = palette
         self.useArabicIndicDigits = useArabicIndicDigits
+    }
+
+    private var language: V2AppLanguagePreference {
+        V2AppLanguagePreference(rawValue: appLanguageCode) ?? .arabic
+    }
+
+    private var isArabic: Bool { language == .arabic }
+
+    private func label(_ ar: String, _ en: String) -> String {
+        isArabic ? ar : en
     }
 
     public var body: some View {
@@ -42,11 +59,15 @@ public struct V2HapticTasbihView: View {
         .padding(16)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(palette.canvas.ignoresSafeArea())
-        .navigationTitle("Haptic Tasbih")
+        .environment(\.layoutDirection, language.layoutDirection)
+        .navigationTitle(label("التسبيح", "Haptic Tasbih"))
         .navigationBarTitleDisplayMode(.inline)
+        .sensoryFeedback(trigger: hapticTrigger) { _, newValue in
+            newValue.tier.sensoryFeedback
+        }
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
-                Button("Done") { dismiss() }
+                Button(V2L10n.text(.done, language: language)) { dismiss() }
                     .foregroundStyle(palette.goldAccent)
             }
 
@@ -57,17 +78,21 @@ public struct V2HapticTasbihView: View {
                     Image(systemName: "arrow.counterclockwise")
                         .foregroundStyle(palette.secondaryInk)
                 }
-                .accessibilityLabel("Reset Tasbih")
+                .accessibilityLabel(label("إعادة تعيين التسبيح", "Reset Tasbih"))
             }
         }
-        .confirmationDialog("Reset Tasbih Counter", isPresented: $showResetDialog, titleVisibility: .visible) {
-            Button("Reset Current Session", role: .destructive) {
+        .confirmationDialog(
+            label("إعادة تعيين عدّاد التسبيح", "Reset Tasbih Counter"),
+            isPresented: $showResetDialog,
+            titleVisibility: .visible
+        ) {
+            Button(label("إعادة الجلسة الحالية", "Reset Current Session"), role: .destructive) {
                 store.resetSession()
             }
-            Button("Reset Today's Count", role: .destructive) {
+            Button(label("إعادة عداد اليوم", "Reset Today's Count"), role: .destructive) {
                 store.resetToday()
             }
-            Button("Cancel", role: .cancel) {}
+            Button(V2L10n.text(.cancel, language: language), role: .cancel) {}
         }
         .sheet(isPresented: $showCustomEditor) {
             customEditorSheet
@@ -93,8 +118,9 @@ public struct V2HapticTasbihView: View {
                         }
                     } label: {
                         VStack(spacing: 2) {
-                            Text(preset.phraseEn)
+                            Text(isArabic ? preset.phraseAr : preset.phraseEn)
                                 .font(.caption.weight(.bold))
+                                .lineLimit(1)
                             Text(store.formatted(preset.isCustom ? store.customTarget : preset.defaultTarget, useArabicIndic: useArabicIndicDigits))
                                 .font(.caption2.weight(.semibold))
                                 .atharMonospacedDigits()
@@ -122,15 +148,15 @@ public struct V2HapticTasbihView: View {
     private var statsRow: some View {
         HStack(spacing: 10) {
             statBadge(
-                label: "Cycles",
+                label: label("الدورات", "Cycles"),
                 value: store.formatted(store.completedCycles, useArabicIndic: useArabicIndicDigits)
             )
             statBadge(
-                label: "Today",
+                label: label("اليوم", "Today"),
                 value: store.formatted(store.todayTotal, useArabicIndic: useArabicIndicDigits)
             )
             statBadge(
-                label: "Lifetime",
+                label: label("الإجمالي", "Lifetime"),
                 value: store.formatted(store.lifetimeTotal, useArabicIndic: useArabicIndicDigits)
             )
         }
@@ -159,8 +185,7 @@ public struct V2HapticTasbihView: View {
 
     private var tapZoneButton: some View {
         Button {
-            let pulse = store.increment()
-            triggerHaptic(for: pulse)
+            handleTasbihTap()
         } label: {
             VStack(spacing: 18) {
                 VStack(spacing: 6) {
@@ -168,9 +193,11 @@ public struct V2HapticTasbihView: View {
                         .font(.system(size: 28, weight: .bold))
                         .foregroundStyle(palette.primaryInk)
                         .multilineTextAlignment(.center)
-                    Text(store.activePhraseEn)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(palette.goldAccent)
+                    if !isArabic {
+                        Text(store.activePhraseEn)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(palette.goldAccent)
+                    }
                 }
 
                 ZStack {
@@ -189,7 +216,7 @@ public struct V2HapticTasbihView: View {
                             .font(.system(size: 52, weight: .bold, design: .rounded))
                             .atharMonospacedDigits()
                             .foregroundStyle(palette.primaryInk)
-                        Text("Target " + store.formatted(store.activeTarget, useArabicIndic: useArabicIndicDigits))
+                        Text(label("الهدف ", "Target ") + store.formatted(store.activeTarget, useArabicIndic: useArabicIndicDigits))
                             .font(.caption.weight(.semibold))
                             .atharMonospacedDigits()
                             .foregroundStyle(palette.secondaryInk)
@@ -197,7 +224,7 @@ public struct V2HapticTasbihView: View {
                 }
                 .frame(width: 210, height: 210)
 
-                Text("Tap anywhere to count")
+                Text(label("اضغط في أي مكان للعدّ", "Tap anywhere to count"))
                     .font(.caption.weight(.medium))
                     .foregroundStyle(palette.secondaryInk)
             }
@@ -210,7 +237,32 @@ public struct V2HapticTasbihView: View {
             )
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Count \(store.activePhraseEn). Current count \(store.sessionCount) of \(store.activeTarget).")
+        .accessibilityLabel(
+            label(
+                "عدّ \(store.activePhraseAr). العدد الحالي \(store.sessionCount) من \(store.activeTarget).",
+                "Count \(store.activePhraseEn). Current count \(store.sessionCount) of \(store.activeTarget)."
+            )
+        )
+    }
+
+    private func handleTasbihTap() {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard tapGuard.shouldAcceptTap(at: now, isAppActive: scenePhase == .active) else { return }
+
+        let pulse = store.increment()
+        let target = max(1, store.activeTarget)
+        let mod = store.sessionCount % target
+        let remaining: Int
+        if case .milestone = pulse {
+            remaining = 0
+        } else if store.sessionCount > 0 && mod == 0 {
+            remaining = 0
+        } else {
+            remaining = max(1, target - mod)
+        }
+
+        let tier = V2ProgressionalHapticTier.tier(forRemaining: remaining)
+        hapticTrigger = HapticTrigger(nonce: hapticTrigger.nonce + 1, tier: tier)
     }
 
     // MARK: - Bottom Actions & Custom Editor
@@ -224,7 +276,7 @@ public struct V2HapticTasbihView: View {
                     draftTarget = store.customTarget
                     showCustomEditor = true
                 } label: {
-                    Label("Edit Custom", systemImage: "slider.horizontal.3")
+                    Label(label("تعديل الذكر", "Edit Custom"), systemImage: "slider.horizontal.3")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(palette.goldAccent)
                 }
@@ -233,7 +285,7 @@ public struct V2HapticTasbihView: View {
             Button {
                 showResetDialog = true
             } label: {
-                Label("Reset", systemImage: "arrow.counterclockwise")
+                Label(V2L10n.text(.reset, language: language), systemImage: "arrow.counterclockwise")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(palette.secondaryInk)
             }
@@ -243,23 +295,24 @@ public struct V2HapticTasbihView: View {
     private var customEditorSheet: some View {
         NavigationStack {
             Form {
-                Section("Custom Dhikr") {
-                    TextField("Arabic phrase", text: $draftPhraseAr)
-                    TextField("English label", text: $draftPhraseEn)
+                Section(label("ذكر مخصص", "Custom Dhikr")) {
+                    TextField(label("النص العربي", "Arabic phrase"), text: $draftPhraseAr)
+                    TextField(label("الاسم بالإنجليزية", "English label"), text: $draftPhraseEn)
                     Stepper(
-                        "Target: \(store.formatted(draftTarget, useArabicIndic: useArabicIndicDigits))",
+                        label("الهدف: ", "Target: ") + store.formatted(draftTarget, useArabicIndic: useArabicIndicDigits),
                         value: $draftTarget,
                         in: 1...1000
                     )
                 }
             }
-            .navigationTitle("Custom Tasbih")
+            .environment(\.layoutDirection, language.layoutDirection)
+            .navigationTitle(label("تسبيح مخصص", "Custom Tasbih"))
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button("Cancel") { showCustomEditor = false }
+                    Button(V2L10n.text(.cancel, language: language)) { showCustomEditor = false }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Save") {
+                    Button(label("حفظ", "Save")) {
                         store.configureCustom(
                             phraseAr: draftPhraseAr,
                             phraseEn: draftPhraseEn,
@@ -271,19 +324,5 @@ public struct V2HapticTasbihView: View {
                 }
             }
         }
-    }
-
-    // MARK: - Haptics
-
-    private func triggerHaptic(for pulse: V2TasbihHapticPulse) {
-        #if canImport(UIKit)
-        switch pulse {
-        case .softTap:
-            UIImpactFeedbackGenerator(style: .soft).impactOccurred()
-        case .milestone:
-            UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
-            UINotificationFeedbackGenerator().notificationOccurred(.success)
-        }
-        #endif
     }
 }

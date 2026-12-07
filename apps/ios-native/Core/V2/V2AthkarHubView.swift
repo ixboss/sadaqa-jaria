@@ -1,8 +1,9 @@
 // ============================================================================
-// V2AthkarHubView.swift — Phase 1 Slice 1.8a Athkar Hub.
-// Displays time-of-day hero cards (Morning/Evening/Sleep/After-Prayer),
-// Ruqyah entry, Haptic Tasbih launcher, and the 7 canonical Hisnul Muslim
-// category cards strictly in AtharTheme tokens.
+// V2AthkarHubView.swift — Wave 2.0c Athkar Hub.
+// Displays inline Athkar search filter, time-of-day hero cards (Morning/Evening/
+// Sleep/After-Prayer), Haptic Tasbih, Personal Duas (`أذكاري الخاصة`),
+// 99 Asma Al-Husna (`أسماء الله الحسنى`), Ruqyah, and the 7 canonical Hisnul
+// Muslim categories localized via V2L10n in AtharTheme tokens.
 // ============================================================================
 
 import SwiftUI
@@ -10,53 +11,155 @@ import SwiftUI
 public struct V2AthkarHubView: View {
     @ObservedObject private var viewModel: V2AthkarViewModel
     @ObservedObject private var tasbihStore: V2TasbihStore
+    @StateObject private var personalDuasStore: V2PersonalDuasStore
     private let palette: AtharTheme.Palette
     private let useArabicIndicDigits: Bool
 
+    @AppStorage(V2AppLanguagePreference.storageKey) private var appLanguageCode: String = V2L10n.defaultLanguageCode
+    @State private var searchQuery: String = ""
     @State private var showTasbihSheet: Bool = false
+    @State private var showPersonalDuasSheet: Bool = false
+    @State private var showAsmaSheet: Bool = false
 
+    @MainActor
     public init(
         viewModel: V2AthkarViewModel,
         tasbihStore: V2TasbihStore,
         palette: AtharTheme.Palette,
-        useArabicIndicDigits: Bool
+        useArabicIndicDigits: Bool,
+        personalDuasStore: V2PersonalDuasStore? = nil
     ) {
         self.viewModel = viewModel
         self.tasbihStore = tasbihStore
         self.palette = palette
         self.useArabicIndicDigits = useArabicIndicDigits
+        _personalDuasStore = StateObject(wrappedValue: personalDuasStore ?? V2PersonalDuasStore())
     }
+
+    private var language: V2AppLanguagePreference { V2AppLanguagePreference(rawValue: appLanguageCode) ?? .arabic }
+    private var isArabic: Bool { language == .arabic }
+    private func label(_ ar: String, _ en: String) -> String { isArabic ? ar : en }
 
     private var recommendedKind: V2AthkarCollectionKind {
         viewModel.recommendedCollection()
     }
 
+    private var trimmedQuery: String {
+        searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var filteredDailyCollections: [V2AthkarCollectionKind] {
+        guard !trimmedQuery.isEmpty else { return V2AthkarCollectionKind.dailyHeroCollections }
+        let q = trimmedQuery.lowercased()
+        return V2AthkarCollectionKind.dailyHeroCollections.filter {
+            $0.titleAr.lowercased().contains(q) || $0.titleEn.lowercased().contains(q)
+        }
+    }
+
+    private var filteredHisnulGroups: [V2HisnulGroup] {
+        guard !trimmedQuery.isEmpty else { return viewModel.hisnulGroups }
+        let q = trimmedQuery.lowercased()
+        return viewModel.hisnulGroups.filter { group in
+            group.nameAr.lowercased().contains(q)
+                || group.nameEn.lowercased().contains(q)
+                || group.items.contains { $0.textAr.lowercased().contains(q) || $0.titleAr.lowercased().contains(q) }
+        }
+    }
+
     public var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                dailyHeroSection
-                tasbihAndRuqyahSection
-                hisnulMuslimSection
+                inlineSearchBar
+                if !trimmedQuery.isEmpty {
+                    inlineSearchHitsSection
+                }
+                if !filteredDailyCollections.isEmpty {
+                    dailyHeroSection
+                }
+                if trimmedQuery.isEmpty {
+                    personalAndAsmaRow
+                    tasbihAndRuqyahSection
+                }
+                if !filteredHisnulGroups.isEmpty {
+                    hisnulMuslimSection
+                }
             }
             .padding(16)
         }
         .background(palette.canvas.ignoresSafeArea())
+        .environment(\.layoutDirection, language.layoutDirection)
         .sheet(item: $viewModel.activeSession) { _ in
-            NavigationStack {
-                V2AthkarReaderView(
-                    viewModel: viewModel,
-                    palette: palette,
-                    useArabicIndicDigits: useArabicIndicDigits
-                )
-            }
+            NavigationStack { V2AthkarReaderView(viewModel: viewModel, palette: palette, useArabicIndicDigits: useArabicIndicDigits) }
         }
         .sheet(isPresented: $showTasbihSheet) {
-            NavigationStack {
-                V2HapticTasbihView(
-                    store: tasbihStore,
-                    palette: palette,
-                    useArabicIndicDigits: useArabicIndicDigits
-                )
+            NavigationStack { V2HapticTasbihView(store: tasbihStore, palette: palette, useArabicIndicDigits: useArabicIndicDigits) }
+        }
+        .sheet(isPresented: $showPersonalDuasSheet) {
+            V2PersonalDuasSheetView(store: personalDuasStore, palette: palette, useArabicIndicDigits: useArabicIndicDigits) { items, idx in
+                viewModel.openSession(id: "personal.duas", titleAr: "أذكاري الخاصة", titleEn: "Personal Duas", items: items)
+                if items.indices.contains(idx) { viewModel.currentIndex = idx }
+            }
+        }
+        .sheet(isPresented: $showAsmaSheet) {
+            V2AsmaAlHusnaSheetView(palette: palette, useArabicIndicDigits: useArabicIndicDigits)
+        }
+    }
+
+    // MARK: - Inline Athkar Search Filter
+
+    private var inlineSearchBar: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.subheadline)
+                .foregroundStyle(palette.secondaryInk)
+            TextField(label("ابحث في الأذكار وحصن المسلم...", "Filter Athkar & Hisnul Muslim..."), text: $searchQuery)
+                .font(.subheadline)
+                .foregroundStyle(palette.primaryInk)
+            if !searchQuery.isEmpty {
+                Button { searchQuery = "" } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(palette.secondaryInk)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(palette.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(palette.border, lineWidth: 1)
+        )
+    }
+
+    @ViewBuilder
+    private var inlineSearchHitsSection: some View {
+        let hits = viewModel.searchCoreAthkar(query: trimmedQuery, limit: 8)
+        if !hits.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(label("نتائج الأذكار", "Matching Athkar"))
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(palette.goldAccent)
+                ForEach(hits, id: \.itemId) { hit in
+                    Button {
+                        let item = V2AthkarItem(
+                            id: hit.itemId, categoryId: hit.categoryId,
+                            titleAr: hit.categoryNameAr.isEmpty ? "ذكر" : hit.categoryNameAr, titleEn: "Search Result",
+                            textAr: hit.textAr, transliteration: "", translationEn: "",
+                            sourceAr: "حصن المسلم", sourceEn: "Hisnul Muslim", countTarget: max(1, Int(hit.countTarget))
+                        )
+                        viewModel.openSession(id: "search.\(hit.itemId)", titleAr: item.titleAr, titleEn: item.titleEn, items: [item])
+                    } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(hit.categoryNameAr).font(.caption2.weight(.bold)).foregroundStyle(palette.goldAccent)
+                            Text(hit.textAr).font(.subheadline).foregroundStyle(palette.primaryInk).lineLimit(2)
+                        }
+                        .padding(12).frame(maxWidth: .infinity, alignment: .leading)
+                        .background(palette.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(palette.border, lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                }
             }
         }
     }
@@ -66,17 +169,17 @@ public struct V2AthkarHubView: View {
     private var dailyHeroSection: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("Daily Athkar")
+                Text(label("الأذكار اليومية", "Daily Athkar"))
                     .font(.headline.weight(.semibold))
                     .foregroundStyle(palette.primaryInk)
                 Spacer()
-                Text(recommendedKind.titleAr)
+                Text(isArabic ? recommendedKind.titleAr : recommendedKind.titleEn)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(palette.goldAccent)
             }
 
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-                ForEach(V2AthkarCollectionKind.dailyHeroCollections) { kind in
+                ForEach(filteredDailyCollections) { kind in
                     dailyHeroCard(for: kind)
                 }
             }
@@ -103,7 +206,7 @@ public struct V2AthkarHubView: View {
                             .font(.subheadline)
                             .foregroundStyle(isHighlighted ? palette.activePrayerInk : palette.emeraldAccent)
                     } else if isHighlighted {
-                        Text("Now")
+                        Text(label("الآن", "Now"))
                             .font(.caption2.weight(.bold))
                             .padding(.horizontal, 7)
                             .padding(.vertical, 3)
@@ -113,17 +216,18 @@ public struct V2AthkarHubView: View {
                 }
 
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(kind.titleAr)
+                    Text(isArabic ? kind.titleAr : kind.titleEn)
                         .font(.subheadline.weight(.bold))
                         .foregroundStyle(isHighlighted ? palette.activePrayerInk : palette.primaryInk)
                         .lineLimit(1)
-                    Text(kind.titleEn)
+                    Text(isArabic ? kind.titleEn : kind.subtitleEn)
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(isHighlighted ? palette.activePrayerInk.opacity(0.82) : palette.secondaryInk)
+                        .lineLimit(1)
                 }
 
                 HStack {
-                    Text(viewModel.formattedNumber(itemCount, useArabicIndic: useArabicIndicDigits) + " dhikr")
+                    Text(viewModel.formattedNumber(itemCount, useArabicIndic: useArabicIndicDigits) + label(" ذكر", " dhikr"))
                         .font(.caption2.weight(.medium))
                         .atharMonospacedDigits()
                         .foregroundStyle(isHighlighted ? palette.activePrayerInk.opacity(0.75) : palette.secondaryInk)
@@ -148,6 +252,45 @@ public struct V2AthkarHubView: View {
         .buttonStyle(.plain)
     }
 
+    // MARK: - Personal Duas & 99 Asma Al-Husna Row
+
+    private var personalAndAsmaRow: some View {
+        HStack(spacing: 12) {
+            featureMiniCard(
+                icon: "text.badge.plus", accent: palette.goldAccent,
+                badge: viewModel.formattedNumber(personalDuasStore.duas.count, useArabicIndic: useArabicIndicDigits),
+                title: label("أذكاري الخاصة", "Personal Duas"),
+                subtitle: label("أدعيتك المخصصة", "Custom & countable")
+            ) { showPersonalDuasSheet = true }
+
+            featureMiniCard(
+                icon: "sparkles", accent: palette.emeraldAccent,
+                badge: viewModel.formattedNumber(99, useArabicIndic: useArabicIndicDigits),
+                title: label("أسماء الله الحسنى", "99 Names of Allah"),
+                subtitle: label("دون اتصال بالإنترنت", "Offline with meanings")
+            ) { showAsmaSheet = true }
+        }
+    }
+
+    private func featureMiniCard(icon: String, accent: Color, badge: String, title: String, subtitle: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Image(systemName: icon).font(.system(size: 17, weight: .semibold)).foregroundStyle(accent)
+                    Spacer()
+                    Text(badge).font(.caption2.weight(.bold)).atharMonospacedDigits().foregroundStyle(accent)
+                        .padding(.horizontal, 7).padding(.vertical, 2).background(palette.canvas, in: Capsule())
+                }
+                Text(title).font(.subheadline.weight(.bold)).foregroundStyle(palette.primaryInk).lineLimit(1)
+                Text(subtitle).font(.caption2).foregroundStyle(palette.secondaryInk).lineLimit(1)
+            }
+            .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+            .background(palette.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(palette.border, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+    }
+
     // MARK: - Haptic Tasbih Launcher & Ruqyah Entry
 
     private var tasbihAndRuqyahSection: some View {
@@ -166,26 +309,24 @@ public struct V2AthkarHubView: View {
                     }
 
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("Haptic Tasbih • التسبيح")
+                        Text(label("التسبيح الإلكتروني", "Haptic Tasbih"))
                             .font(.subheadline.weight(.bold))
                             .foregroundStyle(palette.primaryInk)
-                        Text("\(tasbihStore.activePhraseEn) • Today: \(tasbihStore.formatted(tasbihStore.todayTotal, useArabicIndic: useArabicIndicDigits))")
+                        Text("\(isArabic ? tasbihStore.activePhraseAr : tasbihStore.activePhraseEn) • \(label("اليوم:", "Today:")) \(tasbihStore.formatted(tasbihStore.todayTotal, useArabicIndic: useArabicIndicDigits))")
                             .font(.caption)
                             .atharMonospacedDigits()
                             .foregroundStyle(palette.secondaryInk)
+                            .lineLimit(1)
                     }
                     Spacer()
-                    Image(systemName: "chevron.right")
+                    Image(systemName: isArabic ? "chevron.left" : "chevron.right")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(palette.goldAccent)
                 }
                 .padding(14)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(palette.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .strokeBorder(palette.border, lineWidth: 1)
-                )
+                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(palette.border, lineWidth: 1))
             }
             .buttonStyle(.plain)
 
@@ -203,25 +344,22 @@ public struct V2AthkarHubView: View {
                     }
 
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("الرقية الشرعية • Ruqyah")
+                        Text(label("الرقية الشرعية", "Ruqyah"))
                             .font(.subheadline.weight(.bold))
                             .foregroundStyle(palette.primaryInk)
-                        Text(V2AthkarCollectionKind.ruqyah.subtitleEn)
+                        Text(label("التحصين بالقرآن والسنة النبوية", V2AthkarCollectionKind.ruqyah.subtitleEn))
                             .font(.caption)
                             .foregroundStyle(palette.secondaryInk)
                     }
                     Spacer()
-                    Image(systemName: "chevron.right")
+                    Image(systemName: isArabic ? "chevron.left" : "chevron.right")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(palette.goldAccent)
                 }
                 .padding(14)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(palette.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .strokeBorder(palette.border, lineWidth: 1)
-                )
+                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(palette.border, lineWidth: 1))
             }
             .buttonStyle(.plain)
         }
@@ -232,18 +370,18 @@ public struct V2AthkarHubView: View {
     private var hisnulMuslimSection: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("Hisnul Muslim • حصن المسلم")
+                Text(label("حصن المسلم", "Hisnul Muslim"))
                     .font(.headline.weight(.semibold))
                     .foregroundStyle(palette.primaryInk)
                 Spacer()
-                Text(viewModel.formattedNumber(viewModel.hisnulGroups.count, useArabicIndic: useArabicIndicDigits) + " groups")
+                Text(viewModel.formattedNumber(filteredHisnulGroups.count, useArabicIndic: useArabicIndicDigits) + label(" أبواب", " groups"))
                     .font(.caption.weight(.semibold))
                     .atharMonospacedDigits()
                     .foregroundStyle(palette.goldAccent)
             }
 
             VStack(spacing: 10) {
-                ForEach(viewModel.hisnulGroups) { group in
+                ForEach(filteredHisnulGroups) { group in
                     hisnulGroupRow(group)
                 }
             }
@@ -264,10 +402,10 @@ public struct V2AthkarHubView: View {
                     .background(palette.canvas, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(group.nameAr)
+                    Text(isArabic ? group.nameAr : group.nameEn)
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(palette.primaryInk)
-                    Text(group.nameEn)
+                    Text(isArabic ? group.nameEn : group.nameAr)
                         .font(.caption)
                         .foregroundStyle(palette.secondaryInk)
                 }
@@ -281,17 +419,14 @@ public struct V2AthkarHubView: View {
                     .padding(.vertical, 4)
                     .background(palette.canvas, in: Capsule())
 
-                Image(systemName: isDone ? "checkmark.circle.fill" : "chevron.right")
+                Image(systemName: isDone ? "checkmark.circle.fill" : (isArabic ? "chevron.left" : "chevron.right"))
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(isDone ? palette.emeraldAccent : palette.secondaryInk)
             }
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(palette.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(palette.border, lineWidth: 1)
-            )
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(palette.border, lineWidth: 1))
         }
         .buttonStyle(.plain)
     }

@@ -188,55 +188,84 @@ public struct V2PrayerWidgetEntryView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
     }
 
-    // MARK: - .systemMedium
+    // MARK: - .systemMedium (Calligraphic Maghrib-Shifted Flagship Layout)
 
     private var mediumHomeView: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .center, spacing: 10) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("\(entry.nextPrayer.labelEn) • \(entry.nextPrayer.labelAr)")
-                        .font(.caption.weight(.bold))
-                    Text(entry.nextPrayerFormatted)
-                        .font(.system(size: 26, weight: .bold, design: .rounded))
-                        .monospacedDigit()
-                }
-                Spacer()
+        VStack(spacing: 8) {
+            // Top Calligraphic Header: Bold Arabic Weekday + City & Hijri Date
+            HStack(alignment: .center, spacing: 8) {
+                Text(entry.islamicDayName)
+                    .font(.system(size: 24, weight: .bold, design: .serif))
+                    .foregroundStyle(palette.goldAccent)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+
+                Spacer(minLength: 4)
+
                 VStack(alignment: .trailing, spacing: 2) {
                     Text(entry.cityName)
-                        .font(.caption2.weight(.semibold))
-                    V2WidgetLiveCountdown(entry: entry)
-                        .font(.headline.weight(.bold))
-                    Text(entry.hijriDateLabel)
-                        .font(.system(size: 10, weight: .medium))
-                        .monospacedDigit()
-                        .opacity(0.8)
-                }
-            }
-            .foregroundStyle(palette.heroInk)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .background(palette.heroBackground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-
-            HStack(spacing: 6) {
-                ForEach(entry.fiveDailyPrayers) { prayer in
-                    let isNext = prayer.name == entry.nextPrayer
-                    VStack(spacing: 2) {
-                        Text(prayer.name.labelEn.prefix(3))
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(isNext ? palette.goldAccent : palette.secondaryInk)
-                        Text(compactClock(prayer.formatted))
-                            .font(.system(size: 11, weight: isNext ? .bold : .medium))
-                            .foregroundStyle(palette.primaryInk)
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(palette.primaryInk)
+                        .lineLimit(1)
+                    if !entry.hijriDateLabel.isEmpty {
+                        Text(entry.hijriDateLabel)
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(palette.secondaryInk)
                             .monospacedDigit()
                             .lineLimit(1)
+                    }
+                }
+            }
+
+            // Horizontal 5-Prayer Strip (الفجر | الظهر | العصر | المغرب | العشاء)
+            HStack(spacing: 5) {
+                ForEach(entry.fiveDailyPrayers) { prayer in
+                    let isNext = prayer.name == entry.nextPrayer
+                    VStack(spacing: 3) {
+                        Text(prayer.name.labelAr)
+                            .font(.system(size: 10, weight: isNext ? .bold : .semibold))
+                            .foregroundStyle(isNext ? palette.heroInk : palette.secondaryInk)
+                            .lineLimit(1)
                             .minimumScaleFactor(0.8)
+                        Text(compactClock(prayer.formatted))
+                            .font(.system(size: 11, weight: isNext ? .bold : .medium))
+                            .foregroundStyle(isNext ? palette.heroInk : palette.primaryInk)
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 6)
-                    .background(palette.surface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .background(
+                        isNext ? palette.heroBackground : palette.surface,
+                        in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .strokeBorder(isNext ? palette.goldAccent : Color.clear, lineWidth: isNext ? 1.2 : 0)
+                    )
                 }
             }
+
+            // Live Countdown Footer
+            HStack(spacing: 6) {
+                Image(systemName: "timer")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(palette.goldAccent)
+                Text("المتبقي لـ \(entry.nextPrayer.labelAr)")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(palette.secondaryInk)
+                    .lineLimit(1)
+                Spacer()
+                V2WidgetLiveCountdown(entry: entry)
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(palette.heroBackground)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(palette.surface, in: Capsule())
         }
+        .environment(\.layoutDirection, .rightToLeft)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
     }
 

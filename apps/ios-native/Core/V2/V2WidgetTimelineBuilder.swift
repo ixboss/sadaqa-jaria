@@ -79,6 +79,7 @@ public struct V2WidgetTimelineEntry: Equatable, Sendable {
     public let cityName: String
     public let timezone: String
     public let hijriDateLabel: String
+    public let islamicDayName: String
     public let useArabicIndicDigits: Bool
     public let nextPrayer: WidgetSnapshotPrayerName
     public let nextPrayerDate: Date
@@ -92,6 +93,7 @@ public struct V2WidgetTimelineEntry: Equatable, Sendable {
         cityName: String,
         timezone: String,
         hijriDateLabel: String,
+        islamicDayName: String = "",
         useArabicIndicDigits: Bool,
         nextPrayer: WidgetSnapshotPrayerName,
         nextPrayerDate: Date,
@@ -104,6 +106,9 @@ public struct V2WidgetTimelineEntry: Equatable, Sendable {
         self.cityName = cityName
         self.timezone = timezone
         self.hijriDateLabel = hijriDateLabel
+        self.islamicDayName = islamicDayName.isEmpty
+            ? V2IslamicDayName.arabicWeekday(for: date, maghribDate: prayers.first(where: { $0.name == .maghrib })?.date, timeZoneIdentifier: timezone)
+            : islamicDayName
         self.useArabicIndicDigits = useArabicIndicDigits
         self.nextPrayer = nextPrayer
         self.nextPrayerDate = nextPrayerDate
@@ -239,6 +244,21 @@ public struct V2WidgetTimelineBuilder: Sendable {
         }
         let sortedPrayers = normalizedPrayers.sorted { $0.atMs < $1.atMs }
         let hijriLabel = V2WidgetDigitStyle.formatDigits(payload.hijriDateLabel, useArabicIndic: arabicDigits)
+        let maghribDate = sortedPrayers.first(where: { $0.name == .maghrib })?.date
+        let resolvedDayName: (Date) -> String = { entryDate in
+            if let provided = payload.islamicDayName?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !provided.isEmpty {
+                if let maghribDate, now < maghribDate, entryDate >= maghribDate {
+                    return V2IslamicDayName.nextArabicWeekday(after: provided)
+                }
+                return provided
+            }
+            return V2IslamicDayName.arabicWeekday(
+                for: entryDate,
+                maghribDate: maghribDate,
+                timeZoneIdentifier: payload.timezone
+            )
+        }
 
         let nowMs = Int64(now.timeIntervalSince1970 * 1000.0)
         var upcoming = sortedPrayers.filter { $0.atMs > nowMs }
@@ -263,6 +283,7 @@ public struct V2WidgetTimelineBuilder: Sendable {
                 cityName: payload.cityName,
                 timezone: payload.timezone,
                 hijriDateLabel: hijriLabel,
+                islamicDayName: resolvedDayName(now),
                 useArabicIndicDigits: arabicDigits,
                 nextPrayer: fallbackNext.name,
                 nextPrayerDate: now,
@@ -287,6 +308,7 @@ public struct V2WidgetTimelineBuilder: Sendable {
                     cityName: payload.cityName,
                     timezone: payload.timezone,
                     hijriDateLabel: hijriLabel,
+                    islamicDayName: resolvedDayName(entryDate),
                     useArabicIndicDigits: arabicDigits,
                     nextPrayer: target.name,
                     nextPrayerDate: target.date,

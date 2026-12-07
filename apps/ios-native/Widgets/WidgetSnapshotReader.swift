@@ -72,6 +72,7 @@ public struct WidgetSnapshotPayload: Codable, Equatable, Sendable {
     public let cityName: String
     public let timezone: String
     public let hijriDateLabel: String
+    public let islamicDayName: String?
     public let useArabicIndicDigits: Bool
     public let nextPrayer: WidgetSnapshotPrayerName
     public let nextPrayerAtMs: Int64
@@ -84,11 +85,27 @@ public struct WidgetSnapshotPayload: Codable, Equatable, Sendable {
         case cityName = "city_name"
         case timezone
         case hijriDateLabel = "hijri_date_label"
+        case islamicDayName = "islamic_day_name"
         case useArabicIndicDigits = "use_arabic_indic_digits"
         case nextPrayer = "next_prayer"
         case nextPrayerAtMs = "next_prayer_at_ms"
         case nextPrayerFormatted = "next_prayer_formatted"
         case prayers
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.schemaVersion = try c.decode(UInt32.self, forKey: .schemaVersion)
+        self.generatedAtMs = try c.decode(Int64.self, forKey: .generatedAtMs)
+        self.cityName = try c.decode(String.self, forKey: .cityName)
+        self.timezone = try c.decode(String.self, forKey: .timezone)
+        self.hijriDateLabel = try c.decodeIfPresent(String.self, forKey: .hijriDateLabel) ?? ""
+        self.islamicDayName = try c.decodeIfPresent(String.self, forKey: .islamicDayName)
+        self.useArabicIndicDigits = try c.decode(Bool.self, forKey: .useArabicIndicDigits)
+        self.nextPrayer = try c.decode(WidgetSnapshotPrayerName.self, forKey: .nextPrayer)
+        self.nextPrayerAtMs = try c.decode(Int64.self, forKey: .nextPrayerAtMs)
+        self.nextPrayerFormatted = try c.decode(String.self, forKey: .nextPrayerFormatted)
+        self.prayers = try c.decode([WidgetSnapshotPrayerItem].self, forKey: .prayers)
     }
 
     public var generatedAtDate: Date {
@@ -109,18 +126,49 @@ public struct WidgetSnapshotPayload: Codable, Equatable, Sendable {
         nextPrayer: WidgetSnapshotPrayerName,
         nextPrayerAtMs: Int64,
         nextPrayerFormatted: String,
-        prayers: [WidgetSnapshotPrayerItem]
+        prayers: [WidgetSnapshotPrayerItem],
+        islamicDayName: String? = nil
     ) {
         self.schemaVersion = schemaVersion
         self.generatedAtMs = generatedAtMs
         self.cityName = cityName
         self.timezone = timezone
         self.hijriDateLabel = hijriDateLabel
+        self.islamicDayName = islamicDayName
         self.useArabicIndicDigits = useArabicIndicDigits
         self.nextPrayer = nextPrayer
         self.nextPrayerAtMs = nextPrayerAtMs
         self.nextPrayerFormatted = nextPrayerFormatted
         self.prayers = prayers
+    }
+}
+
+// MARK: - Pure-Foundation Maghrib-Shifted Islamic Weekday Helper
+
+public enum V2IslamicDayName {
+    public static let arabicWeekdays: [String] = [
+        "الأحد", "الإثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"
+    ]
+
+    /// Returns the Arabic weekday flipped to the next Islamic day at Maghrib (not midnight).
+    public static func arabicWeekday(
+        for date: Date,
+        maghribDate: Date?,
+        timeZoneIdentifier: String
+    ) -> String {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: timeZoneIdentifier) ?? .current
+        let weekday = cal.component(.weekday, from: date) // 1 = Sun ... 7 = Sat
+        let baseIdx = min(max(weekday - 1, 0), 6)
+        if let maghribDate, cal.isDate(date, inSameDayAs: maghribDate), date >= maghribDate {
+            return arabicWeekdays[(baseIdx + 1) % 7]
+        }
+        return arabicWeekdays[baseIdx]
+    }
+
+    public static func nextArabicWeekday(after current: String) -> String {
+        guard let idx = arabicWeekdays.firstIndex(of: current) else { return current }
+        return arabicWeekdays[(idx + 1) % 7]
     }
 }
 
