@@ -74,6 +74,14 @@ public struct V2MushafPagerView: View {
                 .allowsHitTesting(!viewModel.isCleanMode)
                 .animation(cleanModeAnimation, value: viewModel.isCleanMode)
             }
+            .overlay(alignment: .top) {
+                if let session = viewModel.ephemeralSunnahSession, !session.isReturnChipDismissed {
+                    ephemeralWirdReturnChip(session: session)
+                        .padding(.top, viewModel.isCleanMode ? 12 : 76)
+                        .transition(.opacity.combined(with: .move(edge: .top)))
+                        .animation(cleanModeAnimation, value: viewModel.isCleanMode)
+                }
+            }
             .overlay {
                 if showSpineNavigator {
                     V2MushafSpineNavigator(
@@ -163,6 +171,50 @@ public struct V2MushafPagerView: View {
 
     private func toggleHUD() {
         withAnimation(cleanModeAnimation) { viewModel.toggleCleanMode() }
+    }
+
+    // MARK: - Ephemeral Sunnah Return Chip ("العودة إلى وردك")
+
+    private func ephemeralWirdReturnChip(session: V2EphemeralSunnahSession) -> some View {
+        let pageText = DigitFormatter.format("\(session.returnWirdPage)", useArabicIndic: useArabicIndicDigits)
+        let returnTitle = l10n.isArabic
+            ? "\(l10n.t(.returnToWird)) (\(l10n.t(.pageLabel)) \(pageText))"
+            : "\(l10n.t(.returnToWird)) (p. \(pageText))"
+        return HStack(spacing: 8) {
+            Button {
+                viewModel.returnToPrimaryWird()
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "arrow.uturn.backward")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(palette.goldAccent)
+                    Text(returnTitle)
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(palette.primaryInk)
+                        .atharMonospacedDigits()
+                }
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                viewModel.dismissEphemeralReturnChip()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(palette.secondaryInk)
+                    .frame(width: 22, height: 22)
+                    .background(palette.canvas, in: Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(l10n.t(.cancel))
+        }
+        .padding(.leading, 14)
+        .padding(.trailing, 8)
+        .padding(.vertical, 7)
+        .background(palette.surface.opacity(0.96), in: Capsule())
+        .overlay(Capsule().strokeBorder(palette.goldAccent.opacity(0.5), lineWidth: 1))
+        .shadow(color: Color.black.opacity(0.18), radius: 8, y: 2)
+        .environment(\.layoutDirection, l10n.layoutDirection)
     }
 
     // MARK: - Top HUD Chrome (Surah Name | Juz, Hizb, Quarter)

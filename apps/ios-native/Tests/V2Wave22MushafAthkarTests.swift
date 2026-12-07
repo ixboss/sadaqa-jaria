@@ -243,6 +243,7 @@ final class V2Wave22MushafAthkarTests: XCTestCase {
 
     // MARK: - 4. Juz Spine Active Sync & Scrubber Juz-Only Haptics
 
+    @MainActor
     func testJuzSpineActiveSyncAndScrubberJuzOnlyHaptics() {
         // At top of Mushaf Hub (Al-Fatihah visible), active Juz MUST be 1 (never stuck on 4/5)
         XCTAssertEqual(V2MushafHubJuzSync.activeJuz(visibleSurahNumbers: [1, 2, 3]), 1)

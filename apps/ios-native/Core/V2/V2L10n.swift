@@ -33,7 +33,9 @@ public enum V2StringKey: String, CaseIterable, Sendable {
     // Today Bento
     case editBento, finishEditingBento, lockedAnchor, editModeBanner
     case visibleOnToday, hiddenLabel
-    case nextPrayer, remainingLabel, prayerTimesTitle, midnight
+    case nextPrayer, remainingLabel, prayerTimesTitle, midnight, lastThirdOfNight, tomorrowsFajr
+    case nowBadge, expandPrayers, collapsePrayers, afterPrayerAthkarPrefix, dragToReorderHint
+    case surahAlKahfJumuah, returnToWird, localOfflineTime
     case qiblaLabel, qiblaTapHint
     case didYouPray, prayed, prayedPrefix, late, exempt, missed, dismissCheckIn, loggedDone
     case dailyAyah, dailyHadith, dailyDua
@@ -262,6 +264,16 @@ public final class V2L10n: ObservableObject {
         case .remainingLabel: return ar ? "المتبقي" : "In"
         case .prayerTimesTitle: return ar ? "مواقيت الصلاة" : "Prayer Times"
         case .midnight: return ar ? "منتصف الليل" : "Midnight"
+        case .lastThirdOfNight: return ar ? "الثلث الأخير" : "Last Third of Night"
+        case .tomorrowsFajr: return ar ? "فجر الغد" : "Tomorrow's Fajr"
+        case .nowBadge: return ar ? "الآن" : "Now"
+        case .expandPrayers: return ar ? "عرض المواقيت والثلث الأخير" : "Show all prayers & Last Third"
+        case .collapsePrayers: return ar ? "إخفاء التفاصيل" : "Hide prayer grid"
+        case .afterPrayerAthkarPrefix: return ar ? "أذكار بعد صلاة" : "After-Prayer Athkar ·"
+        case .dragToReorderHint: return ar ? "اسحب لإعادة الترتيب" : "Drag to reorder"
+        case .surahAlKahfJumuah: return ar ? "سورة الكهف · الجمعة" : "Surah Al-Kahf · Friday"
+        case .returnToWird: return ar ? "العودة إلى وردك" : "Return to your Wird"
+        case .localOfflineTime: return ar ? "توقيت محلي دون إنترنت" : "Offline local time"
         case .qiblaLabel: return ar ? "القبلة" : "Qibla"
         case .qiblaTapHint: return ar ? "اضغط للبوصلة" : "Tap for compass"
         case .didYouPray: return ar ? "هل صليت" : "Did you pray"

@@ -53,6 +53,48 @@ public struct V2OfflineCity: Identifiable, Equatable, Codable, Sendable {
         TimeZone(identifier: timezoneId) ?? .current
     }
 
+    /// Clean localized Arabic country name (zero English country leak in Arabic UI).
+    public var countryAr: String {
+        Self.arabicCountryMap[countryEn] ?? countryEn
+    }
+
+    /// Clean localized city & country display (`"القاهرة · مصر"` in AR, `"Cairo · Egypt"` in EN).
+    public func localizedLocationTitle(isArabic: Bool) -> String {
+        isArabic ? "\(nameAr) · \(countryAr)" : "\(nameEn) · \(countryEn)"
+    }
+
+    /// Clean localized location subtitle (suppresses raw English IANA strings like `"Africa/Cairo"` in AR).
+    public func localizedLocationSubtitle(isArabic: Bool) -> String {
+        isArabic ? "توقيت محلي دون إنترنت" : "\(countryEn) · \(timezoneId)"
+    }
+
+    private static let arabicCountryMap: [String: String] = [
+        "Egypt": "مصر",
+        "Morocco": "المغرب",
+        "Algeria": "الجزائر",
+        "Tunisia": "تونس",
+        "Sudan": "السودان",
+        "Saudi Arabia": "السعودية",
+        "UAE": "الإمارات",
+        "Qatar": "قطر",
+        "Kuwait": "الكويت",
+        "Oman": "عُمان",
+        "Jordan": "الأردن",
+        "Palestine": "فلسطين",
+        "Lebanon": "لبنان",
+        "Iraq": "العراق",
+        "Turkey": "تركيا",
+        "Pakistan": "باكستان",
+        "Malaysia": "ماليزيا",
+        "Indonesia": "إندونيسيا",
+        "United Kingdom": "المملكة المتحدة",
+        "France": "فرنسا",
+        "Germany": "ألمانيا",
+        "United States": "الولايات المتحدة",
+        "Canada": "كندا",
+        "Australia": "أستراليا"
+    ]
+
     public func prayerConfig(
         methodOverride: CoreCalculationMethod? = nil,
         madhabOverride: CoreMadhab? = nil
@@ -149,6 +191,7 @@ public enum V2OfflineCityCatalog {
                 || city.countryEn.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "en_US_POSIX")).contains(folded)
                 || city.timezoneId.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "en_US_POSIX")).contains(folded)
                 || city.nameAr.localizedCaseInsensitiveContains(trimmed)
+                || city.countryAr.localizedCaseInsensitiveContains(trimmed)
         }
         return Array(matched.prefix(limit))
     }

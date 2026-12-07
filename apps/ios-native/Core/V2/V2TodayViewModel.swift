@@ -131,11 +131,8 @@ public struct V2SalahCheckInPrompt: Equatable, Sendable {
     public var prayerLabelEn: String { prayer.rawValue.capitalized }
     public var prayerLabelAr: String {
         switch prayer {
-        case .fajr: return "الفجر"
-        case .dhuhr: return "الظهر"
-        case .asr: return "العصر"
-        case .maghrib: return "المغرب"
-        case .isha: return "العشاء"
+        case .fajr: return "الفجر"; case .dhuhr: return "الظهر"; case .asr: return "العصر"
+        case .maghrib: return "المغرب"; case .isha: return "العشاء"
         }
     }
 }
@@ -188,6 +185,10 @@ public final class V2TodayViewModel: ObservableObject {
     @Published public private(set) var layout: V2BentoLayoutConfig
     @Published public private(set) var prayerTimes: CoreDayPrayerTimes?
     @Published public private(set) var midnightTimestampMs: Int64 = 0
+    @Published public private(set) var lastThirdOfNightMs: Int64 = 0
+    @Published public private(set) var isNightWindow: Bool = false
+    @Published public private(set) var isPostIsha: Bool = false
+    @Published public private(set) var isJumuahKahfWindow: Bool = false
     @Published public private(set) var nextPrayerName: CorePrayerName = .fajr
     @Published public private(set) var nextPrayerAtMs: Int64 = 0
     @Published public private(set) var hijriDate: CoreHijriDate?
@@ -196,6 +197,7 @@ public final class V2TodayViewModel: ObservableObject {
     @Published public private(set) var readingProgress: CoreUserProgress?
     @Published public private(set) var todaySalahEntries: [CoreSalahLogEntry] = []
     @Published public private(set) var activeSalahCheckIn: V2SalahCheckInPrompt?
+    @Published public private(set) var heroSalahCheckInState: V2HeroSalahCheckInState = .hidden
     @Published public private(set) var dailyInspiration: V2DailyInspirationItem
     @Published public var selectedInspirationTab: V2InspirationTab = .ayah
     @Published public private(set) var gravityMode: V2TodayGravityMode = .restful
@@ -264,8 +266,7 @@ public final class V2TodayViewModel: ObservableObject {
         if nowMs >= t.sunrise && nowMs < t.dhuhr {
             let mins = max(1, Int((nowMs - t.sunrise) / 60_000))
             let num = DigitFormatter.format("\(mins)", useArabicIndic: useArabicIndicDigits)
-            let lbl = l10n.isArabic
-                ? (mins >= 15 ? "مضى على الشروق \(num) دقيقة · وقت الضحى" : "مضى على الشروق \(num) دقيقة")
+            let lbl = l10n.isArabic ? (mins >= 15 ? "مضى على الشروق \(num) دقيقة · وقت الضحى" : "مضى على الشروق \(num) دقيقة")
                 : (mins >= 15 ? "\(num)m since Sunrise · Duha Time" : "\(num)m since Sunrise")
             return V2TimeOfDayContext(label: lbl, systemImage: "sun.max.fill", suggestedTab: nil)
         }
@@ -276,6 +277,14 @@ public final class V2TodayViewModel: ObservableObject {
             return V2TimeOfDayContext(label: l10n.isArabic ? "وقت الظهر · حافظ على وردك" : "Dhuhr Window · Keep your Wird", systemImage: "book.closed.fill", suggestedTab: .mushaf)
         }
         return V2TimeOfDayContext(label: l10n.isArabic ? "أذكار النوم · قيام الليل" : "Sleep Athkar · Night Prayer", systemImage: "moon.stars.fill", suggestedTab: .athkar)
+    }
+
+    public func horizonStripPrayers(l10n: V2L10n) -> [V2PrayerGridItem] {
+        guard let times = prayerTimes else { return [] }
+        let obligatory: [CorePrayerName] = [.fajr, .dhuhr, .asr, .maghrib, .isha]
+        return obligatory.map {
+            V2PrayerGridItem(id: $0.rawValue, label: l10n.prayerName($0), timestampMs: times.timestampMs(for: $0), systemImage: Self.skyIcon(for: $0))
+        }
     }
 
     public func remainingPrayerTiles(l10n: V2L10n) -> [V2PrayerGridItem] {
@@ -289,12 +298,9 @@ public final class V2TodayViewModel: ObservableObject {
 
     public static func skyIcon(for prayer: CorePrayerName) -> String {
         switch prayer {
-        case .fajr: return "sun.horizon.fill"
-        case .sunrise: return "sunrise.fill"
-        case .dhuhr: return "sun.max.fill"
-        case .asr: return "sun.min.fill"
-        case .maghrib: return "sunset.fill"
-        case .isha: return "moon.stars.fill"
+        case .fajr: return "sun.horizon.fill"; case .sunrise: return "sunrise.fill"
+        case .dhuhr: return "sun.max.fill"; case .asr: return "sun.min.fill"
+        case .maghrib: return "sunset.fill"; case .isha: return "moon.stars.fill"
         }
     }
 
@@ -352,9 +358,10 @@ public final class V2TodayViewModel: ObservableObject {
         readingProgress = try? core.getReadingProgress()
         dailyInspiration = V2DailyInspirationItem.forDate(now, timeZone: city.timeZone)
         resolveNextPrayerAndMidnight(now: now, calendar: cal)
+        isJumuahKahfWindow = V2JumuahKahfPolicy.isJumuahKahfWindow(now: now, prayerTimes: prayerTimes, timeZone: city.timeZone)
         let dayKey = Self.dayKey(for: now, timeZone: city.timeZone)
         todaySalahEntries = (try? core.getSalahLog(forDay: dayKey)) ?? []
-        activeSalahCheckIn = evaluateActiveSalahCheckIn(now: now, dayKey: dayKey)
+        syncHeroSalahState(now: now, dayKey: dayKey)
         if publishSnapshot { publishWidgetSnapshot(now: now) }
     }
 
@@ -363,25 +370,34 @@ public final class V2TodayViewModel: ObservableObject {
         let nowMs = Int64(now.timeIntervalSince1970 * 1000.0)
         try? core.logSalahState(CoreSalahLogEntry(uuid: "salah-\(prompt.dayKey)-\(prompt.prayer.rawValue)", dayKey: prompt.dayKey, prayerName: prompt.prayer, status: status, loggedAt: nowMs, updatedAt: nowMs, deleted: false))
         todaySalahEntries = (try? core.getSalahLog(forDay: prompt.dayKey)) ?? todaySalahEntries
-        activeSalahCheckIn = evaluateActiveSalahCheckIn(now: now, dayKey: prompt.dayKey)
+        syncHeroSalahState(now: now, dayKey: prompt.dayKey)
     }
 
     public func dismissActiveSalahCheckIn() {
         guard let prompt = activeSalahCheckIn else { return }
-        dismissedPromptKeys.insert("\(prompt.dayKey)-\(prompt.prayer.rawValue)"); activeSalahCheckIn = nil
+        dismissedPromptKeys.insert("\(prompt.dayKey)-\(prompt.prayer.rawValue)")
+        activeSalahCheckIn = nil
+        heroSalahCheckInState = .hidden
     }
 
     public func evaluateActiveSalahCheckIn(now: Date, dayKey: String) -> V2SalahCheckInPrompt? {
-        guard let times = prayerTimes else { return nil }
-        let nowMs = Int64(now.timeIntervalSince1970 * 1000.0)
-        let windowMs = Int64(checkInExpiryMinutes) * 60_000
-        let schedule: [(CoreSalahName, Int64, Int64?)] = [(.fajr, times.fajr, times.sunrise), (.dhuhr, times.dhuhr, times.asr), (.asr, times.asr, times.maghrib), (.maghrib, times.maghrib, times.isha), (.isha, times.isha, nil)]
-        guard let (prayer, startedAtMs, nextBoundaryMs) = schedule.last(where: { nowMs >= $0.1 }) else { return nil }
-        let hardExpiryMs = nextBoundaryMs.map { min(startedAtMs + windowMs, $0) } ?? (startedAtMs + windowMs)
-        guard nowMs < hardExpiryMs else { return nil }
-        let key = "\(dayKey)-\(prayer.rawValue)"
-        if dismissedPromptKeys.contains(key) || todaySalahEntries.contains(where: { $0.prayerName == prayer && !$0.deleted }) { return nil }
-        return V2SalahCheckInPrompt(dayKey: dayKey, prayer: prayer, prayerAtMs: startedAtMs, expiresAtMs: hardExpiryMs)
+        let state = V2HeroSalahWindowEvaluator.evaluate(
+            now: now, dayKey: dayKey, prayerTimes: prayerTimes,
+            todayEntries: todaySalahEntries, dismissedPromptKeys: dismissedPromptKeys,
+            checkInExpiryMinutes: checkInExpiryMinutes
+        )
+        if case .prompt(let prompt) = state { return prompt }
+        return nil
+    }
+
+    private func syncHeroSalahState(now: Date, dayKey: String) {
+        let state = V2HeroSalahWindowEvaluator.evaluate(
+            now: now, dayKey: dayKey, prayerTimes: prayerTimes,
+            todayEntries: todaySalahEntries, dismissedPromptKeys: dismissedPromptKeys,
+            checkInExpiryMinutes: checkInExpiryMinutes
+        )
+        heroSalahCheckInState = state
+        if case .prompt(let prompt) = state { activeSalahCheckIn = prompt } else { activeSalahCheckIn = nil }
     }
 
     @discardableResult
@@ -398,7 +414,19 @@ public final class V2TodayViewModel: ObservableObject {
             let c = calendar.dateComponents([.year, .month, .day], from: tmrw)
             if let t = try? core.computePrayerTimes(year: Int32(c.year ?? 2026), month: UInt32(c.month ?? 1), day: UInt32(c.day ?? 1), config: activeConfig) { tomorrowFajrMs = t.fajr }
         }
-        midnightTimestampMs = times.maghrib + max(0, (tomorrowFajrMs - times.maghrib) / 2)
+        var nightStartMs = times.maghrib, nightEndMs = tomorrowFajrMs
+        if nowMs < times.fajr {
+            nightStartMs = times.maghrib - 86_400_000; nightEndMs = times.fajr
+            if let yest = calendar.date(byAdding: .day, value: -1, to: now) {
+                let c = calendar.dateComponents([.year, .month, .day], from: yest)
+                if let y = try? core.computePrayerTimes(year: Int32(c.year ?? 2026), month: UInt32(c.month ?? 1), day: UInt32(c.day ?? 1), config: activeConfig) { nightStartMs = y.maghrib }
+            }
+        }
+        midnightTimestampMs = V2NightPrayerMath.midnightMs(maghribMs: nightStartMs, nextFajrMs: nightEndMs)
+        lastThirdOfNightMs = V2NightPrayerMath.lastThirdOfNightMs(maghribMs: nightStartMs, nextFajrMs: nightEndMs)
+        isPostIsha = nowMs >= times.isha
+        isNightWindow = V2CircadianNightPolicy.isNightWindow(now: now, prayerTimes: times)
+        V2CircadianNightPolicy.storePrayerBounds(fajrMs: times.fajr, ishaMs: times.isha, defaults: defaults)
         if let upcoming = CorePrayerName.allCases.first(where: { times.timestampMs(for: $0) > nowMs }) {
             nextPrayerName = upcoming; nextPrayerAtMs = times.timestampMs(for: upcoming)
         } else {

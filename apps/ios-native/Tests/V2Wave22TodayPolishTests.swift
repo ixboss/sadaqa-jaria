@@ -1,0 +1,299 @@
+// ============================================================================
+// V2Wave22TodayPolishTests.swift — Permanent @MainActor XCTest Regressions
+// for Wave 2.2B:
+// 1. Last Third of the Night offline math: (Fajr - Maghrib) * 2/3 + Maghrib
+// 2. Post-Salah active-window gating (never stale Maghrib after Isha) &
+//    smooth morph into Post-Prayer Athkar chip upon tapping "صليت"
+// 3. Thursday Maghrib -> Friday Asr Surah Al-Kahf trigger + isolated ephemeral
+//    Sunnah bookmark slot preserving primary daily Khatmah page
+// 4. Circadian night-mode active surface token switch (Isha -> Fajr >= 7:1
+//    warm cream on deep luminous moss) + Arabic Settings location hygiene
+// ============================================================================
+
+import Foundation
+import SwiftUI
+import XCTest
+@testable import SadaqaJaria
+
+@MainActor
+final class V2Wave22TodayPolishTests: XCTestCase {
+
+    private func makeIsolatedDefaults() -> (UserDefaults, String) {
+        let suite = "app.sadaqa.v2.wave22b.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+        return (defaults, suite)
+    }
+
+    private func makeTempDir() throws -> URL {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("sadaqa-wave22b-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    // MARK: - 1. Last Third of the Night Offline Math
+
+    func testLastThirdOfNightOfflineMath() throws {
+        // Pure formula: (Fajr - Maghrib) * 2/3 + Maghrib
+        let hourMs: Int64 = 3_600_000
+        let maghrib9h: Int64 = 1_773_590_400_000 // arbitrary epoch
+        let fajr9h = maghrib9h + 9 * hourMs
+        XCTAssertEqual(
+            V2NightPrayerMath.lastThirdOfNightMs(maghribMs: maghrib9h, nextFajrMs: fajr9h),
+            maghrib9h + 6 * hourMs
+        )
+        XCTAssertEqual(
+            V2NightPrayerMath.midnightMs(maghribMs: maghrib9h, nextFajrMs: fajr9h),
+            maghrib9h + (9 * hourMs) / 2
+        )
+
+        // 10.5-hour winter night -> 7.0h after Maghrib
+        let fajr105h = maghrib9h + (10 * hourMs + hourMs / 2)
+        XCTAssertEqual(
+            V2NightPrayerMath.lastThirdOfNightMs(maghribMs: maghrib9h, nextFajrMs: fajr105h),
+            maghrib9h + 7 * hourMs
+        )
+
+        // Defensive clamp when nextFajr <= maghrib
+        XCTAssertEqual(
+            V2NightPrayerMath.lastThirdOfNightMs(maghribMs: maghrib9h, nextFajrMs: maghrib9h - 1000),
+            maghrib9h
+        )
+
+        // End-to-end TodayViewModel verification post-Isha & pre-Fajr
+        let core = MockCoreAPI()
+        let (defaults, suite) = makeIsolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let tempDir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let publisher = V2WidgetSnapshotPublisher(core: core, baseURL: tempDir, reloadWidgetsOnPublish: false)
+        let day1 = try core.computePrayerTimes(year: 2026, month: 3, day: 15, config: .cairoDefault)
+        let day2 = try core.computePrayerTimes(year: 2026, month: 3, day: 16, config: .cairoDefault)
+
+        let postIsha = Date(timeIntervalSince1970: TimeInterval(day1.isha) / 1000.0 + 45 * 60)
+        let vm = V2TodayViewModel(core: core, defaults: defaults, publisher: publisher, now: postIsha)
+
+        let expectedPostIshaLastThird = V2NightPrayerMath.lastThirdOfNightMs(
+            maghribMs: day1.maghrib,
+            nextFajrMs: day2.fajr
+        )
+        XCTAssertTrue(vm.isPostIsha)
+        XCTAssertEqual(vm.lastThirdOfNightMs, expectedPostIshaLastThird)
+        XCTAssertGreaterThan(vm.lastThirdOfNightMs, vm.midnightTimestampMs)
+        XCTAssertLessThan(vm.lastThirdOfNightMs, day2.fajr)
+
+        // Pre-Fajr (e.g. 2h before day2 Fajr): uses day1 Maghrib -> day2 Fajr
+        let preFajr = Date(timeIntervalSince1970: TimeInterval(day2.fajr) / 1000.0 - 2 * 3600)
+        vm.refresh(now: preFajr)
+        XCTAssertEqual(vm.lastThirdOfNightMs, expectedPostIshaLastThird)
+        XCTAssertTrue(vm.isNightWindow)
+    }
+
+    // MARK: - 2. Post-Salah Active-Window Gating & Post-Prayer Athkar Morph
+
+    func testPostSalahWindowGatingAndPostPrayerAthkarMorph() throws {
+        let core = MockCoreAPI()
+        let (defaults, suite) = makeIsolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let tempDir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let publisher = V2WidgetSnapshotPublisher(core: core, baseURL: tempDir, reloadWidgetsOnPublish: false)
+        let times = try core.computePrayerTimes(year: 2026, month: 3, day: 15, config: .cairoDefault)
+
+        // 15 minutes after Maghrib (still before Isha) -> active Maghrib prompt
+        let afterMaghrib15m = Date(timeIntervalSince1970: TimeInterval(times.maghrib) / 1000.0 + 15 * 60)
+        let vm = V2TodayViewModel(
+            core: core, defaults: defaults, publisher: publisher,
+            checkInExpiryMinutes: 90, now: afterMaghrib15m
+        )
+        guard case .prompt(let maghribPrompt) = vm.heroSalahCheckInState else {
+            return XCTFail("Expected active Maghrib check-in prompt inside Maghrib window")
+        }
+        XCTAssertEqual(maghribPrompt.prayer, .maghrib)
+
+        // Tap "صليت" (.prayed) -> smoothly morphs into inline Post-Prayer Athkar chip for Maghrib
+        vm.logSalahCheckIn(.prayed, now: afterMaghrib15m)
+        XCTAssertNil(vm.activeSalahCheckIn)
+        guard case .postPrayerAthkar(let morphedPrayer, let expiresAtMs) = vm.heroSalahCheckInState else {
+            return XCTFail("Expected inline morph to .postPrayerAthkar after tapping Prayed")
+        }
+        XCTAssertEqual(morphedPrayer, .maghrib)
+        XCTAssertLessThanOrEqual(expiresAtMs, times.isha)
+
+        // Once Isha starts -> NEVER show stale "صليت المغرب ✓"; shifts strictly to Isha window
+        let afterIsha10m = Date(timeIntervalSince1970: TimeInterval(times.isha) / 1000.0 + 10 * 60)
+        vm.refresh(now: afterIsha10m)
+        guard case .prompt(let ishaPrompt) = vm.heroSalahCheckInState else {
+            return XCTFail("Expected Isha check-in prompt after Isha begins, never stale Maghrib")
+        }
+        XCTAssertEqual(ishaPrompt.prayer, .isha)
+
+        // Tap "صليت" for Isha -> morphs into Post-Prayer Athkar for Isha within Isha window
+        vm.logSalahCheckIn(.prayed, now: afterIsha10m)
+        guard case .postPrayerAthkar(let ishaMorphed, _) = vm.heroSalahCheckInState else {
+            return XCTFail("Expected Isha Post-Prayer Athkar morph")
+        }
+        XCTAssertEqual(ishaMorphed, .isha)
+
+        // Past Isha check-in window (95m after Isha) -> strictly .hidden
+        let afterIsha95m = Date(timeIntervalSince1970: TimeInterval(times.isha) / 1000.0 + 95 * 60)
+        vm.refresh(now: afterIsha95m)
+        XCTAssertEqual(vm.heroSalahCheckInState, .hidden)
+
+        // Non-prayed check-in (.late) does NOT morph to Post-Prayer Athkar
+        let afterDhuhr10m = Date(timeIntervalSince1970: TimeInterval(times.dhuhr) / 1000.0 + 10 * 60)
+        vm.refresh(now: afterDhuhr10m)
+        vm.logSalahCheckIn(.late, now: afterDhuhr10m)
+        XCTAssertEqual(vm.heroSalahCheckInState, .hidden)
+    }
+
+    // MARK: - 3. Thursday Maghrib -> Friday Asr Al-Kahf Trigger & Isolated Ephemeral Bookmark
+
+    func testThursdayMaghribToFridayAsrAlKahfTriggerAndEphemeralSunnahBookmark() throws {
+        let core = MockCoreAPI()
+        let (defaults, suite) = makeIsolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let tempDir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let tz = V2OfflineCityCatalog.cairo.timeZone
+        // 2026-03-11 = Wednesday, 2026-03-12 = Thursday, 2026-03-13 = Friday, 2026-03-14 = Saturday
+        let wedTimes = try core.computePrayerTimes(year: 2026, month: 3, day: 11, config: .cairoDefault)
+        let thuTimes = try core.computePrayerTimes(year: 2026, month: 3, day: 12, config: .cairoDefault)
+        let friTimes = try core.computePrayerTimes(year: 2026, month: 3, day: 13, config: .cairoDefault)
+        let satTimes = try core.computePrayerTimes(year: 2026, month: 3, day: 14, config: .cairoDefault)
+
+        let wedNoon = Date(timeIntervalSince1970: TimeInterval(wedTimes.dhuhr) / 1000.0)
+        let thuBeforeMaghrib = Date(timeIntervalSince1970: TimeInterval(thuTimes.maghrib) / 1000.0 - 60)
+        let thuAtMaghrib = Date(timeIntervalSince1970: TimeInterval(thuTimes.maghrib) / 1000.0)
+        let thuNight = Date(timeIntervalSince1970: TimeInterval(thuTimes.isha) / 1000.0 + 3600)
+        let friMorning = Date(timeIntervalSince1970: TimeInterval(friTimes.dhuhr) / 1000.0)
+        let friBeforeAsr = Date(timeIntervalSince1970: TimeInterval(friTimes.asr) / 1000.0 - 60)
+        let friAtAsr = Date(timeIntervalSince1970: TimeInterval(friTimes.asr) / 1000.0)
+        let satMorning = Date(timeIntervalSince1970: TimeInterval(satTimes.dhuhr) / 1000.0)
+
+        XCTAssertFalse(V2JumuahKahfPolicy.isJumuahKahfWindow(now: wedNoon, prayerTimes: wedTimes, timeZone: tz))
+        XCTAssertFalse(V2JumuahKahfPolicy.isJumuahKahfWindow(now: thuBeforeMaghrib, prayerTimes: thuTimes, timeZone: tz))
+        XCTAssertTrue(V2JumuahKahfPolicy.isJumuahKahfWindow(now: thuAtMaghrib, prayerTimes: thuTimes, timeZone: tz))
+        XCTAssertTrue(V2JumuahKahfPolicy.isJumuahKahfWindow(now: thuNight, prayerTimes: thuTimes, timeZone: tz))
+        XCTAssertTrue(V2JumuahKahfPolicy.isJumuahKahfWindow(now: friMorning, prayerTimes: friTimes, timeZone: tz))
+        XCTAssertTrue(V2JumuahKahfPolicy.isJumuahKahfWindow(now: friBeforeAsr, prayerTimes: friTimes, timeZone: tz))
+        XCTAssertFalse(V2JumuahKahfPolicy.isJumuahKahfWindow(now: friAtAsr, prayerTimes: friTimes, timeZone: tz))
+        XCTAssertFalse(V2JumuahKahfPolicy.isJumuahKahfWindow(now: satMorning, prayerTimes: satTimes, timeZone: tz))
+
+        // TodayViewModel surfaces Jumu'ah Kahf pill strictly in window
+        let publisher = V2WidgetSnapshotPublisher(core: core, baseURL: tempDir, reloadWidgetsOnPublish: false)
+        let todayVM = V2TodayViewModel(core: core, defaults: defaults, publisher: publisher, now: friMorning)
+        XCTAssertTrue(todayVM.isJumuahKahfWindow)
+        todayVM.refresh(now: friAtAsr)
+        XCTAssertFalse(todayVM.isJumuahKahfWindow)
+
+        // Ephemeral Sunnah bookmark slot preserves primary daily Khatmah page (p. 42)
+        try core.saveReadingProgress(
+            CoreUserProgress(uuid: "mushaf-wird-progress", page: 42, lineNumber: 1, surah: 2, ayahNumber: nil, updatedAt: 1_773_576_000_000)
+        )
+        let mushafVM = V2MushafViewModel(
+            core: core,
+            fontCache: V2QPC1FontCache(urlResolver: { _ in nil })
+        )
+        XCTAssertEqual(mushafVM.currentPage, 42)
+        XCTAssertNil(mushafVM.ephemeralSunnahSession)
+
+        // Open Surah Al-Kahf (p. 293) in isolated ephemeral Sunnah slot
+        mushafVM.openEphemeralSunnahReading(page: V2JumuahKahfPolicy.alKahfStartPage)
+        XCTAssertEqual(mushafVM.currentPage, 293)
+        XCTAssertEqual(mushafVM.ephemeralSunnahSession?.returnWirdPage, 42)
+        XCTAssertEqual(mushafVM.ephemeralSunnahSession?.sunnahPage, 293)
+        XCTAssertEqual(mushafVM.ephemeralSunnahSession?.isReturnChipDismissed, false)
+        XCTAssertEqual(try core.getReadingProgress()?.page, 42, "Opening Al-Kahf must NEVER overwrite primary Khatmah page")
+
+        // Turning pages within Al-Kahf updates ephemeral slot ONLY; primary Khatmah remains p. 42
+        mushafVM.advancePage()
+        mushafVM.advancePage()
+        mushafVM.goToPage(300)
+        XCTAssertEqual(mushafVM.currentPage, 300)
+        XCTAssertEqual(mushafVM.ephemeralSunnahSession?.sunnahPage, 300)
+        XCTAssertEqual(try core.getReadingProgress()?.page, 42, "Paging inside ephemeral Al-Kahf must NEVER overwrite primary Khatmah page")
+
+        // Dismissing return chip hides chip while keeping isolation active
+        mushafVM.dismissEphemeralReturnChip()
+        XCTAssertEqual(mushafVM.ephemeralSunnahSession?.isReturnChipDismissed, true)
+        mushafVM.advancePage()
+        XCTAssertEqual(mushafVM.currentPage, 301)
+        XCTAssertEqual(try core.getReadingProgress()?.page, 42)
+
+        // Returning to primary Wird restores p. 42 and clears ephemeral session
+        mushafVM.returnToPrimaryWird()
+        XCTAssertEqual(mushafVM.currentPage, 42)
+        XCTAssertNil(mushafVM.ephemeralSunnahSession)
+        XCTAssertEqual(try core.getReadingProgress()?.page, 42)
+    }
+
+    // MARK: - 4. Circadian Night-Mode Active Surface Switch & Arabic Settings Hygiene
+
+    func testCircadianNightActiveSurfaceTokenSwitchAndArabicSettingsHygiene() throws {
+        let core = MockCoreAPI()
+        let (defaults, suite) = makeIsolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let tempDir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let publisher = V2WidgetSnapshotPublisher(core: core, baseURL: tempDir, reloadWidgetsOnPublish: false)
+        let times = try core.computePrayerTimes(year: 2026, month: 3, day: 15, config: .cairoDefault)
+
+        // Daytime (Dhuhr + 30m) -> bright mint active surface
+        let daytime = Date(timeIntervalSince1970: TimeInterval(times.dhuhr) / 1000.0 + 30 * 60)
+        let vm = V2TodayViewModel(core: core, defaults: defaults, publisher: publisher, now: daytime)
+        XCTAssertFalse(vm.isNightWindow)
+        let dayTokens = AtharTheme.activeSurface(for: AtharTheme.dark, isNightWindow: vm.isNightWindow)
+        XCTAssertFalse(dayTokens.isNightSoftened)
+        XCTAssertEqual(dayTokens.backgroundHex, AtharTheme.Hex.darkActivePrayerHero)
+        XCTAssertEqual(dayTokens.foregroundHex, AtharTheme.Hex.darkActivePrayerInk)
+        XCTAssertFalse(V2CircadianNightPolicy.isNightWindow(now: daytime, defaults: defaults, fallbackKind: .morning))
+
+        // Nighttime (Isha + 30m) -> calm deep luminous moss/emerald + glowing border + warm cream (>= 7:1)
+        let nightAfterIsha = Date(timeIntervalSince1970: TimeInterval(times.isha) / 1000.0 + 30 * 60)
+        vm.refresh(now: nightAfterIsha)
+        XCTAssertTrue(vm.isNightWindow)
+        XCTAssertTrue(V2CircadianNightPolicy.isNightWindow(now: nightAfterIsha, defaults: defaults, fallbackKind: .sleep))
+
+        let nightTokens = AtharTheme.activeSurface(for: AtharTheme.dark, isNightWindow: vm.isNightWindow)
+        XCTAssertTrue(nightTokens.isNightSoftened)
+        XCTAssertEqual(nightTokens.backgroundHex, AtharTheme.Hex.nightActiveSurface)
+        XCTAssertEqual(nightTokens.foregroundHex, AtharTheme.Hex.nightActiveInk)
+        XCTAssertEqual(nightTokens.borderHex, AtharTheme.Hex.nightActiveBorder)
+
+        // High-contrast warm cream >= 7:1 WCAG AAA & dramatic night-glare luminance reduction
+        let nightContrast = AtharTheme.contrastRatio(
+            foregroundHex: nightTokens.foregroundHex,
+            backgroundHex: nightTokens.backgroundHex
+        )
+        XCTAssertGreaterThanOrEqual(nightContrast, 7.0, "Night-softened active surface must preserve >= 7:1 contrast")
+        XCTAssertLessThan(
+            AtharTheme.relativeLuminance(hex: nightTokens.backgroundHex),
+            0.10,
+            "Night surface must stay low-luminance to protect dark-adapted eyes"
+        )
+        XCTAssertGreaterThan(
+            AtharTheme.relativeLuminance(hex: dayTokens.backgroundHex),
+            0.50
+        )
+
+        // Pre-Fajr (30m before Fajr) is also circadian night window
+        let preFajr = Date(timeIntervalSince1970: TimeInterval(times.fajr) / 1000.0 - 30 * 60)
+        XCTAssertTrue(V2CircadianNightPolicy.isNightWindow(now: preFajr, prayerTimes: times))
+
+        // Arabic Settings Hygiene: localized Arabic location ("القاهرة · مصر"), zero raw English leak
+        let cairo = V2OfflineCityCatalog.cairo
+        XCTAssertEqual(cairo.localizedLocationTitle(isArabic: true), "القاهرة · مصر")
+        XCTAssertFalse(cairo.localizedLocationSubtitle(isArabic: true).contains("Africa/Cairo"))
+        XCTAssertFalse(cairo.localizedLocationSubtitle(isArabic: true).contains("Egypt"))
+        XCTAssertEqual(V2OfflineCityCatalog.makkah.localizedLocationTitle(isArabic: true), "مكة المكرمة · السعودية")
+        XCTAssertEqual(cairo.localizedLocationTitle(isArabic: false), "Cairo · Egypt")
+        XCTAssertTrue(cairo.localizedLocationSubtitle(isArabic: false).contains("Africa/Cairo"))
+        XCTAssertTrue(V2OfflineCityCatalog.search("مصر").contains(where: { $0.id == "eg-cairo" }))
+    }
+}

@@ -158,10 +158,10 @@ public struct V2SettingsView: View {
             } label: {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("\(todayViewModel.city.nameAr) • \(todayViewModel.city.nameEn)")
+                        Text(todayViewModel.city.localizedLocationTitle(isArabic: l10n.isArabic))
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(palette.primaryInk)
-                        Text("\(todayViewModel.city.countryEn) • \(todayViewModel.city.timezoneId)")
+                        Text(todayViewModel.city.localizedLocationSubtitle(isArabic: l10n.isArabic))
                             .font(.caption)
                             .foregroundStyle(palette.secondaryInk)
                     }
@@ -297,10 +297,10 @@ private struct V2OfflineCityPickerSheet: View {
                 } label: {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("\(city.nameAr) • \(city.nameEn)")
+                            Text(city.localizedLocationTitle(isArabic: l10n.isArabic))
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(palette.primaryInk)
-                            Text("\(city.countryEn) • \(city.timezoneId)")
+                            Text(city.localizedLocationSubtitle(isArabic: l10n.isArabic))
                                 .font(.caption)
                                 .foregroundStyle(palette.secondaryInk)
                         }

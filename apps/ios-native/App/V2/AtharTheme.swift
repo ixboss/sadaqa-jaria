@@ -33,6 +33,31 @@ public enum AtharTheme {
         public static let lightPrimaryInk = "#122019"
         public static let lightSecondaryInk = "#4C5E54"
         public static let lightBorder = "#DDD6C5"
+
+        // Circadian Night-Glare Softening (Isha -> Fajr) — WCAG AAA >= 11:1
+        public static let nightActiveSurface = "#18382B"
+        public static let nightActiveInk = "#F6F1E3"
+        public static let nightActiveBorder = "#4EA87C"
+        public static let nightActiveBadgeSurface = "#24523E"
+    }
+
+    /// Context-aware active highlight surface tokens supporting daytime mint
+    /// and Isha -> Fajr circadian night-glare softening (>= 7:1 warm cream contrast).
+    public struct ActiveSurfaceTokens: Equatable, Sendable {
+        public let backgroundHex: String
+        public let foregroundHex: String
+        public let borderHex: String
+        public let badgeBackgroundHex: String
+        public let badgeForegroundHex: String
+        public let isNightSoftened: Bool
+
+        public var background: Color { AtharTheme.color(hex: backgroundHex) }
+        public var foreground: Color { AtharTheme.color(hex: foregroundHex) }
+        public var border: Color { AtharTheme.color(hex: borderHex) }
+        public var badgeBackground: Color {
+            isNightSoftened ? AtharTheme.color(hex: badgeBackgroundHex) : AtharTheme.color(hex: badgeBackgroundHex).opacity(0.14)
+        }
+        public var badgeForeground: Color { AtharTheme.color(hex: badgeForegroundHex) }
     }
 
     public struct Palette: Equatable, Sendable {
@@ -83,6 +108,27 @@ public enum AtharTheme {
 
     public static func palette(for colorScheme: ColorScheme) -> Palette {
         colorScheme == .light ? light : dark
+    }
+
+    public static func activeSurface(for palette: Palette, isNightWindow: Bool) -> ActiveSurfaceTokens {
+        if isNightWindow {
+            return ActiveSurfaceTokens(
+                backgroundHex: Hex.nightActiveSurface,
+                foregroundHex: Hex.nightActiveInk,
+                borderHex: Hex.nightActiveBorder,
+                badgeBackgroundHex: Hex.nightActiveBadgeSurface,
+                badgeForegroundHex: Hex.nightActiveInk,
+                isNightSoftened: true
+            )
+        }
+        return ActiveSurfaceTokens(
+            backgroundHex: palette.activePrayerHeroHex,
+            foregroundHex: palette.activePrayerInkHex,
+            borderHex: palette.activePrayerHeroHex,
+            badgeBackgroundHex: palette.activePrayerInkHex,
+            badgeForegroundHex: palette.activePrayerInkHex,
+            isNightSoftened: false
+        )
     }
 
     public static func rgbComponents(hex: String) -> (r: Double, g: Double, b: Double)? {

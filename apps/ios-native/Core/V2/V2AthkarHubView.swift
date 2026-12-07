@@ -84,7 +84,9 @@ public struct V2AthkarHubView: View {
                     hisnulMuslimSection
                 }
             }
-            .padding(16)
+            .padding(.horizontal, 16)
+            .padding(.top, 16)
+            .padding(.bottom, V2TodaySpacing.tabBarBreathingInset)
         }
         .background(palette.canvas.ignoresSafeArea())
         .environment(\.layoutDirection, language.layoutDirection)
@@ -197,8 +199,13 @@ public struct V2AthkarHubView: View {
         }
     }
 
+    private var isCircadianNight: Bool {
+        V2CircadianNightPolicy.isNightWindow(defaults: .standard, fallbackKind: recommendedKind)
+    }
+
     private func dailyHeroCard(for kind: V2AthkarCollectionKind) -> some View {
         let isHighlighted = kind == recommendedKind
+        let activeSurface = AtharTheme.activeSurface(for: palette, isNightWindow: isCircadianNight)
         let progress = viewModel.collectionProgress(for: kind)
         let itemCount = viewModel.items(for: kind).count
         let percent = V2AthkarHubBadgePolicy.progressPercent(progress: progress)
@@ -212,30 +219,30 @@ public struct V2AthkarHubView: View {
                 HStack {
                     Image(systemName: kind.systemImage)
                         .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(isHighlighted ? palette.activePrayerInk : palette.goldAccent)
+                        .foregroundStyle(isHighlighted ? activeSurface.foreground : palette.goldAccent)
                     Spacer()
                     if isDone {
                         Image(systemName: "checkmark.circle.fill")
                             .font(.subheadline)
-                            .foregroundStyle(isHighlighted ? palette.activePrayerInk : palette.emeraldAccent)
+                            .foregroundStyle(isHighlighted ? activeSurface.foreground : palette.emeraldAccent)
                     } else if isHighlighted {
                         Text(label("الآن", "Now"))
                             .font(.caption2.weight(.bold))
                             .padding(.horizontal, 7)
                             .padding(.vertical, 3)
-                            .background(palette.activePrayerInk.opacity(0.14), in: Capsule())
-                            .foregroundStyle(palette.activePrayerInk)
+                            .background(activeSurface.badgeBackground, in: Capsule())
+                            .foregroundStyle(activeSurface.badgeForeground)
                     }
                 }
 
                 VStack(alignment: .leading, spacing: 3) {
                     Text(isArabic ? kind.titleAr : kind.titleEn)
                         .font(.subheadline.weight(.bold))
-                        .foregroundStyle(isHighlighted ? palette.activePrayerInk : palette.primaryInk)
+                        .foregroundStyle(isHighlighted ? activeSurface.foreground : palette.primaryInk)
                         .lineLimit(1)
                     Text(dailySubtitle(for: kind))
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(isHighlighted ? palette.activePrayerInk.opacity(0.82) : palette.secondaryInk)
+                        .foregroundStyle(isHighlighted ? activeSurface.foreground.opacity(0.84) : palette.secondaryInk)
                         .lineLimit(1)
                 }
 
@@ -243,25 +250,32 @@ public struct V2AthkarHubView: View {
                     Text(viewModel.formattedNumber(itemCount, useArabicIndic: useArabicIndicDigits) + label(" ذكر", " dhikr"))
                         .font(.caption2.weight(.medium))
                         .atharMonospacedDigits()
-                        .foregroundStyle(isHighlighted ? palette.activePrayerInk.opacity(0.75) : palette.secondaryInk)
+                        .foregroundStyle(isHighlighted ? activeSurface.foreground.opacity(0.78) : palette.secondaryInk)
                     Spacer()
                     if showPercentBadge {
                         Text(viewModel.formattedNumber(percent, useArabicIndic: useArabicIndicDigits) + "%")
                             .font(.caption2.weight(.bold))
                             .atharMonospacedDigits()
-                            .foregroundStyle(isHighlighted ? palette.activePrayerInk : palette.emeraldAccent)
+                            .foregroundStyle(isHighlighted ? activeSurface.foreground : palette.emeraldAccent)
                     }
                 }
             }
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
-                isHighlighted ? palette.activePrayerHero : palette.surface,
+                isHighlighted ? activeSurface.background : palette.surface,
                 in: RoundedRectangle(cornerRadius: 18, style: .continuous)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .strokeBorder(isHighlighted ? palette.activePrayerHero : palette.border, lineWidth: 1)
+                    .strokeBorder(
+                        isHighlighted ? activeSurface.border : palette.border,
+                        lineWidth: isHighlighted && activeSurface.isNightSoftened ? 1.25 : 1
+                    )
+            )
+            .shadow(
+                color: isHighlighted && activeSurface.isNightSoftened ? activeSurface.border.opacity(0.24) : .clear,
+                radius: 8, x: 0, y: 2
             )
         }
         .buttonStyle(.plain)

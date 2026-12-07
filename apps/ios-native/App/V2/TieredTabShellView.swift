@@ -108,7 +108,7 @@ public struct TieredTabShellView: View {
                 core: core, athkarViewModel: athkarViewModel, l10n: l10n, palette: palette,
                 useArabicIndicDigits: todayViewModel.useArabicIndicDigits,
                 onSelectAyahPage: { page in
-                    mushafViewModel.goToPage(page)
+                    mushafViewModel.openPrimaryWirdPage(page)
                     selectedTab = .mushaf
                     showFullScreenMushaf = true
                 },
@@ -244,7 +244,16 @@ public struct TieredTabShellView: View {
             viewModel: todayViewModel, l10n: l10n, palette: palette,
             onSelectTab: { selectedTab = $0 },
             onOpenQibla: { showQiblaSheet = true },
-            onOpenTasbih: { showTasbihSheet = true }
+            onOpenTasbih: { showTasbihSheet = true },
+            onOpenPostPrayerAthkar: {
+                athkarViewModel.startCollection(.afterPrayer)
+                selectedTab = .athkar
+            },
+            onOpenSurahAlKahf: {
+                mushafViewModel.openEphemeralSunnahReading(page: V2JumuahKahfPolicy.alKahfStartPage)
+                selectedTab = .mushaf
+                showFullScreenMushaf = true
+            }
         )
     }
 
@@ -253,7 +262,7 @@ public struct TieredTabShellView: View {
             core: core, viewModel: mushafViewModel, l10n: l10n, defaults: defaults,
             palette: palette, useArabicIndicDigits: todayViewModel.useArabicIndicDigits
         ) { page in
-            mushafViewModel.goToPage(page)
+            mushafViewModel.openPrimaryWirdPage(page)
             showFullScreenMushaf = true
         }
     }
@@ -271,7 +280,7 @@ public struct TieredTabShellView: View {
             core: core, l10n: l10n, palette: palette, query: $searchQuery,
             useArabicIndicDigits: todayViewModel.useArabicIndicDigits,
             onSelectAyahPage: { page in
-                mushafViewModel.goToPage(page); showLegacySearchSheet = false; selectedTab = .mushaf; showFullScreenMushaf = true
+                mushafViewModel.openPrimaryWirdPage(page); showLegacySearchSheet = false; selectedTab = .mushaf; showFullScreenMushaf = true
             },
             onSelectAthkarHit: { hit in
                 athkarViewModel.startCollection(V2AthkarCollectionKind(rawValue: hit.categoryId) ?? .morning)
