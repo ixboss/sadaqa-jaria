@@ -136,6 +136,34 @@ public struct V2WidgetTimelineEntry: Equatable, Sendable {
         prayers.filter { $0.name != .sunrise }
     }
 
+    /// True when the entry timestamp is at or past today's Isha prayer (countdown targets Tomorrow's Fajr).
+    public var isPostIsha: Bool {
+        guard let isha = prayers.first(where: { $0.name == .isha }) else { return false }
+        return date >= isha.date
+    }
+
+    /// Localized Arabic target prayer label (`"فجر الغد"` post-Isha).
+    public var nextPrayerDisplayLabelAr: String {
+        isPostIsha ? "فجر الغد" : nextPrayer.labelAr
+    }
+
+    /// Localized English target prayer label (`"Tomorrow's Fajr"` post-Isha).
+    public var nextPrayerDisplayLabelEn: String {
+        isPostIsha ? "Tomorrow's Fajr" : nextPrayer.labelEn
+    }
+
+    /// Concise Arabic countdown header: `"فجر الغد"` post-Isha, otherwise `"باقٍ على <prayer>"`.
+    public var countdownHeaderLabelAr: String {
+        isPostIsha ? "فجر الغد" : "باقٍ على \(nextPrayer.labelAr)"
+    }
+
+    /// Index into `fiveDailyPrayers` (0 = Fajr ... 4 = Isha) for the next upcoming prayer today.
+    /// Returns `nil` post-Isha so today's already-passed Fajr column is never highlighted.
+    public var activePrayerIndex: Int? {
+        guard !isPostIsha else { return nil }
+        return fiveDailyPrayers.firstIndex(where: { $0.name == nextPrayer })
+    }
+
     public static func placeholder(at now: Date = Date(), useArabicIndicDigits: Bool = false) -> V2WidgetTimelineEntry {
         let tz = "Africa/Cairo"
         let baseMs = Int64(now.timeIntervalSince1970 * 1000.0)

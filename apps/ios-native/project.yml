@@ -89,12 +89,16 @@ targets:
       - path: Widgets/V2
       - path: Widgets/WidgetSnapshotReader.swift
       - path: Core/V2/V2WidgetTimelineBuilder.swift
+      - path: Resources/fonts/UthmanicHafs1Ver18.ttf
+        buildPhase: resources
     info:
       path: Widgets/Info.plist
       properties:
         CFBundleDisplayName: مواقيت الصلاة
         CFBundleShortVersionString: "1.0.0"
         CFBundleVersion: "10"
+        UIAppFonts:
+          - UthmanicHafs1Ver18.ttf
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     settings:
