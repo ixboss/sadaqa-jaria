@@ -75,13 +75,11 @@ targets:
     type: app-extension
     platform: iOS
     sources:
-      - path: Widgets
-      # widget computes prayer times directly — include the self-contained engine
-      # and shared 12-hour clock formatter (Foundation + Adhan only; no GRDB)
-      - path: Core/PrayerEngine.swift
-      - path: Core/ClockFormat.swift
-    dependencies:
-      - package: Adhan
+      # V2 pure-JSON WidgetKit extension: strictly Foundation + SwiftUI + WidgetKit.
+      # ZERO SQLite, GRDB, Rust/SadaqaCoreFFI, Adhan, or ActivityKit dependencies.
+      - path: Widgets/V2
+      - path: Widgets/WidgetSnapshotReader.swift
+      - path: Core/V2/V2WidgetTimelineBuilder.swift
     info:
       path: Widgets/Info.plist
       properties:
