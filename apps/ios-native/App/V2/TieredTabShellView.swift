@@ -41,6 +41,7 @@ public enum AtharShellTab: String, CaseIterable, Hashable, Sendable {
 
 public struct TieredTabShellView: View {
     private let core: any CoreAPI
+    private let defaults: UserDefaults
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -63,6 +64,7 @@ public struct TieredTabShellView: View {
     @MainActor
     public init(core: any CoreAPI, defaults: UserDefaults = .standard, showOnboardingIfNeeded: Bool = true) {
         self.core = core
+        self.defaults = defaults
         let onboarding = V2OnboardingStore(core: core, defaults: defaults)
         let todayVM = V2TodayViewModel(core: core, defaults: defaults)
         let mushafVM = V2MushafViewModel(core: core) { [weak todayVM] in
@@ -157,18 +159,13 @@ public struct TieredTabShellView: View {
 
             Tab(AtharShellTab.tools.title, systemImage: AtharShellTab.tools.systemImage, value: AtharShellTab.tools) {
                 tabNavigationContainer(title: "Tools") {
-                    ToolsPlaceholderView(core: core, palette: palette, useArabicIndicDigits: todayViewModel.useArabicIndicDigits)
+                    toolsTabContent
                 }
             }
 
             Tab(value: AtharShellTab.search, role: .search) {
                 tabNavigationContainer(title: "Search") {
-                    SearchPlaceholderView(
-                        core: core,
-                        palette: palette,
-                        query: $searchQuery,
-                        useArabicIndicDigits: todayViewModel.useArabicIndicDigits
-                    )
+                    globalSearchContent
                 }
             }
         }
@@ -206,16 +203,11 @@ public struct TieredTabShellView: View {
                     }
                 case .tools:
                     tabNavigationContainer(title: "Tools") {
-                        ToolsPlaceholderView(core: core, palette: palette, useArabicIndicDigits: todayViewModel.useArabicIndicDigits)
+                        toolsTabContent
                     }
                 case .search:
                     tabNavigationContainer(title: "Search") {
-                        SearchPlaceholderView(
-                            core: core,
-                            palette: palette,
-                            query: $searchQuery,
-                            useArabicIndicDigits: todayViewModel.useArabicIndicDigits
-                        )
+                        globalSearchContent
                     }
                 }
             }
@@ -238,15 +230,41 @@ public struct TieredTabShellView: View {
         .background(palette.canvas.ignoresSafeArea())
         .sheet(isPresented: $showLegacySearchSheet) {
             NavigationStack {
-                SearchPlaceholderView(
-                    core: core,
-                    palette: palette,
-                    query: $searchQuery,
-                    useArabicIndicDigits: todayViewModel.useArabicIndicDigits
-                )
-                .navigationTitle("Search")
+                globalSearchContent
+                    .navigationTitle("Search")
             }
         }
+    }
+
+    private var toolsTabContent: some View {
+        V2ToolsHubView(
+            core: core,
+            todayViewModel: todayViewModel,
+            defaults: defaults,
+            palette: palette,
+            useArabicIndicDigits: todayViewModel.useArabicIndicDigits,
+            onOpenReliability: { showReliabilitySheet = true }
+        )
+    }
+
+    private var globalSearchContent: some View {
+        V2GlobalSearchView(
+            core: core,
+            palette: palette,
+            query: $searchQuery,
+            useArabicIndicDigits: todayViewModel.useArabicIndicDigits,
+            onSelectAyahPage: { page in
+                mushafViewModel.goToPage(page)
+                showLegacySearchSheet = false
+                selectedTab = .mushaf
+            },
+            onSelectAthkarHit: { hit in
+                let kind = V2AthkarCollectionKind(rawValue: hit.categoryId) ?? .morning
+                athkarViewModel.startCollection(kind)
+                showLegacySearchSheet = false
+                selectedTab = .athkar
+            }
+        )
     }
 
     // MARK: - Top Header (Favorites & Settings live here, never in bottom bar)
