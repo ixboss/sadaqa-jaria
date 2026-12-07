@@ -42,6 +42,12 @@ targets:
       - path: Resources
         buildPhase: resources
         type: folder-reference
+      - path: Resources/Sounds/makkah_adhan.caf
+        buildPhase: resources
+      - path: Resources/Sounds/madinah_adhan.caf
+        buildPhase: resources
+      - path: Resources/Sounds/aqsa_adhan.caf
+        buildPhase: resources
     dependencies:
       - package: GRDB
       - package: Adhan
@@ -58,6 +64,7 @@ targets:
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         NSMotionUsageDescription: "اتجاه القبلة عبر حساس البوصلة."
         NSLocationWhenInUseUsageDescription: "تحديد مدينتك وحساب اتجاه القبلة بدقة دون اتصال بالإنترنت."
+        NSAlarmKitUsageDescription: "تنبيه صلاة الفجر بصوت واضح حتى في وضع عدم الإزعاج عند تفعيلك لهذا الخيار."
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
         UIBackgroundModes: [audio]   # athkar hands-free TTS / recitation playback

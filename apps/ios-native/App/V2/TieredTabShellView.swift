@@ -52,6 +52,7 @@ public struct TieredTabShellView: View {
     @State private var selectedTab: AtharShellTab = .today
     @State private var searchQuery: String = ""
     @State private var showFavoritesSheet: Bool = false
+    @State private var showReliabilitySheet: Bool = false
     @State private var showSettingsSheet: Bool = false
     @State private var showLegacySearchSheet: Bool = false
     @State private var showOnboardingCover: Bool
@@ -90,6 +91,13 @@ public struct TieredTabShellView: View {
         }
         .sheet(isPresented: $showFavoritesSheet) {
             FavoritesSheetView(core: core, palette: palette, useArabicIndicDigits: todayViewModel.useArabicIndicDigits)
+        }
+        .sheet(isPresented: $showReliabilitySheet) {
+            V2ReliabilityCenterView(
+                core: core,
+                todayViewModel: todayViewModel,
+                palette: palette
+            )
         }
         .sheet(isPresented: $showSettingsSheet) {
             SettingsSheetView(palette: palette, useArabicIndicDigits: useArabicIndicDigitsBinding)
@@ -230,6 +238,14 @@ public struct TieredTabShellView: View {
                                 .foregroundStyle(palette.goldAccent)
                         }
                         .accessibilityLabel("Favorites")
+
+                        Button {
+                            showReliabilitySheet = true
+                        } label: {
+                            Image(systemName: "bell.badge.fill")
+                                .foregroundStyle(palette.emeraldAccent)
+                        }
+                        .accessibilityLabel("Reliability Center")
 
                         Button {
                             showSettingsSheet = true
