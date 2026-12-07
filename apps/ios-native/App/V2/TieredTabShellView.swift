@@ -48,6 +48,7 @@ public struct TieredTabShellView: View {
 
     @StateObject private var onboardingStore: V2OnboardingStore
     @StateObject private var todayViewModel: V2TodayViewModel
+    @StateObject private var mushafViewModel: V2MushafViewModel
 
     @State private var selectedTab: AtharShellTab = .today
     @State private var searchQuery: String = ""
@@ -62,8 +63,12 @@ public struct TieredTabShellView: View {
         self.core = core
         let onboarding = V2OnboardingStore(core: core, defaults: defaults)
         let todayVM = V2TodayViewModel(core: core, defaults: defaults)
+        let mushafVM = V2MushafViewModel(core: core) { [weak todayVM] in
+            todayVM?.refresh()
+        }
         _onboardingStore = StateObject(wrappedValue: onboarding)
         _todayViewModel = StateObject(wrappedValue: todayVM)
+        _mushafViewModel = StateObject(wrappedValue: mushafVM)
         _showOnboardingCover = State(initialValue: showOnboardingIfNeeded && !onboarding.isCompleted)
     }
 
@@ -125,7 +130,11 @@ public struct TieredTabShellView: View {
 
             Tab(AtharShellTab.mushaf.title, systemImage: AtharShellTab.mushaf.systemImage, value: AtharShellTab.mushaf) {
                 tabNavigationContainer(title: "Mushaf") {
-                    MushafPlaceholderView(core: core, palette: palette, useArabicIndicDigits: todayViewModel.useArabicIndicDigits)
+                    V2MushafPagerView(
+                        viewModel: mushafViewModel,
+                        palette: palette,
+                        useArabicIndicDigits: todayViewModel.useArabicIndicDigits
+                    )
                 }
             }
 
@@ -169,7 +178,11 @@ public struct TieredTabShellView: View {
                     }
                 case .mushaf:
                     tabNavigationContainer(title: "Mushaf") {
-                        MushafPlaceholderView(core: core, palette: palette, useArabicIndicDigits: todayViewModel.useArabicIndicDigits)
+                        V2MushafPagerView(
+                            viewModel: mushafViewModel,
+                            palette: palette,
+                            useArabicIndicDigits: todayViewModel.useArabicIndicDigits
+                        )
                     }
                 case .athkar:
                     tabNavigationContainer(title: "Athkar") {
@@ -191,18 +204,20 @@ public struct TieredTabShellView: View {
                 }
             }
             .safeAreaInset(edge: .bottom) {
-                Color.clear.frame(height: 80)
+                Color.clear.frame(height: (selectedTab == .mushaf && mushafViewModel.isCleanMode) ? 0 : 80)
             }
 
-            RefractiveLensTabBar(
-                selectedTab: $selectedTab,
-                palette: palette,
-                reduceMotion: reduceMotion,
-                reduceTransparency: reduceTransparency,
-                onSearchTap: { showLegacySearchSheet = true }
-            )
-            .padding(.horizontal, 16)
-            .padding(.bottom, 10)
+            if !(selectedTab == .mushaf && mushafViewModel.isCleanMode) {
+                RefractiveLensTabBar(
+                    selectedTab: $selectedTab,
+                    palette: palette,
+                    reduceMotion: reduceMotion,
+                    reduceTransparency: reduceTransparency,
+                    onSearchTap: { showLegacySearchSheet = true }
+                )
+                .padding(.horizontal, 16)
+                .padding(.bottom, 10)
+            }
         }
         .background(palette.canvas.ignoresSafeArea())
         .sheet(isPresented: $showLegacySearchSheet) {
