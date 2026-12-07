@@ -49,6 +49,8 @@ public struct TieredTabShellView: View {
     @StateObject private var onboardingStore: V2OnboardingStore
     @StateObject private var todayViewModel: V2TodayViewModel
     @StateObject private var mushafViewModel: V2MushafViewModel
+    @StateObject private var athkarViewModel: V2AthkarViewModel
+    @StateObject private var tasbihStore: V2TasbihStore
 
     @State private var selectedTab: AtharShellTab = .today
     @State private var searchQuery: String = ""
@@ -66,9 +68,13 @@ public struct TieredTabShellView: View {
         let mushafVM = V2MushafViewModel(core: core) { [weak todayVM] in
             todayVM?.refresh()
         }
+        let athkarVM = V2AthkarViewModel(core: core, defaults: defaults)
+        let tasbih = V2TasbihStore(defaults: defaults)
         _onboardingStore = StateObject(wrappedValue: onboarding)
         _todayViewModel = StateObject(wrappedValue: todayVM)
         _mushafViewModel = StateObject(wrappedValue: mushafVM)
+        _athkarViewModel = StateObject(wrappedValue: athkarVM)
+        _tasbihStore = StateObject(wrappedValue: tasbih)
         _showOnboardingCover = State(initialValue: showOnboardingIfNeeded && !onboarding.isCompleted)
     }
 
@@ -140,7 +146,12 @@ public struct TieredTabShellView: View {
 
             Tab(AtharShellTab.athkar.title, systemImage: AtharShellTab.athkar.systemImage, value: AtharShellTab.athkar) {
                 tabNavigationContainer(title: "Athkar") {
-                    AthkarPlaceholderView(core: core, palette: palette, useArabicIndicDigits: todayViewModel.useArabicIndicDigits)
+                    V2AthkarHubView(
+                        viewModel: athkarViewModel,
+                        tasbihStore: tasbihStore,
+                        palette: palette,
+                        useArabicIndicDigits: todayViewModel.useArabicIndicDigits
+                    )
                 }
             }
 
@@ -186,7 +197,12 @@ public struct TieredTabShellView: View {
                     }
                 case .athkar:
                     tabNavigationContainer(title: "Athkar") {
-                        AthkarPlaceholderView(core: core, palette: palette, useArabicIndicDigits: todayViewModel.useArabicIndicDigits)
+                        V2AthkarHubView(
+                            viewModel: athkarViewModel,
+                            tasbihStore: tasbihStore,
+                            palette: palette,
+                            useArabicIndicDigits: todayViewModel.useArabicIndicDigits
+                        )
                     }
                 case .tools:
                     tabNavigationContainer(title: "Tools") {
