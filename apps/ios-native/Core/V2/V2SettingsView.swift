@@ -2,7 +2,7 @@
 // V2SettingsView.swift — Full Production Settings Screen in AtharTheme.
 // - Location: current city + offline V2OfflineCityCatalog picker (100% offline)
 // - Prayer Calculation: Method + Asr Madhab (Shafi/Hanafi) with live resync
-// - Display: Theme (System/Dark/Light), Language (AR/EN), 123/١٢٣ numerals
+// - Display: Theme (System/Dark/Light), live AR/EN Language, 123/١٢٣ numerals
 // - Shortcuts: Reliability Center, .sadaqa v1 Backup, Sources & Licenses
 // ============================================================================
 
@@ -33,40 +33,31 @@ public enum V2ThemePreference: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-public enum V2AppLanguagePreference: String, CaseIterable, Identifiable, Sendable {
-    case arabic = "ar"
-    case english = "en"
-
-    public static let storageKey = "sadaqa.v2.prefs.language"
-    public var id: String { rawValue }
-
-    public var title: String {
-        self == .arabic ? "العربية" : "English"
-    }
-}
-
 public struct V2SettingsView: View {
     @Environment(\.dismiss) private var dismiss
 
     private let core: any CoreAPI
     @ObservedObject private var todayViewModel: V2TodayViewModel
+    @ObservedObject private var l10n: V2L10n
     private let defaults: UserDefaults
     private let palette: AtharTheme.Palette
     private let onOpenReliability: () -> Void
 
     @AppStorage(V2ThemePreference.storageKey) private var themeRaw: String = V2ThemePreference.system.rawValue
-    @AppStorage(V2AppLanguagePreference.storageKey) private var languageRaw: String = V2AppLanguagePreference.arabic.rawValue
     @State private var showCityPicker: Bool = false
 
+    @MainActor
     public init(
         core: any CoreAPI,
         todayViewModel: V2TodayViewModel,
+        l10n: V2L10n? = nil,
         defaults: UserDefaults = .standard,
         palette: AtharTheme.Palette,
         onOpenReliability: @escaping () -> Void
     ) {
         self.core = core
         self.todayViewModel = todayViewModel
+        self.l10n = l10n ?? V2L10n(defaults: defaults)
         self.defaults = defaults
         self.palette = palette
         self.onOpenReliability = onOpenReliability
@@ -81,8 +72,8 @@ public struct V2SettingsView: View {
 
     private var languageBinding: Binding<V2AppLanguagePreference> {
         Binding(
-            get: { V2AppLanguagePreference(rawValue: languageRaw) ?? .arabic },
-            set: { languageRaw = $0.rawValue }
+            get: { l10n.language },
+            set: { l10n.setLanguage($0) }
         )
     }
 
@@ -126,19 +117,20 @@ public struct V2SettingsView: View {
             }
             .scrollContentBackground(.hidden)
             .background(palette.canvas.ignoresSafeArea())
-            .navigationTitle("Settings")
+            .navigationTitle(l10n.t(.settings))
             .navigationBarTitleDisplayMode(.inline)
             .toolbarBackground(palette.canvas, for: .navigationBar)
             .toolbarBackground(.visible, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") { dismiss() }
+                    Button(l10n.t(.done)) { dismiss() }
                         .foregroundStyle(palette.goldAccent)
                 }
             }
             .sheet(isPresented: $showCityPicker) {
                 V2OfflineCityPickerSheet(
                     selectedCity: todayViewModel.city,
+                    l10n: l10n,
                     palette: palette
                 ) { chosen in
                     todayViewModel.updateCity(chosen)
@@ -146,18 +138,19 @@ public struct V2SettingsView: View {
                 }
             }
         }
+        .environment(\.layoutDirection, l10n.layoutDirection)
     }
 
     // MARK: - Sections
 
     private var locationSection: some View {
-        Section("Location (Offline)") {
+        Section(l10n.t(.locationOffline)) {
             Button {
                 showCityPicker = true
             } label: {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("\(todayViewModel.city.nameEn) • \(todayViewModel.city.nameAr)")
+                        Text("\(todayViewModel.city.nameAr) • \(todayViewModel.city.nameEn)")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(palette.primaryInk)
                         Text("\(todayViewModel.city.countryEn) • \(todayViewModel.city.timezoneId)")
@@ -165,7 +158,7 @@ public struct V2SettingsView: View {
                             .foregroundStyle(palette.secondaryInk)
                     }
                     Spacer()
-                    Text("Change")
+                    Text(l10n.t(.change))
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(palette.goldAccent)
                 }
@@ -175,19 +168,19 @@ public struct V2SettingsView: View {
     }
 
     private var calculationSection: some View {
-        Section("Prayer Calculation") {
-            Picker("Calculation Method", selection: methodBinding) {
+        Section(l10n.t(.prayerCalculation)) {
+            Picker(l10n.t(.calculationMethod), selection: methodBinding) {
                 ForEach(CoreCalculationMethod.allCases, id: \.self) { method in
-                    Text(Self.methodLabel(method)).tag(method)
+                    Text(l10n.methodLabel(method)).tag(method)
                 }
             }
             .foregroundStyle(palette.primaryInk)
             .tint(palette.goldAccent)
             .listRowBackground(palette.surface)
 
-            Picker("Asr Madhab", selection: madhabBinding) {
-                Text("Standard (Shafi / Maliki / Hanbali)").tag(CoreMadhab.shafi)
-                Text("Hanafi").tag(CoreMadhab.hanafi)
+            Picker(l10n.t(.asrMadhab), selection: madhabBinding) {
+                Text(l10n.t(.madhabStandard)).tag(CoreMadhab.shafi)
+                Text(l10n.t(.madhabHanafi)).tag(CoreMadhab.hanafi)
             }
             .foregroundStyle(palette.primaryInk)
             .tint(palette.goldAccent)
@@ -196,17 +189,17 @@ public struct V2SettingsView: View {
     }
 
     private var displaySection: some View {
-        Section("Display & Numerals") {
-            Picker("Theme", selection: themeBinding) {
+        Section(l10n.t(.displayAndNumerals)) {
+            Picker(l10n.t(.themeLabel), selection: themeBinding) {
                 ForEach(V2ThemePreference.allCases) { pref in
-                    Text(pref.title).tag(pref)
+                    Text(l10n.themeTitle(pref)).tag(pref)
                 }
             }
             .foregroundStyle(palette.primaryInk)
             .tint(palette.goldAccent)
             .listRowBackground(palette.surface)
 
-            Picker("App Language", selection: languageBinding) {
+            Picker(l10n.t(.appLanguage), selection: languageBinding) {
                 ForEach(V2AppLanguagePreference.allCases) { lang in
                     Text(lang.title).tag(lang)
                 }
@@ -217,10 +210,10 @@ public struct V2SettingsView: View {
 
             Toggle(isOn: arabicDigitsBinding) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Arabic-Indic Numerals (١٢٣)")
+                    Text(l10n.t(.arabicIndicNumerals))
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(palette.primaryInk)
-                    Text("Default Western 123; syncs to Home & Lock Screen widgets.")
+                    Text(l10n.t(.arabicIndicSubtitle))
                         .font(.caption)
                         .foregroundStyle(palette.secondaryInk)
                 }
@@ -231,12 +224,12 @@ public struct V2SettingsView: View {
     }
 
     private var shortcutsSection: some View {
-        Section("Alerts, Backup & Attribution") {
+        Section(l10n.t(.alertsBackupAttribution)) {
             Button {
                 dismiss()
                 onOpenReliability()
             } label: {
-                Label("Adhan Reliability Center", systemImage: "bell.badge.fill")
+                Label(l10n.t(.adhanReliabilityCenter), systemImage: "bell.badge.fill")
                     .foregroundStyle(palette.emeraldAccent)
             }
             .listRowBackground(palette.surface)
@@ -247,7 +240,7 @@ public struct V2SettingsView: View {
                     Task { await todayViewModel.resyncAdhanAlerts() }
                 }
             } label: {
-                Label(".sadaqa v1 Backup & Restore", systemImage: "externaldrive.badge.checkmark")
+                Label(l10n.t(.backupAndRestore), systemImage: "externaldrive.badge.checkmark")
                     .foregroundStyle(palette.goldAccent)
             }
             .listRowBackground(palette.surface)
@@ -255,27 +248,10 @@ public struct V2SettingsView: View {
             NavigationLink {
                 V2SourcesAndLicensesView(palette: palette)
             } label: {
-                Label("Sources & Licenses", systemImage: "doc.text.fill")
+                Label(l10n.t(.sourcesAndLicenses), systemImage: "doc.text.fill")
                     .foregroundStyle(palette.primaryInk)
             }
             .listRowBackground(palette.surface)
-        }
-    }
-
-    private static func methodLabel(_ method: CoreCalculationMethod) -> String {
-        switch method {
-        case .egyptian: return "Egyptian General Authority"
-        case .ummAlQura: return "Umm Al-Qura (Makkah)"
-        case .muslimWorldLeague: return "Muslim World League (MWL)"
-        case .northAmerica: return "ISNA (North America)"
-        case .karachi: return "University of Karachi"
-        case .dubai: return "Dubai"
-        case .kuwait: return "Kuwait"
-        case .qatar: return "Qatar"
-        case .singapore: return "Singapore"
-        case .turkey: return "Diyanet (Turkey)"
-        case .tehran: return "Tehran"
-        case .moonsightingCommittee: return "Moonsighting Committee"
         }
     }
 }
@@ -285,6 +261,7 @@ public struct V2SettingsView: View {
 private struct V2OfflineCityPickerSheet: View {
     @Environment(\.dismiss) private var dismiss
     let selectedCity: V2OfflineCity
+    @ObservedObject var l10n: V2L10n
     let palette: AtharTheme.Palette
     let onSelect: (V2OfflineCity) -> Void
 
@@ -303,7 +280,7 @@ private struct V2OfflineCityPickerSheet: View {
                 } label: {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("\(city.nameEn) • \(city.nameAr)")
+                            Text("\(city.nameAr) • \(city.nameEn)")
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(palette.primaryInk)
                             Text("\(city.countryEn) • \(city.timezoneId)")
@@ -321,15 +298,16 @@ private struct V2OfflineCityPickerSheet: View {
             }
             .scrollContentBackground(.hidden)
             .background(palette.canvas.ignoresSafeArea())
-            .searchable(text: $query, prompt: "Search city (offline)")
-            .navigationTitle("Select City")
+            .searchable(text: $query, prompt: l10n.t(.searchCityOffline))
+            .navigationTitle(l10n.t(.selectCity))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Cancel") { dismiss() }
+                    Button(l10n.t(.cancel)) { dismiss() }
                         .foregroundStyle(palette.goldAccent)
                 }
             }
         }
+        .environment(\.layoutDirection, l10n.layoutDirection)
     }
 }

@@ -1,8 +1,7 @@
 // ============================================================================
-// V2ToolsHubAndSearchView.swift — Phase 1 Slice 1.8b Tools Hub & Global FTS5
-// Search view. Links Qibla, Hijri Calendar, Zakat, Khatmah, Reliability Center,
-// `.sadaqa` v1 Backup, and Sources & Licenses; queries offline Quran & Athkar
-// FTS5 via CoreAPI with jump-to-page and jump-to-dhikr callbacks.
+// V2ToolsHubAndSearchView.swift — Offline Tools Hub, Enriched Global FTS5
+// Search (300ms debounce, quick chips, gold-highlighted snippets), and
+// Segmented Favorites Sheet (`الآيات | الأذكار`).
 // ============================================================================
 
 import SwiftUI
@@ -14,143 +13,116 @@ public struct V2GlobalSearchResults: Equatable, Sendable {
     public let hits: [CoreSearchHitRecord]
     public let ayahs: [CoreAyahSearchHit]
     public let athkar: [CoreAthkarSearchHit]
-
     public var isEmpty: Bool { ayahs.isEmpty && athkar.isEmpty }
     public var totalCount: Int { ayahs.count + athkar.count }
 }
 
 public enum V2GlobalSearchEngine {
-    public static func search(
-        core: any CoreAPI,
-        query: String,
-        limitPerSection: UInt32 = 15
-    ) -> V2GlobalSearchResults {
-        let normalized = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !normalized.isEmpty else {
-            return V2GlobalSearchResults(query: "", hits: [], ayahs: [], athkar: [])
-        }
+    public static let debounceMilliseconds: UInt64 = 300
+    public static let quickSearchChips: [String] = ["آية الكرسي", "سورة الكهف", "الصبر", "أذكار الصباح", "دعاء السفر"]
+
+    public static func sanitizeQuery(_ raw: String) -> String {
+        let disallowed = CharacterSet(charactersIn: "\"*^():{}[]\\;")
+        let cleaned = raw.unicodeScalars.map { disallowed.contains($0) ? " " : String($0) }.joined()
+        return cleaned.components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }.joined(separator: " ")
+    }
+
+    public static func search(core: any CoreAPI, query: String, limitPerSection: UInt32 = 15) -> V2GlobalSearchResults {
+        let normalized = sanitizeQuery(query)
+        guard !normalized.isEmpty else { return V2GlobalSearchResults(query: "", hits: [], ayahs: [], athkar: []) }
         let hits = (try? core.searchContentFts(query: normalized, limit: limitPerSection * 2)) ?? []
         var ayahs: [CoreAyahSearchHit] = []
         var athkar: [CoreAthkarSearchHit] = []
         for hit in hits {
             if hit.kind == "ayah", let page = hit.page, let surah = hit.surah, let ayah = hit.ayah {
-                ayahs.append(CoreAyahSearchHit(
-                    ayahNumber: UInt32(hit.id) ?? ayah,
-                    surah: surah,
-                    numberInSurah: ayah,
-                    page: page,
-                    textUthmani: hit.snippet
-                ))
+                ayahs.append(CoreAyahSearchHit(ayahNumber: UInt32(hit.id) ?? ayah, surah: surah, numberInSurah: ayah, page: page, textUthmani: hit.snippet))
             } else if hit.kind == "athkar" {
-                athkar.append(CoreAthkarSearchHit(
-                    itemId: hit.id,
-                    categoryId: hit.categoryId ?? hit.title,
-                    textAr: hit.snippet,
-                    countTarget: 1
-                ))
+                athkar.append(CoreAthkarSearchHit(itemId: hit.id, categoryId: hit.categoryId ?? hit.title, textAr: hit.snippet, countTarget: 1))
             }
         }
-        return V2GlobalSearchResults(
-            query: normalized,
-            hits: hits,
-            ayahs: Array(ayahs.prefix(Int(limitPerSection))),
-            athkar: Array(athkar.prefix(Int(limitPerSection)))
-        )
+        return V2GlobalSearchResults(query: normalized, hits: hits, ayahs: Array(ayahs.prefix(Int(limitPerSection))), athkar: Array(athkar.prefix(Int(limitPerSection))))
+    }
+
+    public static func highlightedSnippet(_ text: String, query: String, highlightColor: Color) -> AttributedString {
+        var attributed = AttributedString(text)
+        let tokens = sanitizeQuery(query).split(separator: " ").map(String.init).filter { $0.count >= 2 }
+        for token in tokens {
+            var start = attributed.startIndex
+            while start < attributed.endIndex,
+                  let range = attributed[start..<attributed.endIndex].range(of: token, options: [.caseInsensitive, .diacriticInsensitive]) {
+                attributed[range].foregroundColor = highlightColor
+                attributed[range].font = .body.weight(.bold)
+                start = range.upperBound
+            }
+        }
+        return attributed
     }
 }
 
 public struct V2GlobalSearchView: View {
     private let core: any CoreAPI
+    @ObservedObject private var l10n: V2L10n
     private let palette: AtharTheme.Palette
     @Binding private var query: String
     private let useArabicIndicDigits: Bool
     private let onSelectAyahPage: (Int) -> Void
     private let onSelectAthkarHit: (CoreAthkarSearchHit) -> Void
+    @State private var debouncedQuery: String = ""
 
+    @MainActor
     public init(
-        core: any CoreAPI,
-        palette: AtharTheme.Palette,
-        query: Binding<String>,
-        useArabicIndicDigits: Bool,
-        onSelectAyahPage: @escaping (Int) -> Void,
-        onSelectAthkarHit: @escaping (CoreAthkarSearchHit) -> Void
+        core: any CoreAPI, l10n: V2L10n? = nil, palette: AtharTheme.Palette, query: Binding<String>,
+        useArabicIndicDigits: Bool, onSelectAyahPage: @escaping (Int) -> Void, onSelectAthkarHit: @escaping (CoreAthkarSearchHit) -> Void
     ) {
-        self.core = core
-        self.palette = palette
-        _query = query
-        self.useArabicIndicDigits = useArabicIndicDigits
-        self.onSelectAyahPage = onSelectAyahPage
-        self.onSelectAthkarHit = onSelectAthkarHit
+        self.core = core; self.l10n = l10n ?? V2L10n(); self.palette = palette; _query = query
+        self.useArabicIndicDigits = useArabicIndicDigits; self.onSelectAyahPage = onSelectAyahPage; self.onSelectAthkarHit = onSelectAthkarHit
     }
 
-    private var results: V2GlobalSearchResults {
-        V2GlobalSearchEngine.search(core: core, query: query)
-    }
+    private var results: V2GlobalSearchResults { V2GlobalSearchEngine.search(core: core, query: debouncedQuery) }
 
     public var body: some View {
         List {
+            quickChipsSection
             if results.query.isEmpty {
                 Section {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("Offline FTS5 Search")
-                            .font(.subheadline.weight(.bold))
-                            .foregroundStyle(palette.primaryInk)
-                        Text("Search Quran ayahs and Hisnul Muslim Athkar instantly with zero network calls.")
-                            .font(.caption)
-                            .foregroundStyle(palette.secondaryInk)
-                    }
-                    .listRowBackground(palette.surface)
+                        Text(l10n.t(.offlineFtsTitle)).font(.subheadline.weight(.bold)).foregroundStyle(palette.primaryInk)
+                        Text(l10n.t(.offlineFtsSubtitle)).font(.caption).foregroundStyle(palette.secondaryInk)
+                    }.listRowBackground(palette.surface)
                 }
             } else if results.isEmpty {
                 Section {
-                    Text("No matches for \"\(results.query)\"")
-                        .font(.subheadline)
-                        .foregroundStyle(palette.secondaryInk)
-                        .listRowBackground(palette.surface)
+                    Text("\(l10n.t(.noMatchesPrefix)) \"\(results.query)\"")
+                        .font(.subheadline).foregroundStyle(palette.secondaryInk).listRowBackground(palette.surface)
                 }
             } else {
                 if !results.ayahs.isEmpty {
-                    Section("Quran Ayahs (\(DigitFormatter.format("\(results.ayahs.count)", useArabicIndic: useArabicIndicDigits)))") {
+                    Section("\(l10n.t(.quranAyahs)) (\(DigitFormatter.format("\(results.ayahs.count)", useArabicIndic: useArabicIndicDigits)))") {
                         ForEach(results.ayahs) { hit in
-                            Button {
-                                onSelectAyahPage(Int(hit.page))
-                            } label: {
+                            Button { onSelectAyahPage(Int(hit.page)) } label: {
                                 VStack(alignment: .leading, spacing: 4) {
-                                    Text(hit.textUthmani)
-                                        .font(.body)
-                                        .foregroundStyle(palette.primaryInk)
-                                        .multilineTextAlignment(.trailing)
-                                        .frame(maxWidth: .infinity, alignment: .trailing)
-                                    Text(DigitFormatter.format("Surah \(hit.surah):\(hit.numberInSurah) • Page \(hit.page)", useArabicIndic: useArabicIndicDigits))
-                                        .font(.caption2.weight(.semibold))
-                                        .atharMonospacedDigits()
-                                        .foregroundStyle(palette.goldAccent)
+                                    Text(V2GlobalSearchEngine.highlightedSnippet(hit.textUthmani, query: results.query, highlightColor: palette.goldAccent))
+                                        .font(.body).foregroundStyle(palette.primaryInk)
+                                        .multilineTextAlignment(.trailing).frame(maxWidth: .infinity, alignment: .trailing)
+                                    Text(DigitFormatter.format("\(l10n.t(.surahLabel)) \(hit.surah):\(hit.numberInSurah) • \(l10n.t(.pageLabel)) \(hit.page)", useArabicIndic: useArabicIndicDigits))
+                                        .font(.caption2.weight(.semibold)).atharMonospacedDigits().foregroundStyle(palette.goldAccent)
                                 }
-                            }
-                            .listRowBackground(palette.surface)
+                            }.listRowBackground(palette.surface)
                         }
                     }
                 }
-
                 if !results.athkar.isEmpty {
-                    Section("Athkar (\(DigitFormatter.format("\(results.athkar.count)", useArabicIndic: useArabicIndicDigits)))") {
+                    Section("\(l10n.t(.athkarSection)) (\(DigitFormatter.format("\(results.athkar.count)", useArabicIndic: useArabicIndicDigits)))") {
                         ForEach(results.athkar) { hit in
-                            Button {
-                                onSelectAthkarHit(hit)
-                            } label: {
+                            Button { onSelectAthkarHit(hit) } label: {
                                 VStack(alignment: .leading, spacing: 4) {
-                                    Text(hit.textAr)
-                                        .font(.body)
-                                        .foregroundStyle(palette.primaryInk)
-                                        .multilineTextAlignment(.trailing)
-                                        .frame(maxWidth: .infinity, alignment: .trailing)
-                                    Text(DigitFormatter.format("\(hit.categoryId) • Count \(hit.countTarget)", useArabicIndic: useArabicIndicDigits))
-                                        .font(.caption2.weight(.semibold))
-                                        .atharMonospacedDigits()
-                                        .foregroundStyle(palette.emeraldAccent)
+                                    Text(V2GlobalSearchEngine.highlightedSnippet(hit.textAr, query: results.query, highlightColor: palette.goldAccent))
+                                        .font(.body).foregroundStyle(palette.primaryInk)
+                                        .multilineTextAlignment(.trailing).frame(maxWidth: .infinity, alignment: .trailing)
+                                    Text(DigitFormatter.format("\(hit.categoryId) • \(l10n.t(.countLabel)) \(hit.countTarget)", useArabicIndic: useArabicIndicDigits))
+                                        .font(.caption2.weight(.semibold)).atharMonospacedDigits().foregroundStyle(palette.emeraldAccent)
                                 }
-                            }
-                            .listRowBackground(palette.surface)
+                            }.listRowBackground(palette.surface)
                         }
                     }
                 }
@@ -158,11 +130,154 @@ public struct V2GlobalSearchView: View {
         }
         .scrollContentBackground(.hidden)
         .background(palette.canvas.ignoresSafeArea())
-        .searchable(text: $query, prompt: "Search Quran & Athkar")
+        .searchable(text: $query, prompt: l10n.t(.searchPrompt))
+        .task(id: query) {
+            let cleaned = V2GlobalSearchEngine.sanitizeQuery(query)
+            if cleaned.isEmpty { debouncedQuery = ""; return }
+            try? await Task.sleep(nanoseconds: V2GlobalSearchEngine.debounceMilliseconds * 1_000_000)
+            guard !Task.isCancelled else { return }
+            debouncedQuery = cleaned
+        }
+    }
+
+    private var quickChipsSection: some View {
+        Section(l10n.t(.quickSearches)) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(V2GlobalSearchEngine.quickSearchChips, id: \.self) { chip in
+                        let isSelected = debouncedQuery == chip
+                        Button {
+                            query = chip
+                            debouncedQuery = V2GlobalSearchEngine.sanitizeQuery(chip)
+                        } label: {
+                            Text(chip)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(isSelected ? palette.activePrayerInk : palette.goldAccent)
+                                .padding(.horizontal, 12).padding(.vertical, 7)
+                                .background(isSelected ? palette.activePrayerHero : palette.canvas, in: Capsule())
+                                .overlay(Capsule().strokeBorder(isSelected ? palette.activePrayerHero : palette.border, lineWidth: 1))
+                        }.buttonStyle(.plain)
+                    }
+                }.padding(.vertical, 4)
+            }.listRowBackground(palette.surface)
+        }
     }
 }
 
-// MARK: - 2. Tools Hub View
+// MARK: - 2. Segmented Favorites Sheet (الآيات | الأذكار)
+
+public enum V2FavoritesSegment: String, CaseIterable, Identifiable, Sendable {
+    case ayahs, athkar
+    public var id: String { rawValue }
+}
+
+public struct V2FavoritesSheetView: View {
+    @Environment(\.dismiss) private var dismiss
+
+    private let core: any CoreAPI
+    @ObservedObject private var athkarViewModel: V2AthkarViewModel
+    @ObservedObject private var l10n: V2L10n
+    private let palette: AtharTheme.Palette
+    private let useArabicIndicDigits: Bool
+    private let onSelectAyahPage: (Int) -> Void
+    private let onSelectAthkarCollection: (V2AthkarCollectionKind) -> Void
+    @State private var segment: V2FavoritesSegment = .ayahs
+
+    public init(
+        core: any CoreAPI, athkarViewModel: V2AthkarViewModel, l10n: V2L10n, palette: AtharTheme.Palette,
+        useArabicIndicDigits: Bool, onSelectAyahPage: @escaping (Int) -> Void, onSelectAthkarCollection: @escaping (V2AthkarCollectionKind) -> Void
+    ) {
+        self.core = core; self.athkarViewModel = athkarViewModel; self.l10n = l10n; self.palette = palette
+        self.useArabicIndicDigits = useArabicIndicDigits; self.onSelectAyahPage = onSelectAyahPage; self.onSelectAthkarCollection = onSelectAthkarCollection
+    }
+
+    private var savedBookmarks: [CoreBookmarkRecord] { ((try? core.listBookmarks()) ?? []).filter { !$0.deleted } }
+
+    private var favoriteAthkarEntries: [(V2AthkarCollectionKind, V2AthkarItem)] {
+        let favIds = athkarViewModel.favoriteItemIds
+        guard !favIds.isEmpty else { return [] }
+        var seen: Set<String> = []
+        var matches: [(V2AthkarCollectionKind, V2AthkarItem)] = []
+        for kind in V2AthkarCollectionKind.allCases {
+            for item in athkarViewModel.items(for: kind) where favIds.contains(item.id) && seen.insert(item.id).inserted {
+                matches.append((kind, item))
+            }
+        }
+        return matches
+    }
+
+    public var body: some View {
+        NavigationStack {
+            VStack(spacing: 12) {
+                Picker("", selection: $segment) {
+                    Text(l10n.t(.favoritesAyahs)).tag(V2FavoritesSegment.ayahs)
+                    Text(l10n.t(.favoritesAthkar)).tag(V2FavoritesSegment.athkar)
+                }
+                .pickerStyle(.segmented).padding(.horizontal, 16).padding(.top, 8)
+                if segment == .ayahs { ayahsContent } else { athkarContent }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(palette.canvas.ignoresSafeArea())
+            .navigationTitle(l10n.t(.favorites)).navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(palette.canvas, for: .navigationBar).toolbarBackground(.visible, for: .navigationBar)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) { Button(l10n.t(.done)) { dismiss() }.foregroundStyle(palette.goldAccent) }
+            }
+        }
+        .environment(\.layoutDirection, l10n.layoutDirection)
+    }
+
+    @ViewBuilder
+    private var ayahsContent: some View {
+        if savedBookmarks.isEmpty {
+            emptyState(icon: "bookmark.slash", title: l10n.t(.emptyAyahsTitle), subtitle: l10n.t(.emptyAyahsSubtitle))
+        } else {
+            List(savedBookmarks) { bm in
+                Button { dismiss(); onSelectAyahPage(Int(bm.page)) } label: {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(bm.labelAr ?? "\(l10n.t(.pageLabel)) \(bm.page)").font(.subheadline.weight(.semibold)).foregroundStyle(palette.primaryInk)
+                            Text(DigitFormatter.format("\(l10n.t(.pageLabel)) \(bm.page)", useArabicIndic: useArabicIndicDigits))
+                                .font(.caption).foregroundStyle(palette.goldAccent).atharMonospacedDigits()
+                        }
+                        Spacer()
+                        Image(systemName: "bookmark.fill").foregroundStyle(palette.goldAccent)
+                    }
+                }.listRowBackground(palette.surface)
+            }.scrollContentBackground(.hidden)
+        }
+    }
+
+    @ViewBuilder
+    private var athkarContent: some View {
+        if favoriteAthkarEntries.isEmpty {
+            emptyState(icon: "heart.slash", title: l10n.t(.emptyAthkarTitle), subtitle: l10n.t(.emptyAthkarSubtitle))
+        } else {
+            List(favoriteAthkarEntries, id: \.1.id) { kind, item in
+                Button { dismiss(); onSelectAthkarCollection(kind) } label: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(item.textAr).font(.subheadline).foregroundStyle(palette.primaryInk).lineLimit(3)
+                        Text(DigitFormatter.format("\(l10n.t(.countLabel)) \(item.countTarget)", useArabicIndic: useArabicIndicDigits))
+                            .font(.caption2.weight(.semibold)).foregroundStyle(palette.emeraldAccent).atharMonospacedDigits()
+                    }
+                }.listRowBackground(palette.surface)
+            }.scrollContentBackground(.hidden)
+        }
+    }
+
+    private func emptyState(icon: String, title: String, subtitle: String) -> some View {
+        VStack(spacing: 12) {
+            Spacer()
+            Image(systemName: icon).font(.system(size: 36, weight: .semibold)).foregroundStyle(palette.goldAccent)
+                .padding(18).background(palette.surface, in: Circle()).overlay(Circle().strokeBorder(palette.border, lineWidth: 1))
+            Text(title).font(.headline).foregroundStyle(palette.primaryInk)
+            Text(subtitle).font(.caption).foregroundStyle(palette.secondaryInk).multilineTextAlignment(.center).padding(.horizontal, 32)
+            Spacer()
+        }
+    }
+}
+
+// MARK: - 3. Tools Hub View
 
 public struct V2ToolsHubView: View {
     private let core: any CoreAPI
@@ -173,120 +288,60 @@ public struct V2ToolsHubView: View {
     private let onOpenReliability: () -> Void
 
     public init(
-        core: any CoreAPI,
-        todayViewModel: V2TodayViewModel,
-        defaults: UserDefaults = .standard,
-        palette: AtharTheme.Palette,
-        useArabicIndicDigits: Bool,
-        onOpenReliability: @escaping () -> Void
+        core: any CoreAPI, todayViewModel: V2TodayViewModel, defaults: UserDefaults = .standard,
+        palette: AtharTheme.Palette, useArabicIndicDigits: Bool, onOpenReliability: @escaping () -> Void
     ) {
-        self.core = core
-        self.todayViewModel = todayViewModel
-        self.defaults = defaults
-        self.palette = palette
-        self.useArabicIndicDigits = useArabicIndicDigits
-        self.onOpenReliability = onOpenReliability
+        self.core = core; self.todayViewModel = todayViewModel; self.defaults = defaults
+        self.palette = palette; self.useArabicIndicDigits = useArabicIndicDigits; self.onOpenReliability = onOpenReliability
     }
 
     public var body: some View {
         ScrollView {
             VStack(spacing: 12) {
-                NavigationLink {
-                    V2QiblaCompassView(
-                        core: core,
-                        city: todayViewModel.city,
-                        palette: palette,
-                        useArabicIndicDigits: useArabicIndicDigits
-                    )
-                } label: {
+                NavigationLink { V2QiblaCompassView(core: core, city: todayViewModel.city, palette: palette, useArabicIndicDigits: useArabicIndicDigits) } label: {
                     toolRow(icon: "safari.fill", title: "Offline Qibla Compass", subtitle: "Kaaba bearing & distance • \(todayViewModel.city.nameEn)", accent: palette.emeraldAccent)
-                }
-                .buttonStyle(.plain)
+                }.buttonStyle(.plain)
 
-                NavigationLink {
-                    V2HijriCalendarView(
-                        core: core,
-                        defaults: defaults,
-                        maghribTimestampMs: todayViewModel.prayerTimes?.maghrib,
-                        timeZone: todayViewModel.city.timeZone,
-                        palette: palette,
-                        useArabicIndicDigits: useArabicIndicDigits
-                    )
-                } label: {
+                NavigationLink { V2HijriCalendarView(core: core, defaults: defaults, maghribTimestampMs: todayViewModel.prayerTimes?.maghrib, timeZone: todayViewModel.city.timeZone, palette: palette, useArabicIndicDigits: useArabicIndicDigits) } label: {
                     toolRow(icon: "calendar", title: "Hijri Calendar", subtitle: "±2 day moon-sighting offset & Maghrib rollover", accent: palette.goldAccent)
-                }
-                .buttonStyle(.plain)
+                }.buttonStyle(.plain)
 
-                NavigationLink {
-                    V2ZakatCalculatorView(palette: palette, useArabicIndicDigits: useArabicIndicDigits)
-                } label: {
+                NavigationLink { V2ZakatCalculatorView(palette: palette, useArabicIndicDigits: useArabicIndicDigits) } label: {
                     toolRow(icon: "scale.3d", title: "Zakat Calculator", subtitle: "85g Gold / 595g Silver nisab & 2.5% calculation", accent: palette.emeraldAccent)
-                }
-                .buttonStyle(.plain)
+                }.buttonStyle(.plain)
 
-                NavigationLink {
-                    V2KhatmahPlannerView(
-                        core: core,
-                        defaults: defaults,
-                        palette: palette,
-                        useArabicIndicDigits: useArabicIndicDigits
-                    ) {
-                        todayViewModel.refresh()
-                    }
-                } label: {
+                NavigationLink { V2KhatmahPlannerView(core: core, defaults: defaults, palette: palette, useArabicIndicDigits: useArabicIndicDigits) { todayViewModel.refresh() } } label: {
                     toolRow(icon: "book.pages.fill", title: "Khatmah Planner", subtitle: "604-page daily & per-prayer plan synced with Wird", accent: palette.goldAccent)
-                }
-                .buttonStyle(.plain)
+                }.buttonStyle(.plain)
 
                 Button(action: onOpenReliability) {
                     toolRow(icon: "bell.badge.fill", title: "Adhan Reliability Center", subtitle: "58-slot queue, Time Sensitive & Fajr AlarmKit", accent: palette.emeraldAccent)
-                }
-                .buttonStyle(.plain)
+                }.buttonStyle(.plain)
 
-                NavigationLink {
-                    V2BackupManagerView(core: core, defaults: defaults, palette: palette) {
-                        todayViewModel.syncFromDefaults()
-                    }
-                } label: {
+                NavigationLink { V2BackupManagerView(core: core, defaults: defaults, palette: palette) { todayViewModel.syncFromDefaults() } } label: {
                     toolRow(icon: "externaldrive.badge.checkmark", title: ".sadaqa v1 Backup", subtitle: "Data-only SHA-256 export & transactional restore", accent: palette.goldAccent)
-                }
-                .buttonStyle(.plain)
+                }.buttonStyle(.plain)
 
-                NavigationLink {
-                    V2SourcesAndLicensesView(palette: palette)
-                } label: {
+                NavigationLink { V2SourcesAndLicensesView(palette: palette) } label: {
                     toolRow(icon: "doc.text.fill", title: "Sources & Licenses", subtitle: "KFGQPC QPC1, Al-Muyassar, Tanzil, Hisnul Muslim", accent: palette.secondaryInk)
-                }
-                .buttonStyle(.plain)
-            }
-            .padding(16)
+                }.buttonStyle(.plain)
+            }.padding(16)
         }
         .background(palette.canvas.ignoresSafeArea())
     }
 
     private func toolRow(icon: String, title: String, subtitle: String, accent: Color) -> some View {
         HStack(spacing: 14) {
-            Image(systemName: icon)
-                .font(.system(size: 18, weight: .semibold))
-                .foregroundStyle(accent)
-                .frame(width: 40, height: 40)
-                .background(accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-
+            Image(systemName: icon).font(.system(size: 18, weight: .semibold)).foregroundStyle(accent)
+                .frame(width: 40, height: 40).background(accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.subheadline.weight(.bold))
-                    .foregroundStyle(palette.primaryInk)
-                Text(subtitle)
-                    .font(.caption)
-                    .foregroundStyle(palette.secondaryInk)
+                Text(title).font(.subheadline.weight(.bold)).foregroundStyle(palette.primaryInk)
+                Text(subtitle).font(.caption).foregroundStyle(palette.secondaryInk)
             }
             Spacer()
-            Image(systemName: "chevron.right")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(palette.secondaryInk)
+            Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(palette.secondaryInk)
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14).frame(maxWidth: .infinity, alignment: .leading)
         .background(palette.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(palette.border, lineWidth: 1))
     }
