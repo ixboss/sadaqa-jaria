@@ -214,16 +214,14 @@ public struct V2MushafPagerView: View {
                 .buttonStyle(.plain)
                 .disabled(viewModel.currentPage >= V2MushafViewModel.maxPage)
 
-                Slider(
-                    value: Binding(
-                        get: { Double(viewModel.currentPage) },
-                        set: { viewModel.goToPage(Int($0.rounded())) }
-                    ),
-                    in: Double(V2MushafViewModel.minPage)...Double(V2MushafViewModel.maxPage),
-                    step: 1
-                )
-                .tint(palette.goldAccent)
-                .environment(\.layoutDirection, .rightToLeft)
+                V2MushafScrubberView(
+                    currentPage: viewModel.currentPage,
+                    l10n: l10n,
+                    palette: palette,
+                    useArabicIndicDigits: useArabicIndicDigits
+                ) { targetPage in
+                    viewModel.goToPage(targetPage)
+                }
 
                 Button { viewModel.retreatPage() } label: {
                     Image(systemName: "chevron.right")

@@ -19,23 +19,107 @@ public enum V2MushafTypography {
         .custom(uthmaniPostScriptName, size: size)
     }
 
-    /// Authentic Quranic ornamental end-of-ayah rosette (`\u{06DD}`) + Arabic-Indic digits.
+    /// Gold rosette hex (`#D4B56A`) for end-of-ayah markers (`\u{06DD}` + Arabic-Indic digits).
+    public static let ayahRosetteHex = AtharTheme.Hex.darkGoldAccent
+
+    /// Authentic Quranic ornamental end-of-ayah rosette (`\u{06DD}`) + Arabic-Indic digits (zero space).
     public static func ornamentalAyahMarker(number: UInt32) -> String {
         "\u{06DD}\(DigitFormatter.toArabicIndic("\(number)"))"
     }
 
-    /// Normalizes plain `﴿N﴾` markers to ornamental `\u{06DD}N` for authentic Uthmani rendering.
+    /// Normalizes plain `﴿N﴾` markers to ornamental `\u{06DD}N` (zero space) for authentic Uthmani rendering.
     public static func formatOrnamentalLine(_ text: String, fallbackAyahNumber: UInt32? = nil) -> String {
         guard !text.isEmpty else { return text }
         var out = text
         while let open = out.range(of: "﴿"), let close = out.range(of: "﴾", range: open.upperBound..<out.endIndex) {
-            let digits = DigitFormatter.toArabicIndic(String(out[open.upperBound..<close.lowerBound]))
+            let inner = String(out[open.upperBound..<close.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let digits = DigitFormatter.toArabicIndic(inner)
             out.replaceSubrange(open.lowerBound..<close.upperBound, with: "\u{06DD}\(digits)")
         }
+        // Ensure zero space between `\u{06DD}` and following digits, normalizing Western digits to Arabic-Indic.
+        out = compactOrnamentalMarkers(out)
         if !out.contains("\u{06DD}"), let num = fallbackAyahNumber, num > 0 {
             out += " \(ornamentalAyahMarker(number: num))"
         }
         return out
+    }
+
+    /// Builds ONE `AttributedString` with `UthmanicHafs1Ver18` (`KFGQPCHAFSUthmanicScript-Regula`),
+    /// styling every `\u{06DD}<arabic-indic-digits>` rosette sequence in `#D4B56A` (never detached digits).
+    public static func attributedAyahText(
+        _ rawText: String,
+        fallbackAyahNumber: UInt32? = nil,
+        fontSize: CGFloat,
+        inkColor: Color,
+        rosetteColor: Color = AtharTheme.color(hex: ayahRosetteHex)
+    ) -> AttributedString {
+        let normalized = formatOrnamentalLine(rawText, fallbackAyahNumber: fallbackAyahNumber)
+        var attributed = AttributedString(normalized)
+        let baseFont = uthmaniFont(size: fontSize)
+        attributed.font = baseFont
+        attributed.foregroundColor = inkColor
+
+        var cursor = normalized.startIndex
+        while cursor < normalized.endIndex {
+            if normalized[cursor] == "\u{06DD}" {
+                let start = cursor
+                var end = normalized.index(after: cursor)
+                while end < normalized.endIndex, isArabicIndicDigit(normalized[end]) {
+                    end = normalized.index(after: end)
+                }
+                if let attrRange = Range(start..<end, in: attributed) {
+                    attributed[attrRange].foregroundColor = rosetteColor
+                    attributed[attrRange].font = baseFont
+                }
+                cursor = end
+            } else {
+                cursor = normalized.index(after: cursor)
+            }
+        }
+        return attributed
+    }
+
+    /// Clean Arabic VoiceOver label (`الآية <n>`) avoiding raw `\u{06DD}` announcements.
+    public static func ayahAccessibilityLabel(ayahNumbers: [UInt32], fallback: UInt32? = nil) -> String {
+        let nums = ayahNumbers.isEmpty ? (fallback.map { [$0] } ?? []) : ayahNumbers
+        guard let first = nums.first else { return "" }
+        if nums.count == 1 { return "الآية \(first)" }
+        if let last = nums.last, last != first { return "الآية \(first) إلى \(last)" }
+        return "الآية \(first)"
+    }
+
+    private static func isArabicIndicDigit(_ ch: Character) -> Bool {
+        ch >= "٠" && ch <= "٩"
+    }
+
+    private static func isAsciiDigit(_ ch: Character) -> Bool {
+        ch >= "0" && ch <= "9"
+    }
+
+    private static func compactOrnamentalMarkers(_ text: String) -> String {
+        guard text.contains("\u{06DD}") else { return text }
+        var result = ""
+        result.reserveCapacity(text.count)
+        var i = text.startIndex
+        while i < text.endIndex {
+            let ch = text[i]
+            if ch == "\u{06DD}" {
+                result.append(ch)
+                var j = text.index(after: i)
+                while j < text.endIndex && text[j] == " " {
+                    j = text.index(after: j)
+                }
+                while j < text.endIndex && (isArabicIndicDigit(text[j]) || isAsciiDigit(text[j])) {
+                    result.append(contentsOf: DigitFormatter.toArabicIndic(String(text[j])))
+                    j = text.index(after: j)
+                }
+                i = j
+            } else {
+                result.append(ch)
+                i = text.index(after: i)
+            }
+        }
+        return result
     }
 }
 
@@ -213,21 +297,27 @@ public struct V2MushafPageCanvas: View {
         let primaryAyahNum = line.ayahNumbers.first
         let isHidden = primaryAyahNum.map { viewModel.isAyahHiddenByHifz($0) } ?? false
         let useQPCGlyphs = (resolvedFont?.isQPC1GlyphFont == true) && !line.codeV1Glyphs.isEmpty
-        let renderedText = useQPCGlyphs
-            ? line.codeV1Glyphs
-            : V2MushafTypography.formatOrnamentalLine(line.textQPCHafs)
-        let activeFont: Font = useQPCGlyphs
-            ? (resolvedFont?.swiftUIFont ?? V2MushafTypography.uthmaniFont(size: fontSize))
-            : V2MushafTypography.uthmaniFont(size: fontSize)
+        let a11yLabel = V2MushafTypography.ayahAccessibilityLabel(ayahNumbers: line.ayahNumbers)
 
         return ZStack {
-            Text(renderedText)
-                .font(activeFont)
-                .foregroundStyle(palette.primaryInk)
-                .multilineTextAlignment(.center)
-                .lineLimit(1)
-                .minimumScaleFactor(0.52)
-                .opacity(isHidden ? 0.06 : 1.0)
+            Group {
+                if useQPCGlyphs {
+                    Text(line.codeV1Glyphs)
+                        .font(resolvedFont?.swiftUIFont ?? V2MushafTypography.uthmaniFont(size: fontSize))
+                        .foregroundStyle(palette.primaryInk)
+                } else {
+                    Text(V2MushafTypography.attributedAyahText(
+                        line.textQPCHafs,
+                        fontSize: fontSize,
+                        inkColor: palette.primaryInk
+                    ))
+                }
+            }
+            .multilineTextAlignment(.center)
+            .lineLimit(1)
+            .minimumScaleFactor(0.52)
+            .opacity(isHidden ? 0.06 : 1.0)
+            .accessibilityLabel(a11yLabel.isEmpty ? line.textQPCHafs : a11yLabel)
 
             if isHidden {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -304,14 +394,18 @@ public struct V2MushafPageCanvas: View {
                     .background(palette.canvas.opacity(0.8), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }.buttonStyle(.plain)
             } else {
-                Text(V2MushafTypography.formatOrnamentalLine(ayah.textQPCHafs, fallbackAyahNumber: ayah.numberInSurah))
-                    .font(V2MushafTypography.uthmaniFont(size: reflowBodySize))
-                    .foregroundStyle(palette.primaryInk)
-                    .lineSpacing(10)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .onTapGesture {
-                        if viewModel.isHifzMode { viewModel.toggleHifzReveal(for: ayah.ayahNumber) } else { onSelectAyah(ayah) }
-                    }
+                Text(V2MushafTypography.attributedAyahText(
+                    ayah.textQPCHafs,
+                    fallbackAyahNumber: ayah.numberInSurah,
+                    fontSize: reflowBodySize,
+                    inkColor: palette.primaryInk
+                ))
+                .lineSpacing(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityLabel("الآية \(ayah.numberInSurah)")
+                .onTapGesture {
+                    if viewModel.isHifzMode { viewModel.toggleHifzReveal(for: ayah.ayahNumber) } else { onSelectAyah(ayah) }
+                }
             }
         }
         .padding(14)

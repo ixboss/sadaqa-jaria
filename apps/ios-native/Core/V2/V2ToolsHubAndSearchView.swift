@@ -10,11 +10,12 @@ import SwiftUI
 
 public struct V2GlobalSearchResults: Equatable, Sendable {
     public let query: String
+    public let surahs: [V2SurahMeta]
     public let hits: [CoreSearchHitRecord]
     public let ayahs: [CoreAyahSearchHit]
     public let athkar: [CoreAthkarSearchHit]
-    public var isEmpty: Bool { ayahs.isEmpty && athkar.isEmpty }
-    public var totalCount: Int { ayahs.count + athkar.count }
+    public var isEmpty: Bool { surahs.isEmpty && ayahs.isEmpty && athkar.isEmpty }
+    public var totalCount: Int { surahs.count + ayahs.count + athkar.count }
 }
 
 public enum V2GlobalSearchEngine {
@@ -27,9 +28,45 @@ public enum V2GlobalSearchEngine {
         return cleaned.components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }.joined(separator: " ")
     }
 
+    public static func normalizeArabicForMatching(_ text: String) -> String {
+        var out = ""
+        out.reserveCapacity(text.count)
+        for scalar in text.unicodeScalars {
+            let v = scalar.value
+            if (0x0610...0x061A).contains(v) || (0x064B...0x065F).contains(v) || v == 0x0670 || (0x06D6...0x06ED).contains(v) || v == 0x0640 {
+                continue
+            }
+            switch scalar {
+            case "ٱ", "أ", "إ", "آ": out.append("ا")
+            case "ة": out.append("ه")
+            case "ى": out.append("ي")
+            default: out.unicodeScalars.append(scalar)
+            }
+        }
+        return out.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    public static func matchSurahs(query: String, limit: Int = 5) -> [V2SurahMeta] {
+        let norm = normalizeArabicForMatching(DigitFormatter.toWestern(query))
+        guard !norm.isEmpty else { return [] }
+        let stripped = norm
+            .replacingOccurrences(of: "سوره ", with: "")
+            .replacingOccurrences(of: "surah ", with: "")
+            .replacingOccurrences(of: "sura ", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !stripped.isEmpty else { return [] }
+        let matches = V2MushafCatalog.surahs.filter { surah in
+            let nameNorm = normalizeArabicForMatching(surah.nameAr)
+            let shortNorm = nameNorm.replacingOccurrences(of: "سوره ", with: "")
+            return nameNorm.contains(norm) || shortNorm.contains(stripped) || surah.nameEn.lowercased().contains(stripped) || "\(surah.number)" == stripped
+        }
+        return Array(matches.prefix(limit))
+    }
+
     public static func search(core: any CoreAPI, query: String, limitPerSection: UInt32 = 15) -> V2GlobalSearchResults {
         let normalized = sanitizeQuery(query)
-        guard !normalized.isEmpty else { return V2GlobalSearchResults(query: "", hits: [], ayahs: [], athkar: []) }
+        guard !normalized.isEmpty else { return V2GlobalSearchResults(query: "", surahs: [], hits: [], ayahs: [], athkar: []) }
+        let surahs = matchSurahs(query: normalized, limit: 5)
         let hits = (try? core.searchContentFts(query: normalized, limit: limitPerSection * 2)) ?? []
         var ayahs: [CoreAyahSearchHit] = []
         var athkar: [CoreAthkarSearchHit] = []
@@ -40,7 +77,7 @@ public enum V2GlobalSearchEngine {
                 athkar.append(CoreAthkarSearchHit(itemId: hit.id, categoryId: hit.categoryId ?? hit.title, textAr: hit.snippet, countTarget: 1))
             }
         }
-        return V2GlobalSearchResults(query: normalized, hits: hits, ayahs: Array(ayahs.prefix(Int(limitPerSection))), athkar: Array(athkar.prefix(Int(limitPerSection))))
+        return V2GlobalSearchResults(query: normalized, surahs: surahs, hits: hits, ayahs: Array(ayahs.prefix(Int(limitPerSection))), athkar: Array(athkar.prefix(Int(limitPerSection))))
     }
 
     public static func highlightedSnippet(_ text: String, query: String, highlightColor: Color) -> AttributedString {
@@ -96,6 +133,24 @@ public struct V2GlobalSearchView: View {
                         .font(.subheadline).foregroundStyle(palette.secondaryInk).listRowBackground(palette.surface)
                 }
             } else {
+                if !results.surahs.isEmpty {
+                    Section("\(l10n.t(.surahsSection)) (\(DigitFormatter.format("\(results.surahs.count)", useArabicIndic: useArabicIndicDigits)))") {
+                        ForEach(results.surahs) { surah in
+                            Button { onSelectAyahPage(surah.startPage) } label: {
+                                HStack(spacing: 10) {
+                                    Image(systemName: "book.closed.fill").foregroundStyle(palette.goldAccent)
+                                    Text(DigitFormatter.format(
+                                        l10n.isArabic ? "\(surah.nameAr) · \(l10n.t(.pageLabel)) \(surah.startPage)" : "\(surah.nameEn) · \(l10n.t(.pageLabel)) \(surah.startPage)",
+                                        useArabicIndic: useArabicIndicDigits
+                                    ))
+                                    .font(.subheadline.weight(.bold)).foregroundStyle(palette.primaryInk).atharMonospacedDigits()
+                                    Spacer()
+                                    Image(systemName: l10n.isArabic ? "chevron.left" : "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(palette.secondaryInk)
+                                }
+                            }.listRowBackground(palette.surface)
+                        }
+                    }
+                }
                 if !results.ayahs.isEmpty {
                     Section("\(l10n.t(.quranAyahs)) (\(DigitFormatter.format("\(results.ayahs.count)", useArabicIndic: useArabicIndicDigits)))") {
                         ForEach(results.ayahs) { hit in
@@ -282,48 +337,50 @@ public struct V2FavoritesSheetView: View {
 public struct V2ToolsHubView: View {
     private let core: any CoreAPI
     @ObservedObject private var todayViewModel: V2TodayViewModel
+    @ObservedObject private var l10n: V2L10n
     private let defaults: UserDefaults
     private let palette: AtharTheme.Palette
     private let useArabicIndicDigits: Bool
     private let onOpenReliability: () -> Void
 
+    @MainActor
     public init(
-        core: any CoreAPI, todayViewModel: V2TodayViewModel, defaults: UserDefaults = .standard,
+        core: any CoreAPI, todayViewModel: V2TodayViewModel, l10n: V2L10n? = nil, defaults: UserDefaults = .standard,
         palette: AtharTheme.Palette, useArabicIndicDigits: Bool, onOpenReliability: @escaping () -> Void
     ) {
-        self.core = core; self.todayViewModel = todayViewModel; self.defaults = defaults
+        self.core = core; self.todayViewModel = todayViewModel; self.l10n = l10n ?? V2L10n(); self.defaults = defaults
         self.palette = palette; self.useArabicIndicDigits = useArabicIndicDigits; self.onOpenReliability = onOpenReliability
     }
 
     public var body: some View {
         ScrollView {
             VStack(spacing: 12) {
-                NavigationLink { V2QiblaCompassView(core: core, city: todayViewModel.city, palette: palette, useArabicIndicDigits: useArabicIndicDigits) } label: {
-                    toolRow(icon: "safari.fill", title: "Offline Qibla Compass", subtitle: "Kaaba bearing & distance • \(todayViewModel.city.nameEn)", accent: palette.emeraldAccent)
+                NavigationLink { V2QiblaCompassView(core: core, city: todayViewModel.city, l10n: l10n, palette: palette, useArabicIndicDigits: useArabicIndicDigits) } label: {
+                    toolRow(icon: "safari.fill", title: l10n.t(.toolQiblaTitle), subtitle: "\(l10n.t(.toolQiblaSubtitle)) • \(l10n.cityName(todayViewModel.city))", accent: palette.emeraldAccent)
                 }.buttonStyle(.plain)
 
-                NavigationLink { V2HijriCalendarView(core: core, defaults: defaults, maghribTimestampMs: todayViewModel.prayerTimes?.maghrib, timeZone: todayViewModel.city.timeZone, palette: palette, useArabicIndicDigits: useArabicIndicDigits) } label: {
-                    toolRow(icon: "calendar", title: "Hijri Calendar", subtitle: "±2 day moon-sighting offset & Maghrib rollover", accent: palette.goldAccent)
+                NavigationLink { V2HijriCalendarView(core: core, defaults: defaults, l10n: l10n, maghribTimestampMs: todayViewModel.prayerTimes?.maghrib, timeZone: todayViewModel.city.timeZone, palette: palette, useArabicIndicDigits: useArabicIndicDigits) } label: {
+                    toolRow(icon: "calendar", title: l10n.t(.toolHijriTitle), subtitle: l10n.t(.toolHijriSubtitle), accent: palette.goldAccent)
                 }.buttonStyle(.plain)
 
-                NavigationLink { V2ZakatCalculatorView(palette: palette, useArabicIndicDigits: useArabicIndicDigits) } label: {
-                    toolRow(icon: "scale.3d", title: "Zakat Calculator", subtitle: "85g Gold / 595g Silver nisab & 2.5% calculation", accent: palette.emeraldAccent)
+                NavigationLink { V2ZakatCalculatorView(l10n: l10n, palette: palette, useArabicIndicDigits: useArabicIndicDigits) } label: {
+                    toolRow(icon: "scale.3d", title: l10n.t(.toolZakatTitle), subtitle: l10n.t(.toolZakatSubtitle), accent: palette.emeraldAccent)
                 }.buttonStyle(.plain)
 
-                NavigationLink { V2KhatmahPlannerView(core: core, defaults: defaults, palette: palette, useArabicIndicDigits: useArabicIndicDigits) { todayViewModel.refresh() } } label: {
-                    toolRow(icon: "book.pages.fill", title: "Khatmah Planner", subtitle: "604-page daily & per-prayer plan synced with Wird", accent: palette.goldAccent)
+                NavigationLink { V2KhatmahPlannerView(core: core, defaults: defaults, l10n: l10n, palette: palette, useArabicIndicDigits: useArabicIndicDigits) { todayViewModel.refresh() } } label: {
+                    toolRow(icon: "book.pages.fill", title: l10n.t(.toolKhatmahTitle), subtitle: l10n.t(.toolKhatmahSubtitle), accent: palette.goldAccent)
                 }.buttonStyle(.plain)
 
                 Button(action: onOpenReliability) {
-                    toolRow(icon: "bell.badge.fill", title: "Adhan Reliability Center", subtitle: "58-slot queue, Time Sensitive & Fajr AlarmKit", accent: palette.emeraldAccent)
+                    toolRow(icon: "bell.badge.fill", title: l10n.t(.toolReliabilityTitle), subtitle: l10n.t(.toolReliabilitySubtitle), accent: palette.emeraldAccent)
                 }.buttonStyle(.plain)
 
-                NavigationLink { V2BackupManagerView(core: core, defaults: defaults, palette: palette) { todayViewModel.syncFromDefaults() } } label: {
-                    toolRow(icon: "externaldrive.badge.checkmark", title: ".sadaqa v1 Backup", subtitle: "Data-only SHA-256 export & transactional restore", accent: palette.goldAccent)
+                NavigationLink { V2BackupManagerView(core: core, defaults: defaults, l10n: l10n, palette: palette) { todayViewModel.syncFromDefaults() } } label: {
+                    toolRow(icon: "externaldrive.badge.checkmark", title: l10n.t(.toolBackupTitle), subtitle: l10n.t(.toolBackupSubtitle), accent: palette.goldAccent)
                 }.buttonStyle(.plain)
 
-                NavigationLink { V2SourcesAndLicensesView(palette: palette) } label: {
-                    toolRow(icon: "doc.text.fill", title: "Sources & Licenses", subtitle: "KFGQPC QPC1, Al-Muyassar, Tanzil, Hisnul Muslim", accent: palette.secondaryInk)
+                NavigationLink { V2SourcesAndLicensesView(l10n: l10n, palette: palette) } label: {
+                    toolRow(icon: "doc.text.fill", title: l10n.t(.toolSourcesTitle), subtitle: l10n.t(.toolSourcesSubtitle), accent: palette.secondaryInk)
                 }.buttonStyle(.plain)
             }.padding(16)
         }
@@ -339,7 +396,7 @@ public struct V2ToolsHubView: View {
                 Text(subtitle).font(.caption).foregroundStyle(palette.secondaryInk)
             }
             Spacer()
-            Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(palette.secondaryInk)
+            Image(systemName: l10n.isArabic ? "chevron.left" : "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(palette.secondaryInk)
         }
         .padding(14).frame(maxWidth: .infinity, alignment: .leading)
         .background(palette.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))

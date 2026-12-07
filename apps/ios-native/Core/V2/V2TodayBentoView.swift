@@ -11,49 +11,65 @@
 
 import SwiftUI
 
+public struct V2TactileCardButtonStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private let palette: AtharTheme.Palette
+    private let cornerRadius: CGFloat
+
+    public init(palette: AtharTheme.Palette, cornerRadius: CGFloat = 16) {
+        self.palette = palette
+        self.cornerRadius = cornerRadius
+    }
+
+    public func makeBody(configuration: Configuration) -> some View {
+        let pressed = configuration.isPressed
+        configuration.label
+            .overlay(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).strokeBorder(AtharTheme.color(hex: AtharTheme.Hex.darkActivePrayerHero).opacity(pressed ? 0.35 : 0), lineWidth: 1))
+            .scaleEffect(pressed && !reduceMotion ? 0.985 : 1.0)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: pressed)
+    }
+}
+
 public struct V2TodayBentoView: View {
     @Environment(\.scenePhase) private var scenePhase
-
     @ObservedObject private var viewModel: V2TodayViewModel
     @ObservedObject private var l10n: V2L10n
     private let palette: AtharTheme.Palette
     private let onSelectTab: (AtharShellTab) -> Void
+    private let onOpenQibla: (() -> Void)?
+    private let onOpenTasbih: (() -> Void)?
+    @State private var selectionFeedbackCount: Int = 0
 
     @MainActor
-    public init(viewModel: V2TodayViewModel, l10n: V2L10n? = nil, palette: AtharTheme.Palette, onSelectTab: @escaping (AtharShellTab) -> Void = { _ in }) {
-        self.viewModel = viewModel
-        self.l10n = l10n ?? V2L10n()
-        self.palette = palette
-        self.onSelectTab = onSelectTab
+    public init(viewModel: V2TodayViewModel, l10n: V2L10n? = nil, palette: AtharTheme.Palette, onSelectTab: @escaping (AtharShellTab) -> Void = { _ in }, onOpenQibla: (() -> Void)? = nil, onOpenTasbih: (() -> Void)? = nil) {
+        self.viewModel = viewModel; self.l10n = l10n ?? V2L10n(); self.palette = palette
+        self.onSelectTab = onSelectTab; self.onOpenQibla = onOpenQibla; self.onOpenTasbih = onOpenTasbih
+    }
+
+    private var bodyContent: some View {
+        VStack(spacing: 12) {
+            headerStatusRow
+            timeOfDayContextPill
+            if viewModel.gravityMode == .critical {
+                nextPrayerHeroCard; remainingPrayerGrid3x2
+            } else {
+                restfulTop2x2Bento; nextPrayerHeroCard; remainingPrayerGrid3x2
+            }
+            if viewModel.isEditMode {
+                editModeBanner
+                ForEach(viewModel.layout.orderedModules) { editableModuleWrapper(for: $0) }
+            } else {
+                ForEach(viewModel.layout.visibleModules) { moduleView(for: $0) }
+            }
+        }
+        .padding(.horizontal, 16).padding(.vertical, 12)
     }
 
     public var body: some View {
-        ScrollView {
-            VStack(spacing: 12) {
-                headerStatusRow
-                timeOfDayContextPill
-
-                if viewModel.gravityMode == .critical {
-                    nextPrayerHeroCard
-                    remainingPrayerGrid3x2
-                } else {
-                    restfulTop2x2Bento
-                    nextPrayerHeroCard
-                    remainingPrayerGrid3x2
-                }
-
-                if viewModel.isEditMode {
-                    editModeBanner
-                    ForEach(viewModel.layout.orderedModules) { editableModuleWrapper(for: $0) }
-                } else {
-                    ForEach(viewModel.layout.visibleModules) { moduleView(for: $0) }
-                }
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-        }
-        .background(palette.canvas)
-        .onChange(of: scenePhase) { _, phase in if phase == .active { viewModel.handleSceneActive() } }
+        ScrollView { bodyContent }
+            .background(palette.canvas)
+            .sensoryFeedback(.selection, trigger: selectionFeedbackCount)
+            .onChange(of: scenePhase) { _, phase in if phase == .active { viewModel.handleSceneActive() } }
     }
 
     // MARK: - Header & Smart Time-of-Day Context Pill
@@ -83,7 +99,7 @@ public struct V2TodayBentoView: View {
     private var timeOfDayContextPill: some View {
         let ctx = viewModel.timeOfDayContext(l10n: l10n)
         return Button {
-            if let tab = ctx.suggestedTab { onSelectTab(tab) }
+            if let tab = ctx.suggestedTab { selectionFeedbackCount += 1; onSelectTab(tab) }
         } label: {
             HStack(spacing: 8) {
                 Image(systemName: ctx.systemImage).font(.caption.weight(.bold)).foregroundStyle(palette.goldAccent)
@@ -97,20 +113,14 @@ public struct V2TodayBentoView: View {
             .background(palette.surface, in: Capsule())
             .overlay(Capsule().strokeBorder(palette.border, lineWidth: 1))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(V2TactileCardButtonStyle(palette: palette, cornerRadius: 20))
     }
 
     // MARK: - Restful Top 2x2 Bento (Calligraphic Day + Mini Qibla & 1-Tap Check-In)
 
     private var restfulTop2x2Bento: some View {
         Grid(horizontalSpacing: 10, verticalSpacing: 10) {
-            GridRow {
-                calligraphicDayCard
-                VStack(spacing: 10) {
-                    miniQiblaGlanceCard
-                    compactSalahCheckInTile
-                }
-            }
+            GridRow { calligraphicDayCard; VStack(spacing: 10) { miniQiblaGlanceCard; compactSalahCheckInTile } }
         }
     }
 
@@ -122,15 +132,11 @@ public struct V2TodayBentoView: View {
                 Text(l10n.t(.hijriLabel)).font(.caption2.weight(.semibold)).foregroundStyle(palette.goldAccent)
                 Spacer()
                 if viewModel.isHijriMaghribRolled {
-                    Text(l10n.t(.maghribRolled))
-                        .font(.system(size: 9, weight: .bold)).foregroundStyle(palette.activePrayerInk)
-                        .padding(.horizontal, 6).padding(.vertical, 2)
-                        .background(palette.activePrayerHero, in: Capsule())
+                    Text(l10n.t(.maghribRolled)).font(.system(size: 9, weight: .bold)).foregroundStyle(palette.activePrayerInk)
+                        .padding(.horizontal, 6).padding(.vertical, 2).background(palette.activePrayerHero, in: Capsule())
                 }
             }
-            Text(dayName)
-                .font(.system(size: 28, weight: .heavy, design: .serif)).foregroundStyle(palette.primaryInk)
-                .minimumScaleFactor(0.75).lineLimit(1)
+            Text(dayName).font(.system(size: 28, weight: .heavy, design: .serif)).foregroundStyle(palette.primaryInk).minimumScaleFactor(0.75).lineLimit(1)
             Spacer(minLength: 4)
             HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -152,7 +158,10 @@ public struct V2TodayBentoView: View {
     private var miniQiblaGlanceCard: some View {
         let bearing = viewModel.qiblaBearingDegrees
         let label = DigitFormatter.format(String(format: "%.0f°", bearing), useArabicIndic: viewModel.useArabicIndicDigits)
-        return Button { onSelectTab(.tools) } label: {
+        return Button {
+            selectionFeedbackCount += 1
+            if let onOpenQibla { onOpenQibla() } else { onSelectTab(.tools) }
+        } label: {
             HStack(spacing: 10) {
                 Canvas { ctx, size in
                     let center = CGPoint(x: size.width / 2, y: size.height / 2)
@@ -178,31 +187,45 @@ public struct V2TodayBentoView: View {
             .background(palette.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(palette.border, lineWidth: 1))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(V2TactileCardButtonStyle(palette: palette, cornerRadius: 16))
     }
 
     private var compactSalahCheckInTile: some View {
-        HStack(spacing: 8) {
+        let latestEntry = viewModel.todaySalahEntries.filter { !$0.deleted }.max(by: { $0.loggedAt < $1.loggedAt })
+        return HStack(spacing: 6) {
             if let prompt = viewModel.activeSalahCheckIn {
-                Text(l10n.salahName(prompt.prayer)).font(.caption.weight(.bold)).foregroundStyle(palette.primaryInk)
-                Spacer(minLength: 4)
-                Button { viewModel.logSalahCheckIn(.prayed) } label: {
-                    Image(systemName: "checkmark").font(.caption.weight(.bold)).foregroundStyle(palette.activePrayerInk)
-                        .frame(width: 30, height: 28).background(palette.activePrayerHero, in: Circle())
+                Text("\(l10n.t(.didYouPray)) \(l10n.salahName(prompt.prayer))\(l10n.isArabic ? "؟" : "?")")
+                    .font(.caption2.weight(.bold)).foregroundStyle(palette.primaryInk).lineLimit(1).minimumScaleFactor(0.72)
+                Spacer(minLength: 2)
+                Button { selectionFeedbackCount += 1; viewModel.logSalahCheckIn(.prayed) } label: {
+                    Image(systemName: "checkmark").font(.caption2.weight(.bold)).foregroundStyle(palette.activePrayerInk)
+                        .frame(width: 28, height: 26).background(palette.activePrayerHero, in: Circle())
                 }.buttonStyle(.plain).accessibilityLabel(l10n.t(.prayed))
-                Button { viewModel.dismissActiveSalahCheckIn() } label: {
-                    Image(systemName: "xmark").font(.caption.weight(.bold)).foregroundStyle(palette.secondaryInk)
-                        .frame(width: 30, height: 28).background(palette.canvas, in: Circle())
+                Button { selectionFeedbackCount += 1; viewModel.dismissActiveSalahCheckIn() } label: {
+                    Image(systemName: "xmark").font(.caption2.weight(.bold)).foregroundStyle(palette.secondaryInk)
+                        .frame(width: 28, height: 26).background(palette.canvas, in: Circle())
                 }.buttonStyle(.plain).accessibilityLabel(l10n.t(.dismissCheckIn))
-            } else {
+            } else if let entry = latestEntry {
+                let statusText: String = entry.status == .prayed
+                    ? "\(l10n.t(.prayedPrefix)) \(l10n.salahName(entry.prayerName)) ✓"
+                    : "\(l10n.salahName(entry.prayerName)) · \(salahStatusLabel(entry.status))"
                 Image(systemName: "checkmark.seal.fill").font(.caption).foregroundStyle(palette.emeraldAccent)
-                Text(l10n.t(.loggedDone)).font(.caption2.weight(.semibold)).foregroundStyle(palette.secondaryInk)
-                Spacer()
+                Text(statusText).font(.caption2.weight(.semibold)).foregroundStyle(palette.primaryInk).lineLimit(1).minimumScaleFactor(0.8)
+                Spacer(minLength: 0)
+            } else {
+                Image(systemName: V2TodayViewModel.skyIcon(for: viewModel.nextPrayerName)).font(.caption2).foregroundStyle(palette.goldAccent)
+                Text("\(l10n.t(.nextPrayer)): \(l10n.prayerName(viewModel.nextPrayerName))")
+                    .font(.caption2.weight(.semibold)).foregroundStyle(palette.secondaryInk).lineLimit(1).minimumScaleFactor(0.8)
+                Spacer(minLength: 0)
             }
         }
-        .padding(.horizontal, 12).padding(.vertical, 9)
+        .padding(.horizontal, 10).padding(.vertical, 9)
         .background(palette.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(palette.border, lineWidth: 1))
+    }
+
+    private func salahStatusLabel(_ status: CoreSalahStatus) -> String {
+        switch status { case .prayed: return l10n.t(.prayed); case .late: return l10n.t(.late); case .exempt: return l10n.t(.exempt); case .missed: return l10n.t(.missed) }
     }
 
     // MARK: - Next Prayer Hero (#A7E8B5) & 3x2 Remaining Prayer Tiles (#13241C)
@@ -273,12 +296,8 @@ public struct V2TodayBentoView: View {
             }
             Spacer()
             HStack(spacing: 6) {
-                Button { viewModel.moveModuleUp(module) } label: {
-                    Image(systemName: "chevron.up").font(.caption.weight(.bold)).frame(width: 28, height: 28).background(palette.canvas, in: Circle())
-                }.disabled(idx == 0)
-                Button { viewModel.moveModuleDown(module) } label: {
-                    Image(systemName: "chevron.down").font(.caption.weight(.bold)).frame(width: 28, height: 28).background(palette.canvas, in: Circle())
-                }.disabled(idx == lastIdx)
+                Button { viewModel.moveModuleUp(module) } label: { Image(systemName: "chevron.up").font(.caption.weight(.bold)).frame(width: 28, height: 28).background(palette.canvas, in: Circle()) }.disabled(idx == 0)
+                Button { viewModel.moveModuleDown(module) } label: { Image(systemName: "chevron.down").font(.caption.weight(.bold)).frame(width: 28, height: 28).background(palette.canvas, in: Circle()) }.disabled(idx == lastIdx)
                 Button { viewModel.setModuleVisible(module, visible: !isVisible) } label: {
                     Image(systemName: isVisible ? "eye.fill" : "eye.slash.fill").font(.caption.weight(.semibold))
                         .foregroundStyle(isVisible ? palette.emeraldAccent : palette.secondaryInk).frame(width: 32, height: 28).background(palette.canvas, in: Capsule())
@@ -304,7 +323,7 @@ public struct V2TodayBentoView: View {
     private var continueReadingWirdCard: some View {
         let page = viewModel.readingProgress?.page ?? 1
         let line = viewModel.readingProgress?.lineNumber ?? 1
-        return Button { onSelectTab(.mushaf) } label: {
+        return Button { selectionFeedbackCount += 1; onSelectTab(.mushaf) } label: {
             HStack(spacing: 14) {
                 Image(systemName: "book.closed.fill").font(.title3).foregroundStyle(palette.goldAccent)
                     .frame(width: 44, height: 44).background(palette.canvas, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -319,7 +338,7 @@ public struct V2TodayBentoView: View {
             .padding(16).frame(maxWidth: .infinity, alignment: .leading)
             .background(palette.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(palette.border))
-        }.buttonStyle(.plain)
+        }.buttonStyle(V2TactileCardButtonStyle(palette: palette, cornerRadius: 18))
     }
 
     private func salahCheckInCard(prompt: V2SalahCheckInPrompt) -> some View {
@@ -344,7 +363,7 @@ public struct V2TodayBentoView: View {
     }
 
     private func salahStatusChip(_ label: String, status: CoreSalahStatus, highlight: Bool) -> some View {
-        Button { viewModel.logSalahCheckIn(status) } label: {
+        Button { selectionFeedbackCount += 1; viewModel.logSalahCheckIn(status) } label: {
             Text(label).font(.caption.weight(.semibold))
                 .foregroundStyle(highlight ? palette.activePrayerInk : palette.primaryInk)
                 .frame(maxWidth: .infinity).padding(.vertical, 8)
@@ -355,7 +374,7 @@ public struct V2TodayBentoView: View {
     private var dailyInspirationCard: some View {
         let item = viewModel.currentInspirationItem
         let sharePayload = "\(item.textAr)\n\n\(item.textEn)\n— \(item.source)"
-        return VStack(alignment: .leading, spacing: 10) {
+        return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
                 Picker("", selection: $viewModel.selectedInspirationTab) {
                     Text(l10n.t(.dailyAyah)).tag(V2InspirationTab.ayah)
@@ -368,11 +387,13 @@ public struct V2TodayBentoView: View {
                 }.accessibilityLabel(l10n.t(.share))
             }
             Text(item.textAr).font(.title3.weight(.semibold)).foregroundStyle(palette.primaryInk)
-                .frame(maxWidth: .infinity, alignment: .trailing).multilineTextAlignment(.trailing)
-            if !l10n.isArabic { Text(item.textEn).font(.footnote).foregroundStyle(palette.secondaryInk) }
+                .lineSpacing(8).multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading).environment(\.layoutDirection, .rightToLeft).padding(.vertical, 4)
+            if !l10n.isArabic { Text(item.textEn).font(.footnote).foregroundStyle(palette.secondaryInk).lineSpacing(4) }
             Text(item.source).font(.caption2.weight(.semibold)).foregroundStyle(palette.goldAccent)
+                .frame(maxWidth: .infinity, alignment: .leading).environment(\.layoutDirection, .rightToLeft)
         }
-        .padding(16).frame(maxWidth: .infinity, alignment: .leading)
+        .padding(18).frame(maxWidth: .infinity, alignment: .leading)
         .background(palette.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(palette.border))
     }
@@ -401,13 +422,13 @@ public struct V2TodayBentoView: View {
     private var quickActionsTiles: some View {
         HStack(spacing: 10) {
             quickTile(title: l10n.t(.quickAthkar), icon: "hands.sparkles.fill") { onSelectTab(.athkar) }
-            quickTile(title: l10n.t(.quickQibla), icon: "safari.fill") { onSelectTab(.tools) }
-            quickTile(title: l10n.t(.quickTasbih), icon: "circle.dotted.circle") { onSelectTab(.athkar) }
+            quickTile(title: l10n.t(.quickQibla), icon: "safari.fill") { if let onOpenQibla { onOpenQibla() } else { onSelectTab(.tools) } }
+            quickTile(title: l10n.t(.quickTasbih), icon: "circle.dotted.circle") { if let onOpenTasbih { onOpenTasbih() } else { onSelectTab(.athkar) } }
         }
     }
 
     private func quickTile(title: String, icon: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        Button { selectionFeedbackCount += 1; action() } label: {
             VStack(spacing: 6) {
                 Image(systemName: icon).font(.title3).foregroundStyle(palette.goldAccent)
                 Text(title).font(.caption.weight(.semibold)).foregroundStyle(palette.primaryInk)
@@ -415,6 +436,6 @@ public struct V2TodayBentoView: View {
             .frame(maxWidth: .infinity).padding(.vertical, 14)
             .background(palette.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(palette.border))
-        }.buttonStyle(.plain)
+        }.buttonStyle(V2TactileCardButtonStyle(palette: palette, cornerRadius: 16))
     }
 }

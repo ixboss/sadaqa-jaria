@@ -26,6 +26,8 @@ public struct V2MushafHubView: View {
 
     @State private var segment: V2MushafHubSegment = .mushaf
     @State private var surahQuery: String = ""
+    @State private var showKhatmahSheet: Bool = false
+    @State private var khatmahPlan: V2KhatmahPlan
 
     @MainActor
     public init(
@@ -44,6 +46,7 @@ public struct V2MushafHubView: View {
         self.palette = palette
         self.useArabicIndicDigits = useArabicIndicDigits
         self.onOpenPage = onOpenPage
+        _khatmahPlan = State(initialValue: V2KhatmahStorage.load(defaults: defaults, core: core))
     }
 
     private var filteredSurahs: [V2SurahMeta] {
@@ -75,6 +78,25 @@ public struct V2MushafHubView: View {
             }
         }
         .background(palette.canvas.ignoresSafeArea())
+        .onAppear {
+            khatmahPlan = V2KhatmahStorage.load(defaults: defaults, core: core)
+        }
+        .sheet(isPresented: $showKhatmahSheet) {
+            NavigationStack {
+                V2KhatmahPlannerView(
+                    core: core, defaults: defaults, l10n: l10n,
+                    palette: palette, useArabicIndicDigits: useArabicIndicDigits
+                ) {
+                    khatmahPlan = V2KhatmahStorage.load(defaults: defaults, core: core)
+                }
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button(l10n.t(.done)) { showKhatmahSheet = false }.foregroundStyle(palette.goldAccent)
+                    }
+                }
+            }
+            .environment(\.layoutDirection, l10n.layoutDirection)
+        }
     }
 
     // MARK: - 1. المصحف (114-Surah List + Trailing 1-30 Juz Quick-Scrubber Rail)
@@ -178,7 +200,7 @@ public struct V2MushafHubView: View {
     private var myReadsBody: some View {
         let currentSurah = V2MushafCatalog.surah(forPage: viewModel.currentPage)
         let currentJuz = V2MushafCatalog.juz(forPage: viewModel.currentPage)
-        let khatmah = V2KhatmahStorage.load(defaults: defaults, core: core)
+        let khatmah = khatmahPlan
 
         return ScrollView {
             VStack(spacing: 14) {
@@ -206,36 +228,50 @@ public struct V2MushafHubView: View {
                 }
                 .buttonStyle(.plain)
 
-                // Active Khatmah Progress Card
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Label(l10n.isArabic ? "ختمة القرآن" : "Active Khatmah", systemImage: "chart.bar.fill")
-                            .font(.subheadline.weight(.bold))
-                            .foregroundStyle(palette.goldAccent)
-                        Spacer()
-                        Text(DigitFormatter.format("\(khatmah.dailyPagesRoundedUp) \(l10n.t(.pageLabel))/\(l10n.t(.daysRemaining))", useArabicIndic: useArabicIndicDigits))
-                            .font(.caption.weight(.bold))
-                            .foregroundStyle(palette.emeraldAccent)
-                            .atharMonospacedDigits()
-                    }
-                    GeometryReader { geo in
-                        ZStack(alignment: .leading) {
-                            Capsule().fill(palette.canvas).frame(height: 8)
-                            Capsule().fill(palette.emeraldAccent).frame(width: max(12, geo.size.width * khatmah.progressFraction), height: 8)
+                // Active Khatmah Progress Card (opens interactive Khatmah configurator sheet)
+                Button { showKhatmahSheet = true } label: {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Label(l10n.isArabic ? "ختمة القرآن" : "Active Khatmah", systemImage: "chart.bar.fill")
+                                .font(.subheadline.weight(.bold))
+                                .foregroundStyle(palette.goldAccent)
+                            Spacer()
+                            Text(DigitFormatter.format("\(khatmah.dailyPagesRoundedUp) \(l10n.t(.pageLabel))/\(l10n.t(.daysRemaining))", useArabicIndic: useArabicIndicDigits))
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(palette.emeraldAccent)
+                                .atharMonospacedDigits()
+                            Image(systemName: l10n.isArabic ? "chevron.left" : "chevron.right")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(palette.secondaryInk)
                         }
+                        GeometryReader { geo in
+                            ZStack(alignment: .leading) {
+                                Capsule().fill(palette.canvas).frame(height: 8)
+                                Capsule().fill(palette.emeraldAccent).frame(width: max(12, geo.size.width * khatmah.progressFraction), height: 8)
+                            }
+                        }
+                        .frame(height: 8)
+                        HStack {
+                            Text(DigitFormatter.format(
+                                l10n.isArabic ? "\(khatmah.completedPages) من 604 صفحة" : "\(khatmah.completedPages) of 604 pages",
+                                useArabicIndic: useArabicIndicDigits
+                            ))
+                            Spacer()
+                            Text(DigitFormatter.format(
+                                l10n.isArabic ? "الهدف: \(khatmah.targetDays) يوم" : "Target: \(khatmah.targetDays)d",
+                                useArabicIndic: useArabicIndicDigits
+                            ))
+                            .foregroundStyle(palette.goldAccent)
+                        }
+                        .font(.caption)
+                        .foregroundStyle(palette.secondaryInk)
+                        .atharMonospacedDigits()
                     }
-                    .frame(height: 8)
-                    Text(DigitFormatter.format(
-                        l10n.isArabic ? "\(khatmah.completedPages) من 604 صفحة" : "\(khatmah.completedPages) of 604 pages",
-                        useArabicIndic: useArabicIndicDigits
-                    ))
-                    .font(.caption)
-                    .foregroundStyle(palette.secondaryInk)
-                    .atharMonospacedDigits()
+                    .padding(16)
+                    .background(palette.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(palette.border, lineWidth: 1))
                 }
-                .padding(16)
-                .background(palette.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(palette.border, lineWidth: 1))
+                .buttonStyle(V2TactileCardButtonStyle(palette: palette, cornerRadius: 18))
 
                 // Recent Bookmarks
                 VStack(alignment: .leading, spacing: 10) {

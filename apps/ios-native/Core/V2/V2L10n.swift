@@ -35,7 +35,7 @@ public enum V2StringKey: String, CaseIterable, Sendable {
     case visibleOnToday, hiddenLabel
     case nextPrayer, remainingLabel, prayerTimesTitle, midnight
     case qiblaLabel, qiblaTapHint
-    case didYouPray, prayed, late, exempt, missed, dismissCheckIn, loggedDone
+    case didYouPray, prayed, prayedPrefix, late, exempt, missed, dismissCheckIn, loggedDone
     case dailyAyah, dailyHadith, dailyDua
     case ramadanCountdown, ramadanMubarak, monthsRemaining, daysRemaining
     case continueReadingWird, pageLabel, lineLabel, pagesPerDay
@@ -52,10 +52,21 @@ public enum V2StringKey: String, CaseIterable, Sendable {
 
     // Search & Favorites
     case offlineFtsTitle, offlineFtsSubtitle, searchPrompt, quickSearches
-    case noMatchesPrefix, quranAyahs, athkarSection, countLabel, surahLabel
+    case noMatchesPrefix, surahsSection, quranAyahs, athkarSection, countLabel, surahLabel
     case favoritesAyahs, favoritesAthkar
     case emptyAyahsTitle, emptyAyahsSubtitle
     case emptyAthkarTitle, emptyAthkarSubtitle
+
+    // Tools Hub & Qibla
+    case toolQiblaTitle, toolQiblaSubtitle
+    case toolHijriTitle, toolHijriSubtitle
+    case toolZakatTitle, toolZakatSubtitle
+    case toolKhatmahTitle, toolKhatmahSubtitle
+    case toolReliabilityTitle, toolReliabilitySubtitle
+    case toolBackupTitle, toolBackupSubtitle
+    case toolSourcesTitle, toolSourcesSubtitle
+    case qiblaOffline, qiblaLocked, qiblaAligned, qiblaRotateHint
+    case qiblaBearing, qiblaDistance, qiblaKmUnit, qiblaUnavailable
 }
 
 @MainActor
@@ -253,6 +264,7 @@ public final class V2L10n: ObservableObject {
         case .qiblaTapHint: return ar ? "اضغط للبوصلة" : "Tap for compass"
         case .didYouPray: return ar ? "هل صليت" : "Did you pray"
         case .prayed: return ar ? "صليت" : "Prayed"
+        case .prayedPrefix: return ar ? "صليت" : "Prayed"
         case .late: return ar ? "متأخراً" : "Late"
         case .exempt: return ar ? "عذر" : "Exempt"
         case .missed: return ar ? "فاتتني" : "Missed"
@@ -302,6 +314,7 @@ public final class V2L10n: ObservableObject {
         case .searchPrompt: return ar ? "ابحث في القرآن والأذكار" : "Search Quran & Athkar"
         case .quickSearches: return ar ? "اقتراحات سريعة" : "Quick Searches"
         case .noMatchesPrefix: return ar ? "لا توجد نتائج لـ" : "No matches for"
+        case .surahsSection: return ar ? "السور" : "Surahs"
         case .quranAyahs: return ar ? "آيات القرآن" : "Quran Ayahs"
         case .athkarSection: return ar ? "الأذكار" : "Athkar"
         case .countLabel: return ar ? "التكرار" : "Count"
@@ -312,6 +325,29 @@ public final class V2L10n: ObservableObject {
         case .emptyAyahsSubtitle: return ar ? "احفظ أي صفحة أو آية من المصحف لتصل إليها بسرعة من هنا." : "Bookmark any page or ayah in the Mushaf to revisit it quickly here."
         case .emptyAthkarTitle: return ar ? "لا توجد أذكار مفضلة بعد" : "No Favorite Athkar Yet"
         case .emptyAthkarSubtitle: return ar ? "اضغط على أيقونة القلب بجانب أي ذكر لحفظه في مفضلتك." : "Tap the heart icon on any dhikr to keep it in your favorites."
+
+        case .toolQiblaTitle: return ar ? "بوصلة القبلة" : "Offline Qibla Compass"
+        case .toolQiblaSubtitle: return ar ? "اتجاه الكعبة والمسافة" : "Kaaba bearing & distance"
+        case .toolHijriTitle: return ar ? "التقويم الهجري" : "Hijri Calendar"
+        case .toolHijriSubtitle: return ar ? "تعديل الرؤية ±٢ يوم وتبديل اليوم عند المغرب" : "±2 day moon-sighting offset & Maghrib rollover"
+        case .toolZakatTitle: return ar ? "حاسبة الزكاة" : "Zakat Calculator"
+        case .toolZakatSubtitle: return ar ? "نصاب ٨٥غ ذهب / ٥٩٥غ فضة وزكاة ٢.٥٪" : "85g Gold / 595g Silver nisab & 2.5% calculation"
+        case .toolKhatmahTitle: return ar ? "خطة الختمة" : "Khatmah Planner"
+        case .toolKhatmahSubtitle: return ar ? "خطة ٦٠٤ صفحات يومية ولكل صلاة متزامنة مع الورد" : "604-page daily & per-prayer plan synced with Wird"
+        case .toolReliabilityTitle: return ar ? "مركز موثوقية الأذان" : "Adhan Reliability Center"
+        case .toolReliabilitySubtitle: return ar ? "جدول ٥٨ تنبيهاً، تنبيهات حساسة للوقت ومنبه الفجر" : "58-slot queue, Time Sensitive & Fajr AlarmKit"
+        case .toolBackupTitle: return ar ? "النسخ الاحتياطي" : ".sadaqa v1 Backup"
+        case .toolBackupSubtitle: return ar ? "تصدير واستعادة آمنة للبيانات بتحقق SHA-256" : "Data-only SHA-256 export & transactional restore"
+        case .toolSourcesTitle: return ar ? "المصادر والتراخيص" : "Sources & Licenses"
+        case .toolSourcesSubtitle: return ar ? "مصحف المدينة، التفسير الميسر، تنزيل، حصن المسلم" : "KFGQPC QPC1, Al-Muyassar, Tanzil, Hisnul Muslim"
+        case .qiblaOffline: return ar ? "دون إنترنت" : "OFFLINE"
+        case .qiblaLocked: return ar ? "متطابق مع القبلة" : "LOCKED"
+        case .qiblaAligned: return ar ? "متطابق مع القبلة" : "Aligned with the Kaaba"
+        case .qiblaRotateHint: return ar ? "وجّه الجهاز نحو السهم الذهبي" : "Rotate device toward the gold arrow"
+        case .qiblaBearing: return ar ? "الزاوية" : "Bearing"
+        case .qiblaDistance: return ar ? "المسافة" : "Distance"
+        case .qiblaKmUnit: return ar ? "كم" : "km"
+        case .qiblaUnavailable: return ar ? "تعذّر حساب اتجاه القبلة للموقع الحالي." : "Unable to compute Qibla bearing for current location."
         }
     }
 }

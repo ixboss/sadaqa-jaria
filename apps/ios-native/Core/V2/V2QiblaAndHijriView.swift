@@ -53,6 +53,7 @@ public final class V2CoreLocationHeadingProvider: NSObject, V2HeadingProviding, 
 public struct V2QiblaCompassView: View {
     private let core: any CoreAPI
     private let city: V2OfflineCity
+    @ObservedObject private var l10n: V2L10n
     private let palette: AtharTheme.Palette
     private let useArabicIndicDigits: Bool
     private let headingProvider: any V2HeadingProviding
@@ -64,12 +65,14 @@ public struct V2QiblaCompassView: View {
     public init(
         core: any CoreAPI,
         city: V2OfflineCity,
+        l10n: V2L10n? = nil,
         palette: AtharTheme.Palette,
         useArabicIndicDigits: Bool,
         headingProvider: (any V2HeadingProviding)? = nil
     ) {
         self.core = core
         self.city = city
+        self.l10n = l10n ?? V2L10n()
         self.palette = palette
         self.useArabicIndicDigits = useArabicIndicDigits
         self.headingProvider = headingProvider ?? V2CoreLocationHeadingProvider()
@@ -92,14 +95,14 @@ public struct V2QiblaCompassView: View {
                     compassDial(alignment: alignment)
                     metricsStrip(alignment: alignment)
                 } else {
-                    Text("Unable to compute Qibla bearing for current location.")
+                    Text(l10n.t(.qiblaUnavailable))
                         .foregroundStyle(palette.secondaryInk)
                 }
             }
             .padding(16)
         }
         .background(palette.canvas.ignoresSafeArea())
-        .navigationTitle("Qibla • القبلة")
+        .navigationTitle(l10n.t(.toolQiblaTitle))
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
             headingProvider.onHeadingUpdate = { newHeading in
@@ -121,15 +124,15 @@ public struct V2QiblaCompassView: View {
     private func statusHeader(alignment: V2QiblaAlignment) -> some View {
         HStack {
             VStack(alignment: .leading, spacing: 3) {
-                Text(city.nameEn)
+                Text(l10n.cityName(city))
                     .font(.headline.weight(.bold))
                     .foregroundStyle(palette.primaryInk)
-                Text(alignment.isAligned ? "Aligned with the Kaaba" : "Rotate device toward the gold arrow")
+                Text(alignment.isAligned ? l10n.t(.qiblaAligned) : l10n.t(.qiblaRotateHint))
                     .font(.caption)
                     .foregroundStyle(alignment.isAligned ? palette.emeraldAccent : palette.secondaryInk)
             }
             Spacer()
-            Text(alignment.isAligned ? "LOCKED" : "OFFLINE")
+            Text(alignment.isAligned ? l10n.t(.qiblaLocked) : l10n.t(.qiblaOffline))
                 .font(.caption2.weight(.bold))
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5)
@@ -145,7 +148,10 @@ public struct V2QiblaCompassView: View {
     }
 
     private func compassDial(alignment: V2QiblaAlignment) -> some View {
-        ZStack {
+        let cardinals: [(String, Double, Bool)] = l10n.isArabic
+            ? [("ش", 0, true), ("ق", 90, false), ("ج", 180, false), ("غ", 270, false)]
+            : [("N", 0, true), ("E", 90, false), ("S", 180, false), ("W", 270, false)]
+        return ZStack {
             Circle()
                 .fill(palette.surface)
                 .frame(width: 240, height: 240)
@@ -154,11 +160,10 @@ public struct V2QiblaCompassView: View {
                         .strokeBorder(alignment.isAligned ? palette.emeraldAccent : palette.border, lineWidth: alignment.isAligned ? 3 : 1.5)
                 )
 
-            ForEach(["N", "E", "S", "W"], id: \.self) { label in
-                let angle: Double = label == "N" ? 0 : (label == "E" ? 90 : (label == "S" ? 180 : 270))
+            ForEach(cardinals, id: \.0) { label, angle, isNorth in
                 Text(label)
                     .font(.caption.weight(.bold))
-                    .foregroundStyle(label == "N" ? palette.goldAccent : palette.secondaryInk)
+                    .foregroundStyle(isNorth ? palette.goldAccent : palette.secondaryInk)
                     .offset(y: -96)
                     .rotationEffect(.degrees(angle - alignment.headingDegrees))
             }
@@ -167,7 +172,7 @@ public struct V2QiblaCompassView: View {
                 Image(systemName: "location.north.fill")
                     .font(.system(size: 46, weight: .bold))
                     .foregroundStyle(alignment.isAligned ? palette.emeraldAccent : palette.goldAccent)
-                Text("الكعبة")
+                Text(l10n.isArabic ? "الكعبة" : "Kaaba")
                     .font(.caption2.weight(.bold))
                     .foregroundStyle(palette.primaryInk)
             }
@@ -179,12 +184,12 @@ public struct V2QiblaCompassView: View {
     private func metricsStrip(alignment: V2QiblaAlignment) -> some View {
         HStack(spacing: 12) {
             metricBox(
-                title: "Bearing",
+                title: l10n.t(.qiblaBearing),
                 value: DigitFormatter.format(String(format: "%.1f°", alignment.bearingDegrees), useArabicIndic: useArabicIndicDigits)
             )
             metricBox(
-                title: "Distance",
-                value: DigitFormatter.format(String(format: "%.0f km", alignment.distanceKm), useArabicIndic: useArabicIndicDigits)
+                title: l10n.t(.qiblaDistance),
+                value: DigitFormatter.format(String(format: "%.0f %@", alignment.distanceKm, l10n.t(.qiblaKmUnit)), useArabicIndic: useArabicIndicDigits)
             )
         }
     }
@@ -217,6 +222,7 @@ public struct V2QiblaCompassView: View {
 public struct V2HijriCalendarView: View {
     private let core: any CoreAPI
     private let defaults: UserDefaults
+    @ObservedObject private var l10n: V2L10n
     private let maghribTimestampMs: Int64?
     private let timeZone: TimeZone
     private let palette: AtharTheme.Palette
@@ -225,9 +231,11 @@ public struct V2HijriCalendarView: View {
     @State private var offsetDays: Int
     @State private var rolloverAtMaghrib: Bool
 
+    @MainActor
     public init(
         core: any CoreAPI,
         defaults: UserDefaults = .standard,
+        l10n: V2L10n? = nil,
         maghribTimestampMs: Int64?,
         timeZone: TimeZone = .current,
         palette: AtharTheme.Palette,
@@ -235,6 +243,7 @@ public struct V2HijriCalendarView: View {
     ) {
         self.core = core
         self.defaults = defaults
+        self.l10n = l10n ?? V2L10n()
         self.maghribTimestampMs = maghribTimestampMs
         self.timeZone = timeZone
         self.palette = palette
@@ -262,11 +271,13 @@ public struct V2HijriCalendarView: View {
             VStack(spacing: 16) {
                 if let res = resolution {
                     VStack(spacing: 8) {
-                        Text(DigitFormatter.format("\(res.hijri.day) \(res.hijri.monthNameAr) \(res.hijri.year) هـ", useArabicIndic: useArabicIndicDigits))
+                        Text(DigitFormatter.format("\(res.hijri.day) \(l10n.hijriMonthName(month: res.hijri.month, fallbackAr: res.hijri.monthNameAr)) \(res.hijri.year)\(l10n.isArabic ? " هـ" : " AH")", useArabicIndic: useArabicIndicDigits))
                             .font(.title2.weight(.bold))
                             .atharMonospacedDigits()
                             .foregroundStyle(palette.activePrayerInk)
-                        Text(res.isAfterMaghribRollover ? "After Maghrib • Next Hijri Night Active" : "Daytime Hijri Date")
+                        Text(res.isAfterMaghribRollover
+                             ? (l10n.isArabic ? "بعد المغرب · بدأت الليلة الهجرية الجديدة" : "After Maghrib • Next Hijri Night Active")
+                             : (l10n.isArabic ? "التاريخ الهجري النهاري" : "Daytime Hijri Date"))
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(palette.activePrayerInk.opacity(0.8))
                     }
@@ -278,10 +289,10 @@ public struct V2HijriCalendarView: View {
                 VStack(spacing: 14) {
                     Stepper(value: $offsetDays, in: -2...2) {
                         HStack {
-                            Text("Moon-Sighting Offset")
+                            Text(l10n.isArabic ? "تعديل رؤية الهلال" : "Moon-Sighting Offset")
                                 .foregroundStyle(palette.primaryInk)
                             Spacer()
-                            Text(DigitFormatter.format("\(offsetDays >= 0 ? "+" : "")\(offsetDays)d", useArabicIndic: useArabicIndicDigits))
+                            Text(DigitFormatter.format("\(offsetDays >= 0 ? "+" : "")\(offsetDays)\(l10n.isArabic ? " يوم" : "d")", useArabicIndic: useArabicIndicDigits))
                                 .font(.subheadline.weight(.bold))
                                 .atharMonospacedDigits()
                                 .foregroundStyle(palette.goldAccent)
@@ -295,9 +306,9 @@ public struct V2HijriCalendarView: View {
 
                     Toggle(isOn: $rolloverAtMaghrib) {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("Maghrib Rollover")
+                            Text(l10n.isArabic ? "تبديل اليوم عند المغرب" : "Maghrib Rollover")
                                 .foregroundStyle(palette.primaryInk)
-                            Text("Advance the Hijri date at local Maghrib sunset")
+                            Text(l10n.isArabic ? "تقديم التاريخ الهجري عند غروب الشمس" : "Advance the Hijri date at local Maghrib sunset")
                                 .font(.caption)
                                 .foregroundStyle(palette.secondaryInk)
                         }
@@ -314,7 +325,7 @@ public struct V2HijriCalendarView: View {
             .padding(16)
         }
         .background(palette.canvas.ignoresSafeArea())
-        .navigationTitle("Hijri Calendar • التقويم الهجري")
+        .navigationTitle(l10n.t(.toolHijriTitle))
         .navigationBarTitleDisplayMode(.inline)
     }
 }

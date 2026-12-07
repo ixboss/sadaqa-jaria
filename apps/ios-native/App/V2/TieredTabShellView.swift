@@ -71,6 +71,8 @@ public struct TieredTabShellView: View {
     @State private var showFavoritesSheet: Bool = false
     @State private var showReliabilitySheet: Bool = false
     @State private var showSettingsSheet: Bool = false
+    @State private var showQiblaSheet: Bool = false
+    @State private var showTasbihSheet: Bool = false
     @State private var showLegacySearchSheet: Bool = false
     @State private var showFullScreenMushaf: Bool = false
     @State private var showOnboardingCover: Bool
@@ -122,6 +124,31 @@ public struct TieredTabShellView: View {
                 showReliabilitySheet = true
             }
         }
+        .sheet(isPresented: $showQiblaSheet) {
+            NavigationStack {
+                V2QiblaCompassView(
+                    core: core, city: todayViewModel.city, l10n: l10n,
+                    palette: palette, useArabicIndicDigits: todayViewModel.useArabicIndicDigits
+                )
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button(l10n.t(.done)) { showQiblaSheet = false }.foregroundStyle(palette.goldAccent)
+                    }
+                }
+            }
+            .environment(\.layoutDirection, l10n.layoutDirection)
+        }
+        .sheet(isPresented: $showTasbihSheet) {
+            NavigationStack {
+                V2HapticTasbihView(store: tasbihStore, palette: palette, useArabicIndicDigits: todayViewModel.useArabicIndicDigits)
+                    .toolbar {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button(l10n.t(.done)) { showTasbihSheet = false }.foregroundStyle(palette.goldAccent)
+                        }
+                    }
+            }
+            .environment(\.layoutDirection, l10n.layoutDirection)
+        }
         .preferredColorScheme(themePreference.preferredColorScheme)
         .fullScreenCover(isPresented: $showFullScreenMushaf) {
             V2MushafPagerView(
@@ -144,9 +171,7 @@ public struct TieredTabShellView: View {
     private var ios26NativeTabShell: some View {
         TabView(selection: $selectedTab) {
             Tab(AtharShellTab.today.localizedTitle(l10n), systemImage: AtharShellTab.today.systemImage, value: AtharShellTab.today) {
-                tabNavigationContainer(title: AtharShellTab.today.localizedTitle(l10n)) {
-                    V2TodayBentoView(viewModel: todayViewModel, l10n: l10n, palette: palette) { selectedTab = $0 }
-                }
+                tabNavigationContainer(title: AtharShellTab.today.localizedTitle(l10n)) { todayBentoContent }
             }
             Tab(AtharShellTab.mushaf.localizedTitle(l10n), systemImage: AtharShellTab.mushaf.systemImage, value: AtharShellTab.mushaf) {
                 tabNavigationContainer(title: AtharShellTab.mushaf.localizedTitle(l10n)) {
@@ -176,9 +201,7 @@ public struct TieredTabShellView: View {
             Group {
                 switch selectedTab {
                 case .today:
-                    tabNavigationContainer(title: AtharShellTab.today.localizedTitle(l10n)) {
-                        V2TodayBentoView(viewModel: todayViewModel, l10n: l10n, palette: palette) { selectedTab = $0 }
-                    }
+                    tabNavigationContainer(title: AtharShellTab.today.localizedTitle(l10n)) { todayBentoContent }
                 case .mushaf:
                     tabNavigationContainer(title: AtharShellTab.mushaf.localizedTitle(l10n)) {
                         mushafHubContent
@@ -216,6 +239,15 @@ public struct TieredTabShellView: View {
         }
     }
 
+    private var todayBentoContent: some View {
+        V2TodayBentoView(
+            viewModel: todayViewModel, l10n: l10n, palette: palette,
+            onSelectTab: { selectedTab = $0 },
+            onOpenQibla: { showQiblaSheet = true },
+            onOpenTasbih: { showTasbihSheet = true }
+        )
+    }
+
     private var mushafHubContent: some View {
         V2MushafHubView(
             core: core, viewModel: mushafViewModel, l10n: l10n, defaults: defaults,
@@ -228,7 +260,7 @@ public struct TieredTabShellView: View {
 
     private var toolsTabContent: some View {
         V2ToolsHubView(
-            core: core, todayViewModel: todayViewModel, defaults: defaults, palette: palette,
+            core: core, todayViewModel: todayViewModel, l10n: l10n, defaults: defaults, palette: palette,
             useArabicIndicDigits: todayViewModel.useArabicIndicDigits,
             onOpenReliability: { showReliabilitySheet = true }
         )

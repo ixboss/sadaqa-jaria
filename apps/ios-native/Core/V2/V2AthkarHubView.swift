@@ -186,6 +186,17 @@ public struct V2AthkarHubView: View {
         }
     }
 
+    private func dailySubtitle(for kind: V2AthkarCollectionKind) -> String {
+        guard isArabic else { return kind.subtitleEn }
+        switch kind {
+        case .morning: return "من الفجر حتى الظهر"
+        case .evening: return "من العصر حتى المغرب"
+        case .sleep: return "تحصين قبل النوم"
+        case .afterPrayer: return "أذكار دبر الصلوات"
+        case .ruqyah: return "التحصين بالقرآن والسنة"
+        }
+    }
+
     private func dailyHeroCard(for kind: V2AthkarCollectionKind) -> some View {
         let isHighlighted = kind == recommendedKind
         let progress = viewModel.collectionProgress(for: kind)
@@ -220,7 +231,7 @@ public struct V2AthkarHubView: View {
                         .font(.subheadline.weight(.bold))
                         .foregroundStyle(isHighlighted ? palette.activePrayerInk : palette.primaryInk)
                         .lineLimit(1)
-                    Text(isArabic ? kind.titleEn : kind.subtitleEn)
+                    Text(dailySubtitle(for: kind))
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(isHighlighted ? palette.activePrayerInk.opacity(0.82) : palette.secondaryInk)
                         .lineLimit(1)
@@ -405,7 +416,9 @@ public struct V2AthkarHubView: View {
                     Text(isArabic ? group.nameAr : group.nameEn)
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(palette.primaryInk)
-                    Text(isArabic ? group.nameEn : group.nameAr)
+                    Text(isArabic
+                         ? "\(viewModel.formattedNumber(group.items.count, useArabicIndic: useArabicIndicDigits)) ذكر · حصن المسلم"
+                         : "\(viewModel.formattedNumber(group.items.count, useArabicIndic: useArabicIndicDigits)) supplications")
                         .font(.caption)
                         .foregroundStyle(palette.secondaryInk)
                 }
