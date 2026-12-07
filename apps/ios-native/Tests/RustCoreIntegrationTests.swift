@@ -151,6 +151,32 @@ final class RustCoreIntegrationTests: XCTestCase {
         XCTAssertEqual(decoded.prayers.count, 2)
     }
 
+    func testLiveMushafPagesTafsirAthkarGroupsAndUnifiedFts() throws {
+        let dbPath = V2StoragePaths.contentDatabaseURL()?.path ?? contentDbURL.path
+        let core = try RustCoreAPI(contentDbPath: dbPath, userDbPath: userDbURL.path)
+
+        let page1 = try core.getMushafPage(page: 1)
+        let page18 = try core.getMushafPage(page: 18)
+        XCTAssertEqual(page1.pageNumber, 1)
+        XCTAssertEqual(page18.pageNumber, 18)
+        XCTAssertFalse(page1.ayahs.isEmpty)
+        XCTAssertFalse(page18.ayahs.isEmpty)
+        XCTAssertNotEqual(page1.ayahs.first?.ayahNumber, page18.ayahs.first?.ayahNumber)
+        XCTAssertNotEqual(page1.ayahs.first?.textQpcHafs, page18.ayahs.first?.textQpcHafs)
+
+        let tafsir = try core.getAyahTafsir(surah: 2, ayah: 255)
+        XCTAssertFalse(tafsir.tafsirMuyassarAr.isEmpty)
+        XCTAssertFalse(tafsir.translationEn.isEmpty)
+
+        let groups = try core.listAthkarGroups()
+        XCTAssertEqual(groups.count, 7)
+        let morning = try core.listAthkarByCategory(categoryKey: "morning")
+        XCTAssertFalse(morning.isEmpty)
+
+        let hits = try core.searchContentFts(query: "الحمد", limit: 10)
+        XCTAssertFalse(hits.isEmpty)
+    }
+
     private static func createMinimalContentDb(at path: String) throws {
         var db: OpaquePointer?
         guard sqlite3_open(path, &db) == SQLITE_OK, let handle = db else {
@@ -160,16 +186,31 @@ final class RustCoreIntegrationTests: XCTestCase {
 
         let sql = """
         CREATE TABLE surahs (number INTEGER PRIMARY KEY, name_ar TEXT NOT NULL, name_en TEXT NOT NULL, name_translit TEXT NOT NULL, revelation_type TEXT NOT NULL, ayah_count INTEGER NOT NULL, start_page INTEGER NOT NULL, bismillah_rendered INTEGER NOT NULL DEFAULT 1, order_of_revelation INTEGER);
-        CREATE TABLE mushaf_pages (page_number INTEGER PRIMARY KEY, line_count INTEGER NOT NULL DEFAULT 15);
+        CREATE TABLE mushaf_pages (page_number INTEGER PRIMARY KEY, line_count INTEGER NOT NULL DEFAULT 15, juz_start INTEGER, hizb_start INTEGER, surah_start INTEGER, ayah_start INTEGER, plate_note TEXT);
+        CREATE TABLE mushaf_lines (page_number INTEGER NOT NULL, line_number INTEGER NOT NULL, kind TEXT NOT NULL, ayah_number INTEGER, surah INTEGER, text_ar TEXT, glyphs_qpc TEXT, PRIMARY KEY (page_number, line_number));
+        CREATE TABLE mushaf_words (word_id INTEGER PRIMARY KEY, surah INTEGER NOT NULL, ayah_number INTEGER NOT NULL, word_seq INTEGER NOT NULL, page_number INTEGER NOT NULL, line_number INTEGER NOT NULL, line_position INTEGER NOT NULL, text_uthmani TEXT NOT NULL, glyphs_qpc TEXT NOT NULL);
         CREATE TABLE ayahs (ayah_number INTEGER PRIMARY KEY, surah INTEGER NOT NULL, number_in_surah INTEGER NOT NULL, page INTEGER NOT NULL, juz INTEGER NOT NULL, hizb_quarter INTEGER NOT NULL, text_uthmani TEXT NOT NULL, text_imlaei TEXT NOT NULL, sajdah TEXT DEFAULT 'none');
-        CREATE TABLE athkar_items (item_id TEXT PRIMARY KEY, category_id TEXT NOT NULL, sort_order INTEGER NOT NULL, text_ar TEXT NOT NULL, count_target INTEGER NOT NULL DEFAULT 1);
+        CREATE TABLE tafsir_books (book_id TEXT PRIMARY KEY, name_ar TEXT NOT NULL, name_en TEXT NOT NULL, author TEXT NOT NULL, bundled INTEGER NOT NULL DEFAULT 1, version TEXT NOT NULL DEFAULT '1');
+        CREATE TABLE tafsirs (book_id TEXT NOT NULL, ayah_number INTEGER NOT NULL, body TEXT NOT NULL, PRIMARY KEY (book_id, ayah_number));
+        CREATE TABLE translation_books (book_id TEXT PRIMARY KEY, name_ar TEXT NOT NULL, name_en TEXT NOT NULL, language TEXT NOT NULL, bundled INTEGER NOT NULL DEFAULT 1, version TEXT NOT NULL DEFAULT '1');
+        CREATE TABLE translations (book_id TEXT NOT NULL, ayah_number INTEGER NOT NULL, body TEXT NOT NULL, PRIMARY KEY (book_id, ayah_number));
+        CREATE TABLE athkar_groups (group_id TEXT PRIMARY KEY, name_ar TEXT NOT NULL, name_en TEXT NOT NULL, icon TEXT NOT NULL DEFAULT 'dhikr', sort_order INTEGER NOT NULL UNIQUE);
+        CREATE TABLE athkar_categories (category_id TEXT PRIMARY KEY, group_id TEXT, name_ar TEXT NOT NULL, name_en TEXT, icon TEXT NOT NULL DEFAULT 'dhikr', sort_order INTEGER NOT NULL, solar_window TEXT);
+        CREATE TABLE athkar_items (item_id TEXT PRIMARY KEY, category_id TEXT NOT NULL, sort_order INTEGER NOT NULL, text_ar TEXT NOT NULL, count_target INTEGER NOT NULL DEFAULT 1, source_ar TEXT, grade TEXT, fadl_ar TEXT, audio_key TEXT);
         CREATE TABLE cities (city_id INTEGER PRIMARY KEY, name_ar TEXT NOT NULL, name_en TEXT NOT NULL, country_ar TEXT NOT NULL, country_en TEXT NOT NULL, lat REAL NOT NULL, lng REAL NOT NULL, elevation REAL NOT NULL DEFAULT 0, timezone TEXT NOT NULL, population INTEGER, is_preseed INTEGER NOT NULL DEFAULT 0);
         CREATE VIRTUAL TABLE fts_ayahs USING fts5(text_norm, tokenize='unicode61 remove_diacritics 2');
         CREATE VIRTUAL TABLE fts_athkar USING fts5(text_norm, tokenize='unicode61 remove_diacritics 2');
         CREATE VIRTUAL TABLE fts_cities USING fts5(name_norm, country_norm, tokenize='unicode61 remove_diacritics 2');
-        INSERT INTO mushaf_pages (page_number, line_count) VALUES (1, 15);
-        INSERT INTO surahs (number, name_ar, name_en, name_translit, revelation_type, ayah_count, start_page, bismillah_rendered) VALUES (1, 'سورة الفاتحة', 'Al-Fatiha', 'Al-Fatiha', 'makkah', 7, 1, 0);
-        INSERT INTO ayahs (ayah_number, surah, number_in_surah, page, juz, hizb_quarter, text_uthmani, text_imlaei) VALUES (2, 1, 2, 1, 1, 1, 'ٱلْحَمْدُ لِلَّهِ رَبِّ ٱلْعَـٰلَمِينَ', 'الحمد لله رب العالمين');
+        INSERT INTO mushaf_pages (page_number, line_count, juz_start, hizb_start) VALUES (1, 15, 1, 1), (18, 15, 1, 4), (42, 15, 3, 9);
+        INSERT INTO surahs (number, name_ar, name_en, name_translit, revelation_type, ayah_count, start_page, bismillah_rendered) VALUES (1, 'سورة الفاتحة', 'Al-Fatiha', 'Al-Fatiha', 'makkah', 7, 1, 0), (2, 'سورة البقرة', 'Al-Baqara', 'Al-Baqara', 'madinah', 286, 2, 1);
+        INSERT INTO ayahs (ayah_number, surah, number_in_surah, page, juz, hizb_quarter, text_uthmani, text_imlaei) VALUES (2, 1, 2, 1, 1, 1, 'ٱلْحَمْدُ لِلَّهِ رَبِّ ٱلْعَـٰلَمِينَ', 'الحمد لله رب العالمين'), (120, 2, 113, 18, 1, 4, 'وَقَالَتِ ٱلْيَهُودُ لَيْسَتِ ٱلنَّصَـٰرَىٰ عَلَىٰ شَىْءٍ', 'وقالت اليهود ليست النصارى على شيء'), (262, 2, 255, 42, 3, 9, 'ٱللَّهُ لَآ إِلَـٰهَ إِلَّا هُوَ ٱلْحَىُّ ٱلْقَيُّومُ', 'الله لا اله الا هو الحي القيوم');
+        INSERT INTO mushaf_lines (page_number, line_number, kind, ayah_number, surah, text_ar, glyphs_qpc) VALUES (1, 1, 'surah_name', NULL, 1, 'سورة الفاتحة', 'QPC_HDR_1'), (1, 2, 'text', 2, NULL, 'ٱلْحَمْدُ لِلَّهِ رَبِّ ٱلْعَـٰلَمِينَ', 'QPC_P1_L2'), (18, 1, 'text', 120, NULL, 'وَقَالَتِ ٱلْيَهُودُ', 'QPC_P18_L1');
+        INSERT INTO tafsir_books (book_id, name_ar, name_en, author) VALUES ('muyassar', 'التفسير الميسر', 'Al-Muyassar', 'King Fahd Complex');
+        INSERT INTO tafsirs (book_id, ayah_number, body) VALUES ('muyassar', 262, 'الله الذي لا إله إلا هو الحي القيوم');
+        INSERT INTO translation_books (book_id, name_ar, name_en, language) VALUES ('en_sahih', 'صحيح إنترناشيونال', 'Saheeh International', 'en');
+        INSERT INTO translations (book_id, ayah_number, body) VALUES ('en_sahih', 262, 'Allah - there is no deity except Him, the Ever-Living.');
+        INSERT INTO athkar_groups (group_id, name_ar, name_en, icon, sort_order) VALUES ('morning_evening','أذكار الصباح والمساء','Morning & Evening','sun',1),('prayer_mosque','الصلاة والمسجد','Prayer & Mosque','mosque',2),('sleep_waking','النوم والاستيقاظ','Sleep & Waking','moon',3),('daily_home','الحياة اليومية والمنزل','Daily Life & Home','home',4),('distress_ruqyah','الكرب والرقية','Distress & Ruqyah','shield',5),('travel_weather','السفر والمطر','Travel & Weather','compass',6),('praise_istighfar','التسبيح والاستغفار','Praise & Istighfar','sparkles',7);
+        INSERT INTO athkar_categories (category_id, group_id, name_ar, name_en, sort_order, solar_window) VALUES ('cat-1', 'morning_evening', 'أذكار الصباح', 'Morning', 1, 'fajr');
         INSERT INTO fts_ayahs (rowid, text_norm) VALUES (2, 'الحمد لله رب العالمين');
         INSERT INTO athkar_items (item_id, category_id, sort_order, text_ar, count_target) VALUES ('cat-1-1', 'cat-1', 0, 'سُبْحَانَ اللَّهِ وَبِحَمْدِهِ', 100);
         INSERT INTO fts_athkar (rowid, text_norm) SELECT rowid, 'سبحان الله وبحمده' FROM athkar_items WHERE item_id = 'cat-1-1';

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -198,5 +198,54 @@ test('classifyAthkarGroup deterministically maps representative chapters to all 
   assert.equal(classifyAthkarGroup('دعاء دخول المنزل'), 'daily_home');
   assert.equal(classifyAthkarGroup('دعاء الكرب والهم'), 'distress_ruqyah');
   assert.equal(classifyAthkarGroup('دعاء عند نزول المطر'), 'travel_weather');
+  assert.equal(classifyAthkarGroup('دعاء المسافر للمقيم'), 'travel_weather');
   assert.equal(classifyAthkarGroup('الاستغفار والتسبيح'), 'praise_istighfar');
+});
+
+test('real bundled content.db has full non-stub corpus (604 pages, 6236 ayahs, 7 groups, >=80 athkar, FTS5)', () => {
+  const realDbPath = resolve(HERE, '..', '..', '..', 'apps', 'ios-native', 'Resources', 'content.db');
+  assert.ok(existsSync(realDbPath), `missing built content.db at ${realDbPath} — run build-content-db.mjs first`);
+
+  const db = new DatabaseSync(realDbPath, { readOnly: true });
+  try {
+    db.exec('PRAGMA query_only = ON;');
+    assert.equal(db.prepare('PRAGMA journal_mode;').get().journal_mode.toLowerCase(), 'delete');
+
+    const count = (sql) => db.prepare(sql).get().n;
+    assert.equal(count('SELECT COUNT(*) AS n FROM mushaf_pages'), 604);
+    assert.equal(count('SELECT COUNT(*) AS n FROM surahs'), 114);
+    assert.equal(count('SELECT COUNT(*) AS n FROM ayahs'), 6236);
+    assert.equal(count(`SELECT COUNT(*) AS n FROM tafsirs WHERE book_id = 'muyassar'`), 6236);
+    assert.equal(count(`SELECT COUNT(*) AS n FROM translations WHERE book_id = 'en_sahih'`), 6236);
+    assert.equal(count('SELECT COUNT(*) AS n FROM athkar_groups'), 7);
+    assert.ok(count('SELECT COUNT(*) AS n FROM athkar_items') >= 80, 'expected >=80 real athkar items');
+
+    // Every one of the 7 canonical groups must be populated
+    const groupCounts = db.prepare(`
+      SELECT g.group_id, COUNT(i.item_id) AS n
+      FROM athkar_groups g
+      LEFT JOIN athkar_categories c ON c.group_id = g.group_id
+      LEFT JOIN athkar_items i ON i.category_id = c.category_id
+      GROUP BY g.group_id
+    `).all();
+    assert.equal(groupCounts.length, 7);
+    for (const g of groupCounts) {
+      assert.ok(g.n > 0, `athkar group ${g.group_id} must be non-empty`);
+    }
+
+    // Distinct real Quran ayahs on page 1 vs page 18
+    const p1 = db.prepare('SELECT ayah_number FROM ayahs WHERE page = 1 ORDER BY ayah_number').all().map((r) => r.ayah_number);
+    const p18 = db.prepare('SELECT ayah_number FROM ayahs WHERE page = 18 ORDER BY ayah_number').all().map((r) => r.ayah_number);
+    assert.ok(p1.length === 7, `page 1 should have 7 ayahs (Al-Fatihah), got ${p1.length}`);
+    assert.ok(p18.length > 0, 'page 18 must have real ayahs');
+    assert.notDeepEqual(p1, p18);
+
+    // FTS5 search hits across real Quran and Athkar
+    const kursiHits = db.prepare('SELECT rowid FROM fts_ayahs WHERE fts_ayahs MATCH ? LIMIT 5').all(ftsQuery('الحي القيوم'));
+    assert.ok(kursiHits.length >= 1, 'expected FTS5 hits for Ayat Al-Kursi');
+    const athkarHits = db.prepare('SELECT rowid FROM fts_athkar WHERE fts_athkar MATCH ? LIMIT 5').all(ftsQuery('سبحان الله'));
+    assert.ok(athkarHits.length >= 1, 'expected FTS5 hits for Athkar');
+  } finally {
+    db.close();
+  }
 });

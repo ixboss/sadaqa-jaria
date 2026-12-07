@@ -188,3 +188,71 @@ fn ffi_sadaqa_core_sync_roundtrip() {
     assert_eq!(parsed.city_name, "Makkah");
     assert_eq!(parsed.prayers.len(), 1);
 }
+
+#[test]
+fn ffi_real_content_db_queries_pages_tafsir_athkar_and_fts() {
+    let real_db = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../apps/ios-native/Resources/content.db");
+    assert!(
+        real_db.exists(),
+        "real content.db must exist at {} (run build-content-db.mjs)",
+        real_db.display()
+    );
+
+    let dir = TempDir::new().unwrap();
+    let user_path = dir.path().join("user.db");
+    let core = SadaqaCore::open(
+        real_db.to_string_lossy().into_owned(),
+        user_path.to_string_lossy().into_owned(),
+    )
+    .expect("open SadaqaCore with real content.db");
+
+    // 1. Page 1 vs Page 18 return distinct real Quran ayahs with code_v1 + text_qpc_hafs
+    let p1 = core.get_mushaf_page(1).expect("page 1");
+    let p18 = core.get_mushaf_page(18).expect("page 18");
+    assert_eq!(p1.page_number, 1);
+    assert_eq!(p18.page_number, 18);
+    assert_eq!(p1.ayahs.len(), 7);
+    assert!(!p18.ayahs.is_empty());
+    assert_ne!(p1.ayahs[0].ayah_number, p18.ayahs[0].ayah_number);
+    assert_ne!(p1.ayahs[0].text_qpc_hafs, p18.ayahs[0].text_qpc_hafs);
+    assert!(p1.lines.iter().any(|l| !l.code_v1.is_empty()));
+    assert!(p18.lines.iter().any(|l| !l.code_v1.is_empty()));
+    assert!(!p1.surah_headers.is_empty());
+
+    // 2. Ayah (2, 255) Ayat al-Kursi returns real Tafsir Al-Muyassar + EN translation
+    let kursi = core.get_ayah_tafsir(2, 255).expect("tafsir 2:255");
+    assert_eq!(kursi.surah, 2);
+    assert_eq!(kursi.number_in_surah, 255);
+    assert!(
+        kursi.tafsir_muyassar_ar.contains("الله") && kursi.tafsir_muyassar_ar.len() > 40,
+        "expected real Tafsir Al-Muyassar for 2:255"
+    );
+    assert!(
+        kursi.translation_en.contains("Allah") && kursi.translation_en.len() > 40,
+        "expected real EN translation for 2:255"
+    );
+
+    // 3. 7 canonical Hisnul Muslim groups with real non-zero item counts
+    let groups = core.list_athkar_groups().expect("athkar groups");
+    assert_eq!(groups.len(), 7);
+    for g in &groups {
+        assert!(g.item_count > 0, "group {} must have items", g.group_id);
+    }
+
+    // 4. Morning athkar returns >5 real items (and evening, sleep, after_prayer, ruqyah)
+    let morning = core.list_athkar_by_category("morning".into()).expect("morning athkar");
+    assert!(morning.len() > 5, "expected >5 morning athkar, got {}", morning.len());
+    let evening = core.list_athkar_by_category("evening".into()).expect("evening athkar");
+    assert!(evening.len() > 5, "expected >5 evening athkar, got {}", evening.len());
+    assert!(!core.list_athkar_by_category("sleep".into()).unwrap().is_empty());
+    assert!(!core.list_athkar_by_category("after_prayer".into()).unwrap().is_empty());
+    assert!(!core.list_athkar_by_category("ruqyah".into()).unwrap().is_empty());
+    assert!(!core.list_athkar_by_category("travel_weather".into()).unwrap().is_empty());
+
+    // 5. Combined FTS5 returns real hits across Quran + Athkar
+    let hits = core.search_content_fts("سبحان الله".into(), 10).expect("fts search");
+    assert!(!hits.is_empty());
+    assert!(hits.iter().any(|h| h.kind == "ayah"), "expected Quran FTS hit");
+    assert!(hits.iter().any(|h| h.kind == "athkar"), "expected Athkar FTS hit");
+}

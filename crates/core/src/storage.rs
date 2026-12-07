@@ -7,9 +7,11 @@ use std::fs;
 use std::path::Path;
 
 pub use crate::storage_models::{
-    AthkarSearchHit, AyahRecord, AyahSearchHit, BookmarkRecord, CitySearchHit, ExemptionRange,
-    SalahLogEntry, SalahName, SalahStatus, StoragePort, SurahRecord, UserProgress,
-    WidgetPrayerItem, WidgetSnapshot, read_widget_snapshot_json, write_widget_snapshot_json,
+    AthkarGroupRecord, AthkarItemRecord, AthkarSearchHit, AyahRecord, AyahSearchHit,
+    AyahTafsirRecord, BookmarkRecord, CitySearchHit, ExemptionRange, MushafAyahRecord,
+    MushafLineRecord, MushafPageRecord, SalahLogEntry, SalahName, SalahStatus, SearchHitRecord,
+    StoragePort, SurahRecord, UserProgress, WidgetPrayerItem, WidgetSnapshot,
+    read_widget_snapshot_json, write_widget_snapshot_json,
 };
 
 pub const CONTENT_SCHEMA_SQL: &str = include_str!("../sql/content_schema.sql");
@@ -122,6 +124,343 @@ impl StoragePort for SqliteStorage {
             )
             .optional()
             .map_err(CoreError::from)
+    }
+
+    fn get_mushaf_page(&self, page: u32) -> CoreResult<MushafPageRecord> {
+        Self::validate_page(page)?;
+
+        let page_meta: Option<(Option<u32>, Option<u32>)> = self
+            .content
+            .query_row(
+                "SELECT juz_start, hizb_start FROM mushaf_pages WHERE page_number = ?1",
+                params![page],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+
+        let mut line_stmt = self.content.prepare(
+            "SELECT l.line_number,
+                    l.kind,
+                    l.surah,
+                    l.ayah_number,
+                    COALESCE(
+                        NULLIF(l.glyphs_qpc, ''),
+                        (SELECT GROUP_CONCAT(glyphs_qpc, ' ')
+                         FROM (SELECT w.glyphs_qpc
+                               FROM mushaf_words w
+                               WHERE w.page_number = l.page_number
+                                 AND w.line_number = l.line_number
+                               ORDER BY w.line_position ASC)),
+                        ''
+                    ) AS code_v1,
+                    COALESCE(
+                        NULLIF(l.text_ar, ''),
+                        (SELECT GROUP_CONCAT(text_uthmani, ' ')
+                         FROM (SELECT w.text_uthmani
+                               FROM mushaf_words w
+                               WHERE w.page_number = l.page_number
+                                 AND w.line_number = l.line_number
+                               ORDER BY w.line_position ASC)),
+                        ''
+                    ) AS text_qpc_hafs,
+                    s.name_ar
+             FROM mushaf_lines l
+             LEFT JOIN surahs s ON s.number = l.surah
+             WHERE l.page_number = ?1
+             ORDER BY l.line_number ASC",
+        )?;
+        let mut lines = Vec::new();
+        let mut surah_headers = Vec::new();
+        let line_rows = line_stmt.query_map(params![page], |row| {
+            Ok((
+                MushafLineRecord {
+                    line_number: row.get(0)?,
+                    kind: row.get(1)?,
+                    surah: row.get(2)?,
+                    ayah_number: row.get(3)?,
+                    code_v1: row.get(4)?,
+                    text_qpc_hafs: row.get(5)?,
+                },
+                row.get::<_, Option<String>>(6)?,
+            ))
+        })?;
+        for row in line_rows {
+            let (line, surah_name_ar) = row?;
+            if line.kind == "surah_name" {
+                let header = surah_name_ar
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| line.text_qpc_hafs.clone());
+                if !header.is_empty() {
+                    surah_headers.push(header);
+                }
+            }
+            lines.push(line);
+        }
+
+        let mut ayah_stmt = self.content.prepare(
+            "SELECT a.ayah_number, a.surah, a.number_in_surah,
+                    s.name_ar, s.name_en, a.page, a.juz,
+                    a.text_uthmani, a.text_imlaei
+             FROM ayahs a
+             JOIN surahs s ON s.number = a.surah
+             WHERE a.page = ?1
+             ORDER BY a.ayah_number ASC",
+        )?;
+        let ayahs: Vec<MushafAyahRecord> = ayah_stmt
+            .query_map(params![page], |row| {
+                Ok(MushafAyahRecord {
+                    ayah_number: row.get(0)?,
+                    surah: row.get(1)?,
+                    number_in_surah: row.get(2)?,
+                    surah_name_ar: row.get(3)?,
+                    surah_name_en: row.get(4)?,
+                    page: row.get(5)?,
+                    juz: row.get(6)?,
+                    text_qpc_hafs: row.get(7)?,
+                    text_norm: row.get(8)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+
+        if page_meta.is_none() && lines.is_empty() && ayahs.is_empty() {
+            return Err(CoreError::NotFound(format!("mushaf page {page} not found")));
+        }
+
+        let (juz_start, hizb_start) = page_meta.unwrap_or((None, None));
+        let juz = juz_start
+            .or_else(|| ayahs.first().map(|a| a.juz))
+            .unwrap_or(1);
+        let hizb = hizb_start
+            .or_else(|| {
+                self.content
+                    .query_row(
+                        "SELECT MIN(hizb_quarter) FROM ayahs WHERE page = ?1",
+                        params![page],
+                        |r| r.get::<_, Option<u32>>(0),
+                    )
+                    .ok()
+                    .flatten()
+            })
+            .unwrap_or(1);
+
+        Ok(MushafPageRecord {
+            page_number: page,
+            juz,
+            hizb,
+            surah_headers,
+            lines,
+            ayahs,
+        })
+    }
+
+    fn get_ayah_tafsir(&self, surah: u32, ayah: u32) -> CoreResult<AyahTafsirRecord> {
+        if !(1..=114).contains(&surah) || ayah == 0 {
+            return Err(CoreError::InvalidInput(format!(
+                "invalid surah:ayah {surah}:{ayah}"
+            )));
+        }
+        self.content
+            .query_row(
+                "SELECT a.ayah_number,
+                        a.surah,
+                        a.number_in_surah,
+                        COALESCE(tf.body, ''),
+                        COALESCE(tr.body, '')
+                 FROM ayahs a
+                 LEFT JOIN tafsirs tf ON tf.ayah_number = a.ayah_number AND tf.book_id = 'muyassar'
+                 LEFT JOIN translations tr ON tr.ayah_number = a.ayah_number AND tr.book_id = 'en_sahih'
+                 WHERE a.surah = ?1 AND a.number_in_surah = ?2",
+                params![surah, ayah],
+                |row| {
+                    Ok(AyahTafsirRecord {
+                        ayah_number: row.get(0)?,
+                        surah: row.get(1)?,
+                        number_in_surah: row.get(2)?,
+                        tafsir_muyassar_ar: row.get(3)?,
+                        translation_en: row.get(4)?,
+                    })
+                },
+            )
+            .optional()?
+            .ok_or_else(|| CoreError::NotFound(format!("ayah {surah}:{ayah} not found")))
+    }
+
+    fn list_athkar_groups(&self) -> CoreResult<Vec<AthkarGroupRecord>> {
+        let mut stmt = self.content.prepare(
+            "SELECT g.group_id,
+                    g.name_ar,
+                    g.name_en,
+                    g.icon,
+                    g.sort_order,
+                    COUNT(DISTINCT c.category_id) AS category_count,
+                    COUNT(i.item_id) AS item_count
+             FROM athkar_groups g
+             LEFT JOIN athkar_categories c ON c.group_id = g.group_id
+             LEFT JOIN athkar_items i ON i.category_id = c.category_id
+             GROUP BY g.group_id, g.name_ar, g.name_en, g.icon, g.sort_order
+             ORDER BY g.sort_order ASC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok(AthkarGroupRecord {
+                group_id: row.get(0)?,
+                name_ar: row.get(1)?,
+                name_en: row.get(2)?,
+                icon: row.get(3)?,
+                sort_order: row.get(4)?,
+                category_count: row.get(5)?,
+                item_count: row.get(6)?,
+            })
+        })?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(CoreError::from)
+    }
+
+    fn list_athkar_by_category(&self, category_key: &str) -> CoreResult<Vec<AthkarItemRecord>> {
+        let key = category_key.trim().to_lowercase();
+        if key.is_empty() {
+            return Err(CoreError::InvalidInput("category_key must not be empty".into()));
+        }
+        let base_select = "SELECT i.item_id, i.category_id, c.name_ar, COALESCE(c.group_id, ''),
+                                  i.sort_order, i.text_ar, i.count_target, i.source_ar, i.fadl_ar
+                           FROM athkar_items i
+                           JOIN athkar_categories c ON c.category_id = i.category_id";
+        let order_by = " ORDER BY c.sort_order ASC, i.sort_order ASC";
+
+        let (where_clause, bind_param): (&str, Option<&str>) = match key.as_str() {
+            "morning" => (
+                " WHERE c.solar_window = 'fajr' OR c.name_ar LIKE '%الصباح%' OR c.category_id = 'morning'",
+                None,
+            ),
+            "evening" => (
+                " WHERE c.solar_window = 'asr' OR c.name_ar LIKE '%المساء%' OR c.category_id = 'evening'",
+                None,
+            ),
+            "sleep" => (
+                " WHERE c.solar_window = 'night' OR c.name_ar LIKE '%النوم%' OR c.category_id = 'sleep'",
+                None,
+            ),
+            "after_prayer" => (
+                " WHERE c.solar_window = 'after_prayer' OR c.name_ar LIKE '%بعد السلام%' OR c.category_id = 'after_prayer'",
+                None,
+            ),
+            "ruqyah" => (
+                " WHERE c.name_ar LIKE '%الرقية%' OR c.name_ar LIKE '%رقية%' OR c.group_id = 'distress_ruqyah' OR c.category_id = 'ruqyah'",
+                None,
+            ),
+            _ => (" WHERE c.group_id = ?1 OR c.category_id = ?1", Some(key.as_str())),
+        };
+
+        let sql = format!("{base_select}{where_clause}{order_by}");
+        let mut stmt = self.content.prepare(&sql)?;
+        let map_row = |row: &rusqlite::Row<'_>| {
+            Ok(AthkarItemRecord {
+                item_id: row.get(0)?,
+                category_id: row.get(1)?,
+                category_name_ar: row.get(2)?,
+                group_id: row.get(3)?,
+                sort_order: row.get(4)?,
+                text_ar: row.get(5)?,
+                count_target: row.get(6)?,
+                source_ar: row.get(7)?,
+                fadl_ar: row.get(8)?,
+            })
+        };
+        let rows = if let Some(param) = bind_param {
+            stmt.query_map(params![param], map_row)?
+                .collect::<Result<Vec<_>, _>>()?
+        } else {
+            stmt.query_map([], map_row)?
+                .collect::<Result<Vec<_>, _>>()?
+        };
+        Ok(rows)
+    }
+
+    fn search_content_fts(&self, query: &str, limit: usize) -> CoreResult<Vec<SearchHitRecord>> {
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        let Some(match_expr) = fts_query(query) else {
+            return Ok(Vec::new());
+        };
+
+        let mut ayah_stmt = self.content.prepare(
+            "SELECT a.ayah_number, a.surah, a.number_in_surah, a.page, s.name_ar, a.text_uthmani
+             FROM fts_ayahs f
+             JOIN ayahs a ON a.ayah_number = f.rowid
+             JOIN surahs s ON s.number = a.surah
+             WHERE fts_ayahs MATCH ?1
+             ORDER BY bm25(fts_ayahs)
+             LIMIT ?2",
+        )?;
+        let ayah_hits: Vec<SearchHitRecord> = ayah_stmt
+            .query_map(params![match_expr, limit as i64], |row| {
+                let ayah_num: u32 = row.get(0)?;
+                let surah: u32 = row.get(1)?;
+                let num_in_surah: u32 = row.get(2)?;
+                let page: u32 = row.get(3)?;
+                let surah_name_ar: String = row.get(4)?;
+                let snippet: String = row.get(5)?;
+                Ok(SearchHitRecord {
+                    kind: "ayah".to_string(),
+                    id: ayah_num.to_string(),
+                    title: format!("{surah_name_ar} ({surah}:{num_in_surah})"),
+                    snippet,
+                    page: Some(page),
+                    surah: Some(surah),
+                    ayah: Some(num_in_surah),
+                    category_id: None,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+
+        let mut athkar_stmt = self.content.prepare(
+            "SELECT i.item_id, i.category_id, COALESCE(c.name_ar, i.category_id), i.text_ar
+             FROM fts_athkar f
+             JOIN athkar_items i ON i.rowid = f.rowid
+             LEFT JOIN athkar_categories c ON c.category_id = i.category_id
+             WHERE fts_athkar MATCH ?1
+             ORDER BY bm25(fts_athkar)
+             LIMIT ?2",
+        )?;
+        let athkar_hits: Vec<SearchHitRecord> = athkar_stmt
+            .query_map(params![match_expr, limit as i64], |row| {
+                let item_id: String = row.get(0)?;
+                let category_id: String = row.get(1)?;
+                let title: String = row.get(2)?;
+                let snippet: String = row.get(3)?;
+                Ok(SearchHitRecord {
+                    kind: "athkar".to_string(),
+                    id: item_id,
+                    title,
+                    snippet,
+                    page: None,
+                    surah: None,
+                    ayah: None,
+                    category_id: Some(category_id),
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+
+        // Interleave Quran and Athkar hits so both corpora surface within `limit`.
+        let mut combined = Vec::with_capacity(limit.min(ayah_hits.len() + athkar_hits.len()));
+        let mut a_iter = ayah_hits.into_iter();
+        let mut t_iter = athkar_hits.into_iter();
+        while combined.len() < limit {
+            let next_a = a_iter.next();
+            let next_t = t_iter.next();
+            if next_a.is_none() && next_t.is_none() {
+                break;
+            }
+            if let Some(a) = next_a {
+                combined.push(a);
+                if combined.len() >= limit {
+                    break;
+                }
+            }
+            if let Some(t) = next_t {
+                combined.push(t);
+            }
+        }
+        Ok(combined)
     }
 
     fn search_ayahs(&self, query: &str, limit: usize) -> CoreResult<Vec<AyahSearchHit>> {

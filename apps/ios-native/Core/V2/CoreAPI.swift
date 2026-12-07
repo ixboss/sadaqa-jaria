@@ -17,6 +17,11 @@ public protocol CoreAPI: Sendable {
     func computePrayerTimes(year: Int32, month: UInt32, day: UInt32, config: CorePrayerConfig) throws -> CoreDayPrayerTimes
     func computeQibla(lat: Double, lng: Double) throws -> CoreQiblaResult
     func convertToHijri(year: Int32, month: UInt8, day: UInt8, offsetDays: Int8) throws -> CoreHijriDate
+    func getMushafPage(page: UInt32) throws -> CoreMushafPageRecord
+    func getAyahTafsir(surah: UInt32, ayah: UInt32) throws -> CoreAyahTafsirRecord
+    func listAthkarGroups() throws -> [CoreAthkarGroupRecord]
+    func listAthkarByCategory(categoryKey: String) throws -> [CoreAthkarItemRecord]
+    func searchContentFts(query: String, limit: UInt32) throws -> [CoreSearchHitRecord]
     func searchAyahs(query: String, limit: UInt32) throws -> [CoreAyahSearchHit]
     func searchAthkar(query: String, limit: UInt32) throws -> [CoreAthkarSearchHit]
     func searchCities(query: String, limit: UInt32) throws -> [CoreCitySearchHit]
@@ -119,6 +124,51 @@ public final class MockCoreAPI: CoreAPI, @unchecked Sendable {
         }
         let adjustedDay = max(1, min(30, Int(day) + Int(offsetDays)))
         return CoreHijriDate(year: 1447, month: 9, day: UInt8(adjustedDay), monthNameAr: "رمضان")
+    }
+
+    public func getMushafPage(page: UInt32) throws -> CoreMushafPageRecord {
+        guard (1...604).contains(page) else { throw CoreAPIError.invalidInput("page out of range 1..604: \(page)") }
+        let matched = Self.sampleAyahs.filter { $0.page == page }
+        let ayahs = (matched.isEmpty ? [Self.sampleAyahs[0]] : matched).map {
+            CoreMushafAyahRecord(ayahNumber: $0.ayahNumber, surah: $0.surah, numberInSurah: $0.numberInSurah, surahNameAr: $0.surah == 1 ? "سورة الفاتحة" : "سورة البقرة", surahNameEn: $0.surah == 1 ? "Al-Fatihah" : "Al-Baqarah", page: page, juz: 1, textQpcHafs: $0.textUthmani, textNorm: $0.textUthmani)
+        }
+        let lines = ayahs.enumerated().map { idx, a in
+            CoreMushafLineRecord(lineNumber: UInt32(idx + 1), kind: "text", surah: a.surah, ayahNumber: a.ayahNumber, codeV1: "", textQpcHafs: a.textQpcHafs)
+        }
+        return CoreMushafPageRecord(pageNumber: page, juz: 1, hizb: 1, surahHeaders: page == 1 ? ["سورة الفاتحة"] : [], lines: lines, ayahs: ayahs)
+    }
+
+    public func getAyahTafsir(surah: UInt32, ayah: UInt32) throws -> CoreAyahTafsirRecord {
+        guard (1...114).contains(surah), ayah >= 1 else { throw CoreAPIError.invalidInput("invalid surah:ayah \(surah):\(ayah)") }
+        return CoreAyahTafsirRecord(ayahNumber: surah == 2 && ayah == 255 ? 262 : ayah, surah: surah, numberInSurah: ayah, tafsirMuyassarAr: "تفسير ميسر للآية \(surah):\(ayah)", translationEn: "Saheeh International translation for \(surah):\(ayah).")
+    }
+
+    public func listAthkarGroups() throws -> [CoreAthkarGroupRecord] {
+        [
+            CoreAthkarGroupRecord(groupId: "morning_evening", nameAr: "أذكار الصباح والمساء", nameEn: "Morning & Evening", icon: "sun", sortOrder: 1, categoryCount: 1, itemCount: 3),
+            CoreAthkarGroupRecord(groupId: "prayer_mosque", nameAr: "الصلاة والمسجد", nameEn: "Prayer & Mosque", icon: "mosque", sortOrder: 2, categoryCount: 1, itemCount: 1),
+            CoreAthkarGroupRecord(groupId: "sleep_waking", nameAr: "النوم والاستيقاظ", nameEn: "Sleep & Waking", icon: "moon", sortOrder: 3, categoryCount: 1, itemCount: 1),
+            CoreAthkarGroupRecord(groupId: "daily_home", nameAr: "الحياة اليومية والمنزل", nameEn: "Daily Life & Home", icon: "home", sortOrder: 4, categoryCount: 1, itemCount: 1),
+            CoreAthkarGroupRecord(groupId: "distress_ruqyah", nameAr: "الكرب والرقية", nameEn: "Distress & Ruqyah", icon: "shield", sortOrder: 5, categoryCount: 1, itemCount: 1),
+            CoreAthkarGroupRecord(groupId: "travel_weather", nameAr: "السفر والمطر", nameEn: "Travel & Weather", icon: "compass", sortOrder: 6, categoryCount: 1, itemCount: 1),
+            CoreAthkarGroupRecord(groupId: "praise_istighfar", nameAr: "التسبيح والاستغفار", nameEn: "Praise & Istighfar", icon: "sparkles", sortOrder: 7, categoryCount: 1, itemCount: 1)
+        ]
+    }
+
+    public func listAthkarByCategory(categoryKey: String) throws -> [CoreAthkarItemRecord] {
+        Self.sampleAthkar.enumerated().map { idx, item in
+            CoreAthkarItemRecord(itemId: item.itemId, categoryId: item.categoryId, categoryNameAr: "أذكار الصباح والمساء", groupId: "morning_evening", sortOrder: UInt32(idx), textAr: item.textAr, countTarget: item.countTarget, sourceAr: "مسلم", fadlAr: nil)
+        }
+    }
+
+    public func searchContentFts(query: String, limit: UInt32) throws -> [CoreSearchHitRecord] {
+        let ayahHits = try searchAyahs(query: query, limit: limit).map {
+            CoreSearchHitRecord(kind: "ayah", id: "\($0.ayahNumber)", title: "\($0.surah):\($0.numberInSurah)", snippet: $0.textUthmani, page: $0.page, surah: $0.surah, ayah: $0.numberInSurah, categoryId: nil)
+        }
+        let athkarHits = try searchAthkar(query: query, limit: limit).map {
+            CoreSearchHitRecord(kind: "athkar", id: $0.itemId, title: $0.categoryId, snippet: $0.textAr, page: nil, surah: nil, ayah: nil, categoryId: $0.categoryId)
+        }
+        return Array((ayahHits + athkarHits).prefix(Int(limit)))
     }
 
     public func searchAyahs(query: String, limit: UInt32) throws -> [CoreAyahSearchHit] {
@@ -235,6 +285,46 @@ public final class RustCoreAPI: CoreAPI, @unchecked Sendable {
         #if canImport(sadaqa_coreFFI)
         let res = try core.convertToHijri(year: year, month: month, day: day, offsetDays: offsetDays)
         return CoreHijriDate(year: res.year, month: res.month, day: res.day, monthNameAr: res.monthNameAr)
+        #else
+        throw CoreAPIError.ffiUnavailable
+        #endif
+    }
+
+    public func getMushafPage(page: UInt32) throws -> CoreMushafPageRecord {
+        #if canImport(sadaqa_coreFFI)
+        return CoreMushafPageRecord.fromFfi(try core.getMushafPage(page: page))
+        #else
+        throw CoreAPIError.ffiUnavailable
+        #endif
+    }
+
+    public func getAyahTafsir(surah: UInt32, ayah: UInt32) throws -> CoreAyahTafsirRecord {
+        #if canImport(sadaqa_coreFFI)
+        return CoreAyahTafsirRecord.fromFfi(try core.getAyahTafsir(surah: surah, ayah: ayah))
+        #else
+        throw CoreAPIError.ffiUnavailable
+        #endif
+    }
+
+    public func listAthkarGroups() throws -> [CoreAthkarGroupRecord] {
+        #if canImport(sadaqa_coreFFI)
+        return try core.listAthkarGroups().map(CoreAthkarGroupRecord.fromFfi)
+        #else
+        throw CoreAPIError.ffiUnavailable
+        #endif
+    }
+
+    public func listAthkarByCategory(categoryKey: String) throws -> [CoreAthkarItemRecord] {
+        #if canImport(sadaqa_coreFFI)
+        return try core.listAthkarByCategory(categoryKey: categoryKey).map(CoreAthkarItemRecord.fromFfi)
+        #else
+        throw CoreAPIError.ffiUnavailable
+        #endif
+    }
+
+    public func searchContentFts(query: String, limit: UInt32) throws -> [CoreSearchHitRecord] {
+        #if canImport(sadaqa_coreFFI)
+        return try core.searchContentFts(query: query, limit: limit).map(CoreSearchHitRecord.fromFfi)
         #else
         throw CoreAPIError.ffiUnavailable
         #endif

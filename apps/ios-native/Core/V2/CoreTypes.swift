@@ -357,3 +357,75 @@ public struct CoreWidgetSnapshot: Equatable, Codable, Sendable {
         self.prayers = prayers
     }
 }
+
+public struct CoreMushafLineRecord: Identifiable, Equatable, Sendable {
+    public var id: UInt32 { lineNumber }
+    public let lineNumber: UInt32; public let kind: String; public let surah: UInt32?
+    public let ayahNumber: UInt32?; public let codeV1: String; public let textQpcHafs: String
+    public init(lineNumber: UInt32, kind: String, surah: UInt32?, ayahNumber: UInt32?, codeV1: String, textQpcHafs: String) {
+        self.lineNumber = lineNumber; self.kind = kind; self.surah = surah
+        self.ayahNumber = ayahNumber; self.codeV1 = codeV1; self.textQpcHafs = textQpcHafs
+    }
+}
+
+public struct CoreMushafAyahRecord: Identifiable, Equatable, Sendable {
+    public var id: UInt32 { ayahNumber }
+    public let ayahNumber: UInt32; public let surah: UInt32; public let numberInSurah: UInt32
+    public let surahNameAr: String; public let surahNameEn: String; public let page: UInt32
+    public let juz: UInt32; public let textQpcHafs: String; public let textNorm: String
+    public init(ayahNumber: UInt32, surah: UInt32, numberInSurah: UInt32, surahNameAr: String, surahNameEn: String, page: UInt32, juz: UInt32, textQpcHafs: String, textNorm: String) {
+        self.ayahNumber = ayahNumber; self.surah = surah; self.numberInSurah = numberInSurah
+        self.surahNameAr = surahNameAr; self.surahNameEn = surahNameEn; self.page = page
+        self.juz = juz; self.textQpcHafs = textQpcHafs; self.textNorm = textNorm
+    }
+}
+
+public struct CoreMushafPageRecord: Identifiable, Equatable, Sendable {
+    public var id: UInt32 { pageNumber }
+    public let pageNumber: UInt32; public let juz: UInt32; public let hizb: UInt32
+    public let surahHeaders: [String]; public let lines: [CoreMushafLineRecord]; public let ayahs: [CoreMushafAyahRecord]
+    public init(pageNumber: UInt32, juz: UInt32, hizb: UInt32, surahHeaders: [String], lines: [CoreMushafLineRecord], ayahs: [CoreMushafAyahRecord]) {
+        self.pageNumber = pageNumber; self.juz = juz; self.hizb = hizb
+        self.surahHeaders = surahHeaders; self.lines = lines; self.ayahs = ayahs
+    }
+}
+
+public struct CoreAyahTafsirRecord: Equatable, Sendable {
+    public let ayahNumber: UInt32; public let surah: UInt32; public let numberInSurah: UInt32
+    public let tafsirMuyassarAr: String; public let translationEn: String
+    public init(ayahNumber: UInt32, surah: UInt32, numberInSurah: UInt32, tafsirMuyassarAr: String, translationEn: String) {
+        self.ayahNumber = ayahNumber; self.surah = surah; self.numberInSurah = numberInSurah
+        self.tafsirMuyassarAr = tafsirMuyassarAr; self.translationEn = translationEn
+    }
+}
+
+public struct CoreAthkarGroupRecord: Identifiable, Equatable, Sendable {
+    public var id: String { groupId }
+    public let groupId: String; public let nameAr: String; public let nameEn: String; public let icon: String
+    public let sortOrder: UInt32; public let categoryCount: UInt32; public let itemCount: UInt32
+    public init(groupId: String, nameAr: String, nameEn: String, icon: String, sortOrder: UInt32, categoryCount: UInt32, itemCount: UInt32) {
+        self.groupId = groupId; self.nameAr = nameAr; self.nameEn = nameEn; self.icon = icon
+        self.sortOrder = sortOrder; self.categoryCount = categoryCount; self.itemCount = itemCount
+    }
+}
+
+public struct CoreAthkarItemRecord: Identifiable, Equatable, Sendable {
+    public var id: String { itemId }
+    public let itemId: String; public let categoryId: String; public let categoryNameAr: String
+    public let groupId: String; public let sortOrder: UInt32; public let textAr: String
+    public let countTarget: UInt32; public let sourceAr: String?; public let fadlAr: String?
+    public init(itemId: String, categoryId: String, categoryNameAr: String, groupId: String, sortOrder: UInt32, textAr: String, countTarget: UInt32, sourceAr: String?, fadlAr: String?) {
+        self.itemId = itemId; self.categoryId = categoryId; self.categoryNameAr = categoryNameAr
+        self.groupId = groupId; self.sortOrder = sortOrder; self.textAr = textAr
+        self.countTarget = countTarget; self.sourceAr = sourceAr; self.fadlAr = fadlAr
+    }
+}
+
+public struct CoreSearchHitRecord: Identifiable, Equatable, Sendable {
+    public let kind: String; public let id: String; public let title: String; public let snippet: String
+    public let page: UInt32?; public let surah: UInt32?; public let ayah: UInt32?; public let categoryId: String?
+    public init(kind: String, id: String, title: String, snippet: String, page: UInt32?, surah: UInt32?, ayah: UInt32?, categoryId: String?) {
+        self.kind = kind; self.id = id; self.title = title; self.snippet = snippet
+        self.page = page; self.surah = surah; self.ayah = ayah; self.categoryId = categoryId
+    }
+}

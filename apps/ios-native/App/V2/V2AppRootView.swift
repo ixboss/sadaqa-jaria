@@ -42,18 +42,29 @@ public enum V2StoragePaths {
     public static let contentDatabaseExtension = "db"
 
     /// Locates bundled read-only `content.db` (checks bundle root and `Resources/`).
-    public static func contentDatabaseURL(bundle: Bundle = .main) -> URL? {
+    public static func contentDatabaseURL(bundle: Bundle = .main, fileManager: FileManager = .default) -> URL? {
         if let rootURL = bundle.url(
             forResource: contentDatabaseBaseName,
             withExtension: contentDatabaseExtension
         ) {
             return rootURL
         }
-        return bundle.url(
+        if let subURL = bundle.url(
             forResource: contentDatabaseBaseName,
             withExtension: contentDatabaseExtension,
             subdirectory: "Resources"
-        )
+        ) {
+            return subURL
+        }
+        if let resourceURL = bundle.resourceURL {
+            for rel in ["\(contentDatabaseBaseName).\(contentDatabaseExtension)", "Resources/\(contentDatabaseBaseName).\(contentDatabaseExtension)"] {
+                let candidate = resourceURL.appendingPathComponent(rel)
+                if fileManager.fileExists(atPath: candidate.path) {
+                    return candidate
+                }
+            }
+        }
+        return nil
     }
 
     /// Resolves private R/W `Application Support/Athar/user.db` (never App Bundle or App Group).
@@ -101,32 +112,40 @@ public enum V2AppBootstrapper {
         bundle: Bundle = .main,
         fileManager: FileManager = .default
     ) -> V2AppBootstrapResult {
-        let contentURL = V2StoragePaths.contentDatabaseURL(bundle: bundle)
+        let contentURL = V2StoragePaths.contentDatabaseURL(bundle: bundle, fileManager: fileManager)
         let userURL = try? V2StoragePaths.userDatabaseURL(fileManager: fileManager)
 
         #if canImport(sadaqa_coreFFI)
         if let contentURL, let userURL, fileManager.fileExists(atPath: contentURL.path) {
-            if let rustCore = try? RustCoreAPI(
-                contentDbPath: contentURL.path,
-                userDbPath: userURL.path
-            ) {
+            do {
+                let rustCore = try RustCoreAPI(
+                    contentDbPath: contentURL.path,
+                    userDbPath: userURL.path
+                )
                 return V2AppBootstrapResult(
                     core: rustCore,
                     backend: .rustFFI(contentDbPath: contentURL.path, userDbPath: userURL.path),
                     contentDbURL: contentURL,
                     userDbURL: userURL
                 )
+            } catch {
+                let reason = "RustCoreAPI open failed: \(error)"
+                NSLog("[Athar] ERROR: %@", reason)
+                return V2AppBootstrapResult(
+                    core: MockCoreAPI(),
+                    backend: .mockFallback(reason: reason),
+                    contentDbURL: contentURL,
+                    userDbURL: userURL
+                )
             }
-            return V2AppBootstrapResult(
-                core: MockCoreAPI(),
-                backend: .mockFallback(reason: "RustCoreAPI initialization failed"),
-                contentDbURL: contentURL,
-                userDbURL: userURL
-            )
         }
+        let reason = contentURL == nil
+            ? "Bundled content.db missing from Bundle root and Resources/"
+            : "user.db path unavailable in Application Support"
+        NSLog("[Athar] ERROR: %@", reason)
         return V2AppBootstrapResult(
             core: MockCoreAPI(),
-            backend: .mockFallback(reason: "Bundled content.db unavailable"),
+            backend: .mockFallback(reason: reason),
             contentDbURL: contentURL,
             userDbURL: userURL
         )
@@ -158,6 +177,16 @@ public final class V2AppRootController: ObservableObject {
 
     @Published public private(set) var phase: V2AppRootPhase
     @Published public private(set) var lastForegroundSyncAt: Date?
+
+    /// Non-nil when `sadaqa_coreFFI` is linked in this binary yet bootstrap fell back to MockCoreAPI.
+    public var mockFallbackDebugWarning: String? {
+        guard case .mockFallback(let reason) = backend else { return nil }
+        #if canImport(sadaqa_coreFFI)
+        return "MOCK FALLBACK ACTIVE: \(reason)"
+        #else
+        return nil
+        #endif
+    }
 
     public init(
         bootstrap: V2AppBootstrapResult? = nil,
@@ -235,6 +264,18 @@ public struct V2AppRootView: View {
             }
         }
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.28), value: controller.phase)
+        .overlay(alignment: .top) {
+            if let warning = controller.mockFallbackDebugWarning {
+                Text(warning)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(Color.red.opacity(0.92), in: Capsule())
+                    .padding(.top, 8)
+                    .accessibilityIdentifier("v2.mockFallbackWarning")
+            }
+        }
         .task {
             await controller.handleActiveForeground()
         }

@@ -61,8 +61,9 @@ pub use prayer::{
 };
 pub use search::{fts_query, normalize_arabic, normalize_arabic_strict};
 pub use storage::{
-    AthkarSearchHit, AyahRecord, AyahSearchHit, BookmarkRecord, CONTENT_SCHEMA_SQL, CitySearchHit,
-    ExemptionRange, SalahLogEntry, SalahName, SalahStatus, SqliteStorage, StoragePort, SurahRecord,
-    USER_SCHEMA_SQL, UserProgress, WidgetPrayerItem, WidgetSnapshot, read_widget_snapshot_json,
-    write_widget_snapshot_json,
+    AthkarGroupRecord, AthkarItemRecord, AthkarSearchHit, AyahRecord, AyahSearchHit,
+    AyahTafsirRecord, BookmarkRecord, CONTENT_SCHEMA_SQL, CitySearchHit, ExemptionRange,
+    MushafAyahRecord, MushafLineRecord, MushafPageRecord, SalahLogEntry, SalahName, SalahStatus,
+    SearchHitRecord, SqliteStorage, StoragePort, SurahRecord, USER_SCHEMA_SQL, UserProgress,
+    WidgetPrayerItem, WidgetSnapshot, read_widget_snapshot_json, write_widget_snapshot_json,
 };

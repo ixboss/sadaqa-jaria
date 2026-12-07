@@ -186,10 +186,93 @@ pub struct WidgetSnapshot {
     pub prayers: Vec<WidgetPrayerItem>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+pub struct MushafLineRecord {
+    pub line_number: u32,
+    pub kind: String,
+    pub surah: Option<u32>,
+    pub ayah_number: Option<u32>,
+    pub code_v1: String,
+    pub text_qpc_hafs: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+pub struct MushafAyahRecord {
+    pub ayah_number: u32,
+    pub surah: u32,
+    pub number_in_surah: u32,
+    pub surah_name_ar: String,
+    pub surah_name_en: String,
+    pub page: u32,
+    pub juz: u32,
+    pub text_qpc_hafs: String,
+    pub text_norm: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+pub struct MushafPageRecord {
+    pub page_number: u32,
+    pub juz: u32,
+    pub hizb: u32,
+    pub surah_headers: Vec<String>,
+    pub lines: Vec<MushafLineRecord>,
+    pub ayahs: Vec<MushafAyahRecord>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+pub struct AyahTafsirRecord {
+    pub ayah_number: u32,
+    pub surah: u32,
+    pub number_in_surah: u32,
+    pub tafsir_muyassar_ar: String,
+    pub translation_en: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+pub struct AthkarGroupRecord {
+    pub group_id: String,
+    pub name_ar: String,
+    pub name_en: String,
+    pub icon: String,
+    pub sort_order: u32,
+    pub category_count: u32,
+    pub item_count: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+pub struct AthkarItemRecord {
+    pub item_id: String,
+    pub category_id: String,
+    pub category_name_ar: String,
+    pub group_id: String,
+    pub sort_order: u32,
+    pub text_ar: String,
+    pub count_target: u32,
+    pub source_ar: Option<String>,
+    pub fadl_ar: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+pub struct SearchHitRecord {
+    pub kind: String,
+    pub id: String,
+    pub title: String,
+    pub snippet: String,
+    pub page: Option<u32>,
+    pub surah: Option<u32>,
+    pub ayah: Option<u32>,
+    pub category_id: Option<String>,
+}
+
 /// Strictly synchronous storage port abstracting `content.db` (RO) + `user.db` (RW).
 pub trait StoragePort {
     fn get_surah(&self, number: u32) -> CoreResult<Option<SurahRecord>>;
     fn get_ayah(&self, ayah_number: u32) -> CoreResult<Option<AyahRecord>>;
+    fn get_mushaf_page(&self, page: u32) -> CoreResult<MushafPageRecord>;
+    fn get_ayah_tafsir(&self, surah: u32, ayah: u32) -> CoreResult<AyahTafsirRecord>;
+    fn list_athkar_groups(&self) -> CoreResult<Vec<AthkarGroupRecord>>;
+    fn list_athkar_by_category(&self, category_key: &str) -> CoreResult<Vec<AthkarItemRecord>>;
+    fn search_content_fts(&self, query: &str, limit: usize) -> CoreResult<Vec<SearchHitRecord>>;
     fn search_ayahs(&self, query: &str, limit: usize) -> CoreResult<Vec<AyahSearchHit>>;
     fn search_athkar(&self, query: &str, limit: usize) -> CoreResult<Vec<AthkarSearchHit>>;
     fn search_cities(&self, query: &str, limit: usize) -> CoreResult<Vec<CitySearchHit>>;

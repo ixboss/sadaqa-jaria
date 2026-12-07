@@ -4,7 +4,7 @@
 // Zero user tables; 7 canonical Hisnul Muslim athkar_groups; FTS5 pre-normalized;
 // PRAGMA journal_mode=DELETE; VACUUM; meta.sha256.
 import { DatabaseSync } from 'node:sqlite';
-import { readFileSync, readdirSync, mkdirSync, rmSync } from 'node:fs';
+import { readFileSync, readdirSync, mkdirSync, rmSync, existsSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
@@ -13,7 +13,7 @@ import { normalizeArabic } from '../engines/search.js';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(HERE, '..', '..', '..');
 const DEFAULT_SEED_DIR = join(HERE, '..', 'seed');
-const DEFAULT_OUT_PATH = join(HERE, '..', 'build', 'content.db');
+const DEFAULT_OUT_PATH = join(REPO_ROOT, 'apps', 'ios-native', 'Resources', 'content.db');
 const DEFAULT_SCHEMA_PATH = join(REPO_ROOT, 'crates', 'core', 'sql', 'content_schema.sql');
 
 const ARABIC_RE = /[\u0600-\u06FF]/;
@@ -41,7 +41,7 @@ export const DEFAULT_RECITERS = Object.freeze([
 ]);
 
 const GROUP_RULES = [
-  ['morning_evening', /صباح|مسا/],
+  ['morning_evening', /صباح|(?:^|\s)(?:ال)?مسا(?:\s|$)/],
   ['sleep_waking', /نوم|استيقاظ|تقلب|فزع|رويا|حلم|منام/],
   ['prayer_mosque', /صلاه|صلا|مسجد|اذان|وضو|ركوع|سجود|تشهد|وتر|استخاره|قنوت|بعد السلام|تلاوه|جلسه بين السجدتين/],
   ['travel_weather', /سفر|مسافر|مقيم|ركوب|دابه|مطر|غيث|ريح|رعد|هلال|قريه|بلده|نزول منزل/],
@@ -52,7 +52,7 @@ const GROUP_RULES = [
 
 const SOLAR_RULES = [
   [/صباح/, 'fajr'],
-  [/مسا/, 'asr'],
+  [/(?:^|\s)(?:ال)?مسا(?:\s|$)/, 'asr'],
   [/نوم/, 'night'],
   [/بعد السلام/, 'after_prayer'],
 ];
@@ -94,7 +94,7 @@ function validatePages(pagesData, strictFullCorpus) {
   return headerPageBySurah;
 }
 
-function insertQuranAndMushaf(db, { uthmani, simple, pagesData, muyassar, strictFullCorpus }) {
+function insertQuranAndMushaf(db, { uthmani, simple, pagesData, muyassar, enTranslation, strictFullCorpus }) {
   if (strictFullCorpus) {
     if (uthmani.surahs?.length !== 114 || simple.surahs?.length !== 114) fail('quran editions must have 114 surahs');
     const total = uthmani.surahs.reduce((n, s) => n + s.ayahs.length, 0);
@@ -195,7 +195,27 @@ function insertQuranAndMushaf(db, { uthmani, simple, pagesData, muyassar, strict
     }
   }
 
-  return { ayahCount: ayahNumber, wordCount };
+  let translationCount = 0;
+  if (enTranslation?.surahs) {
+    if (strictFullCorpus && enTranslation.surahs.length !== 114) {
+      fail(`enTranslation must have 114 surahs, got ${enTranslation.surahs.length}`);
+    }
+    db.prepare(`
+      INSERT INTO translation_books (book_id, name_ar, name_en, language, bundled, version)
+      VALUES ('en_sahih', 'صحيح إنترناشيونال', 'Saheeh International', 'en', 1, '1')
+    `).run();
+    const insTr = db.prepare(`INSERT INTO translations (book_id, ayah_number, body) VALUES ('en_sahih', ?, ?)`);
+    for (const s of enTranslation.surahs) {
+      for (const a of s.ayahs) {
+        const meta = ayahMeta.get(`${s.number}:${a.numberInSurah}`);
+        if (!meta) fail(`enTranslation unknown ayah ${s.number}:${a.numberInSurah}`);
+        insTr.run(meta.global, a.text);
+        translationCount++;
+      }
+    }
+  }
+
+  return { ayahCount: ayahNumber, wordCount, translationCount };
 }
 
 function insertAthkar(db, hisn) {
@@ -265,7 +285,7 @@ export function buildContentDbFromFixtures({
   strictFullCorpus = false,
 }) {
   if (!fixtures) fail('fixtures object is required');
-  const { uthmani, simple, pagesData, muyassar, hisn, cities, reciters = DEFAULT_RECITERS, manifest } = fixtures;
+  const { uthmani, simple, pagesData, muyassar, enTranslation, hisn, cities, reciters = DEFAULT_RECITERS, manifest } = fixtures;
 
   mkdirSync(dirname(outPath), { recursive: true });
   for (const f of [outPath, `${outPath}-journal`, `${outPath}-wal`, `${outPath}-shm`]) {
@@ -277,7 +297,7 @@ export function buildContentDbFromFixtures({
   db.exec('BEGIN');
   db.exec(readFileSync(schemaPath, 'utf8'));
 
-  const quranStats = insertQuranAndMushaf(db, { uthmani, simple, pagesData, muyassar, strictFullCorpus });
+  const quranStats = insertQuranAndMushaf(db, { uthmani, simple, pagesData, muyassar, enTranslation, strictFullCorpus });
   const athkarStats = insertAthkar(db, hisn);
   insertCitiesAndReciters(db, cities, reciters);
 
@@ -325,6 +345,8 @@ export function buildContentDbFromSeeds({
   const uthmani = JSON.parse(readFileSync(join(seedDir, 'quran-uthmani.json'), 'utf8')).data;
   const simple = JSON.parse(readFileSync(join(seedDir, 'quran-simple.json'), 'utf8')).data;
   const muyassar = JSON.parse(readFileSync(join(seedDir, 'tafsir-ar.muyassar.json'), 'utf8')).tafsir;
+  const enPath = join(seedDir, 'quran-en-sahih.json');
+  const enTranslation = existsSync(enPath) ? JSON.parse(readFileSync(enPath, 'utf8')).data : null;
   const hisn = JSON.parse(readFileSync(join(seedDir, 'hisn.json'), 'utf8'));
   const cities = JSON.parse(readFileSync(join(seedDir, 'cities.json'), 'utf8')).rows;
   const mushafDir = join(seedDir, 'mushaf-qpc1');
@@ -338,12 +360,14 @@ export function buildContentDbFromSeeds({
     outPath,
     schemaPath,
     strictFullCorpus: true,
-    fixtures: { uthmani, simple, pagesData, muyassar, hisn, cities, manifest },
+    fixtures: { uthmani, simple, pagesData, muyassar, enTranslation, hisn, cities, manifest },
   });
 }
 
 const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
-  const res = buildContentDbFromSeeds();
-  console.log(`OK → ${res.outPath} (ayahs=${res.ayahCount}, words=${res.wordCount}, athkar=${res.itemCount}, cities=${res.cityCount}, sha256=${res.sha256.slice(0, 12)}…)`);
+  const outIdx = process.argv.indexOf('--out');
+  const outPath = outIdx >= 0 && process.argv[outIdx + 1] ? resolve(process.argv[outIdx + 1]) : DEFAULT_OUT_PATH;
+  const res = buildContentDbFromSeeds({ outPath });
+  console.log(`OK → ${res.outPath} (ayahs=${res.ayahCount}, words=${res.wordCount}, en=${res.translationCount}, athkar=${res.itemCount}, cities=${res.cityCount}, sha256=${res.sha256.slice(0, 12)}…)`);
 }

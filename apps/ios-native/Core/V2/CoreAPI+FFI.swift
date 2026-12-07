@@ -161,4 +161,45 @@ extension CoreWidgetSnapshot {
         )
     }
 }
+
+extension CoreMushafPageRecord {
+    static func fromFfi(_ p: MushafPageRecord) -> CoreMushafPageRecord {
+        CoreMushafPageRecord(
+            pageNumber: p.pageNumber,
+            juz: p.juz,
+            hizb: p.hizb,
+            surahHeaders: p.surahHeaders,
+            lines: p.lines.map {
+                CoreMushafLineRecord(lineNumber: $0.lineNumber, kind: $0.kind, surah: $0.surah, ayahNumber: $0.ayahNumber, codeV1: $0.codeV1, textQpcHafs: $0.textQpcHafs)
+            },
+            ayahs: p.ayahs.map {
+                CoreMushafAyahRecord(ayahNumber: $0.ayahNumber, surah: $0.surah, numberInSurah: $0.numberInSurah, surahNameAr: $0.surahNameAr, surahNameEn: $0.surahNameEn, page: $0.page, juz: $0.juz, textQpcHafs: $0.textQpcHafs, textNorm: $0.textNorm)
+            }
+        )
+    }
+}
+
+extension CoreAyahTafsirRecord {
+    static func fromFfi(_ t: AyahTafsirRecord) -> CoreAyahTafsirRecord {
+        CoreAyahTafsirRecord(ayahNumber: t.ayahNumber, surah: t.surah, numberInSurah: t.numberInSurah, tafsirMuyassarAr: t.tafsirMuyassarAr, translationEn: t.translationEn)
+    }
+}
+
+extension CoreAthkarGroupRecord {
+    static func fromFfi(_ g: AthkarGroupRecord) -> CoreAthkarGroupRecord {
+        CoreAthkarGroupRecord(groupId: g.groupId, nameAr: g.nameAr, nameEn: g.nameEn, icon: g.icon, sortOrder: g.sortOrder, categoryCount: g.categoryCount, itemCount: g.itemCount)
+    }
+}
+
+extension CoreAthkarItemRecord {
+    static func fromFfi(_ i: AthkarItemRecord) -> CoreAthkarItemRecord {
+        CoreAthkarItemRecord(itemId: i.itemId, categoryId: i.categoryId, categoryNameAr: i.categoryNameAr, groupId: i.groupId, sortOrder: i.sortOrder, textAr: i.textAr, countTarget: i.countTarget, sourceAr: i.sourceAr, fadlAr: i.fadlAr)
+    }
+}
+
+extension CoreSearchHitRecord {
+    static func fromFfi(_ h: SearchHitRecord) -> CoreSearchHitRecord {
+        CoreSearchHitRecord(kind: h.kind, id: h.id, title: h.title, snippet: h.snippet, page: h.page, surah: h.surah, ayah: h.ayah, categoryId: h.categoryId)
+    }
+}
 #endif

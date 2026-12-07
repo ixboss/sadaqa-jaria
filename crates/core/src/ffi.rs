@@ -8,6 +8,11 @@ use crate::storage::{SqliteStorage, StoragePort, write_widget_snapshot_json};
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 
+pub use crate::storage::{
+    AthkarGroupRecord, AthkarItemRecord, AyahTafsirRecord, MushafAyahRecord, MushafLineRecord,
+    MushafPageRecord, SearchHitRecord,
+};
+
 pub use crate::ffi_storage_types::{
     FfiAthkarSearchHit, FfiAyahSearchHit, FfiBookmarkRecord, FfiCitySearchHit, FfiSalahLogEntry,
     FfiSalahName, FfiSalahStatus, FfiUserProgress, FfiWidgetPrayerItem, FfiWidgetSnapshot,
@@ -69,6 +74,42 @@ impl SadaqaCore {
         let h = to_hijri_with_offset(year, month, day, offset_days)?;
         let name = month_name_ar(h.month)?;
         Ok(FfiHijriDate::from_hijri_with_name(h, name))
+    }
+
+    pub fn get_mushaf_page(&self, page: u32) -> Result<MushafPageRecord, CoreFfiError> {
+        let guard = self.lock_storage()?;
+        Ok(guard.get_mushaf_page(page)?)
+    }
+
+    pub fn get_ayah_tafsir(
+        &self,
+        surah: u32,
+        ayah: u32,
+    ) -> Result<AyahTafsirRecord, CoreFfiError> {
+        let guard = self.lock_storage()?;
+        Ok(guard.get_ayah_tafsir(surah, ayah)?)
+    }
+
+    pub fn list_athkar_groups(&self) -> Result<Vec<AthkarGroupRecord>, CoreFfiError> {
+        let guard = self.lock_storage()?;
+        Ok(guard.list_athkar_groups()?)
+    }
+
+    pub fn list_athkar_by_category(
+        &self,
+        category_key: String,
+    ) -> Result<Vec<AthkarItemRecord>, CoreFfiError> {
+        let guard = self.lock_storage()?;
+        Ok(guard.list_athkar_by_category(&category_key)?)
+    }
+
+    pub fn search_content_fts(
+        &self,
+        query: String,
+        limit: u32,
+    ) -> Result<Vec<SearchHitRecord>, CoreFfiError> {
+        let guard = self.lock_storage()?;
+        Ok(guard.search_content_fts(&query, limit as usize)?)
     }
 
     pub fn search_ayahs(
