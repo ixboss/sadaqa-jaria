@@ -7,6 +7,7 @@
 // - Atomic `widget_snapshot.json` publisher on city/method/schedule/digit change
 // ============================================================================
 
+import CoreLocation
 import Foundation
 
 public enum V2TodayGravityMode: String, Equatable, Sendable {
@@ -255,7 +256,13 @@ public final class V2TodayViewModel: ObservableObject {
     }
 
     public var isAnchorLocked: Bool { layout.isAnchorLocked }
-    public var qiblaCardMode: V2QiblaCardMode { V2QiblaCardMode.resolve(heroSalahCheckInState, salahModuleVisible: layout.isVisible(.salahCheckIn)) }
+    /// Wave 2.6A: Top-left Qibla Bento card stays permanently in live compass mode.
+    public var qiblaCardMode: V2QiblaCardMode { .compass }
+    /// Non-nil ONLY during an unlogged post-prayer window when Salah Check-In is visible (drives thumb-zone capsule).
+    public var thumbZoneSalahCapsulePrompt: V2SalahCheckInPrompt? {
+        guard layout.isVisible(.salahCheckIn), case .prompt(let prompt) = heroSalahCheckInState else { return nil }
+        return prompt
+    }
     public var activeConfig: CorePrayerConfig { city.prayerConfig(methodOverride: method, madhabOverride: madhab) }
     public var nextPrayerDate: Date { Date(timeIntervalSince1970: TimeInterval(nextPrayerAtMs) / 1000.0) }
     public var currentInspirationItem: V2DailyInspirationItem { V2DailyInspirationItem.forTab(selectedInspirationTab) }
@@ -454,6 +461,19 @@ public final class V2TodayViewModel: ObservableObject {
         V2GPSFixStore.clear(defaults: defaults)
         defaults.set(newCity.defaultMethod.rawValue, forKey: V2OnboardingStore.Keys.method)
         refresh(now: now, publishSnapshot: true)
+    }
+
+    /// 1-tap offline Haversine GPS city refresh (zero reverse geocoding); keeps exact GPS coordinate for prayer & Qibla math.
+    @discardableResult
+    public func updateCityFromGPS(coordinate: CLLocationCoordinate2D, now: Date = Date()) -> V2OfflineCity {
+        let nearest = V2OfflineCityCatalog.nearestCity(to: coordinate)
+        let exactCity = nearest.withExactCoordinate(lat: coordinate.latitude, lng: coordinate.longitude)
+        city = exactCity; method = nearest.defaultMethod
+        defaults.set(nearest.id, forKey: V2OnboardingStore.Keys.cityId)
+        defaults.set(nearest.defaultMethod.rawValue, forKey: V2OnboardingStore.Keys.method)
+        V2GPSFixStore.save(lat: coordinate.latitude, lng: coordinate.longitude, cityId: nearest.id, defaults: defaults)
+        refresh(now: now, publishSnapshot: true)
+        return exactCity
     }
 
     public func updateMethod(_ newMethod: CoreCalculationMethod, now: Date = Date()) {

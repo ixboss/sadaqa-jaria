@@ -55,6 +55,7 @@ public struct V2SettingsView: View {
     @AppStorage(V2MushafPageTurnMode.storageKey) private var pageTurnModeRaw: String = V2MushafPageTurnMode.horizontalSlide.rawValue
     @State private var showCityPicker: Bool = false
     @State private var diagnosticCopied: Bool = false
+    @StateObject private var gpsLocator = V2GPSCityLocator()
 
     private func txt(_ ar: String, _ en: String) -> String { l10n.isArabic ? ar : en }
 
@@ -183,6 +184,40 @@ public struct V2SettingsView: View {
                         .foregroundStyle(palette.goldAccent)
                 }
             }
+            .listRowBackground(palette.surface)
+
+            Button {
+                gpsLocator.requestCurrentCity { coord in
+                    todayViewModel.updateCityFromGPS(coordinate: coord)
+                    Task { await todayViewModel.resyncAdhanAlerts() }
+                }
+            } label: {
+                HStack(spacing: 10) {
+                    if gpsLocator.isLocating {
+                        ProgressView()
+                            .controlSize(.small)
+                            .tint(palette.emeraldAccent)
+                    } else {
+                        Image(systemName: "location.fill")
+                            .foregroundStyle(palette.emeraldAccent)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(txt(
+                            gpsLocator.isLocating ? "جارٍ تحديد موقعك محلياً..." : "تحديث الموقع عبر GPS (دون إنترنت)",
+                            gpsLocator.isLocating ? "Locating offline..." : "Refresh Location via GPS (Offline)"
+                        ))
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(palette.emeraldAccent)
+                        if let note = gpsLocator.statusNote {
+                            Text(note)
+                                .font(.caption2)
+                                .foregroundStyle(palette.secondaryInk)
+                        }
+                    }
+                    Spacer()
+                }
+            }
+            .disabled(gpsLocator.isLocating)
             .listRowBackground(palette.surface)
         }
     }

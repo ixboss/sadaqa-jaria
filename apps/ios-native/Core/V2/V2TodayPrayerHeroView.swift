@@ -125,7 +125,7 @@ public struct V2TodayPrayerHeroView: View {
             EmptyView()
         case .prompt(let prompt):
             HStack(spacing: 8) {
-                Text("\(l10n.t(.didYouPray)) \(l10n.salahName(prompt.prayer))\(l10n.isArabic ? "؟" : "?")")
+                Text(verbatim: l10n.salahCheckInQuestion(for: prompt.prayer))
                     .font(.caption.weight(.bold))
                     .lineLimit(1)
                     .minimumScaleFactor(0.82)
@@ -177,7 +177,7 @@ public struct V2TodayPrayerHeroView: View {
                 HStack(spacing: 8) {
                     Image(systemName: "hands.sparkles.fill")
                         .font(.caption.weight(.bold))
-                    Text(postPrayerAthkarLabel(for: prayer))
+                    Text(verbatim: postPrayerAthkarLabel(for: prayer))
                         .font(.caption.weight(.bold))
                         .lineLimit(1)
                         .minimumScaleFactor(0.85)
@@ -200,10 +200,7 @@ public struct V2TodayPrayerHeroView: View {
     }
 
     private func postPrayerAthkarLabel(for prayer: CoreSalahName) -> String {
-        if l10n.isArabic {
-            return "\(l10n.t(.afterPrayerAthkarPrefix)) \(l10n.salahName(prayer))"
-        }
-        return "\(l10n.t(.afterPrayerAthkarPrefix)) \(l10n.salahName(prayer))"
+        l10n.postPrayerAthkarLabel(for: prayer)
     }
 
     // MARK: - Single-Row RTL Prayer Horizon Strip (Fajr -> Isha, Tap to Expand)

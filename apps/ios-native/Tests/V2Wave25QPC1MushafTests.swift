@@ -184,4 +184,42 @@ final class V2Wave25QPC1MushafTests: XCTestCase {
         XCTAssertFalse(yml.contains("QCF_P001"))
         XCTAssertFalse(yml.contains("- p1.ttf"))
     }
+
+    // MARK: - 5. Wave 2.6A Snapshot-Backed PageCurl LRU Cache & Memory-Warning Eviction
+
+    func testWave26APageSnapshotCacheLRUCapAndMemoryWarningEviction() throws {
+        #if canImport(UIKit)
+        let nc = NotificationCenter()
+        let snapshotCache = V2MushafPageSnapshotCache(maxCapacity: 5, prefetchRadius: 2, notificationCenter: nc)
+        let fontCache = V2QPC1FontCache(urlResolver: { _ in nil })
+        let spec = V2MushafSnapshotSpec(
+            size: CGSize(width: 390, height: 760),
+            scale: 2.0,
+            palette: AtharTheme.dark,
+            useArabicIndicDigits: true
+        )
+
+        for page in 1...8 {
+            let pageData = V2MushafPageData(
+                pageNumber: page, juz: 1, hizb: 1, surahNumber: 2,
+                surahNameAr: "سورة البقرة", surahNameEn: "Al-Baqarah",
+                lines: [V2MushafLine(lineNumber: 1, kind: .ayahLine, ayahNumbers: [UInt32(page)], codeV1Glyphs: "", textQPCHafs: "بِسْمِ ٱللَّهِ")],
+                ayahs: []
+            )
+            let img = try XCTUnwrap(snapshotCache.snapshot(for: pageData, spec: spec, fontCache: fontCache))
+            XCTAssertEqual(img.scale, 2.0, accuracy: 0.01)
+            XCTAssertEqual(img.size.width, 390, accuracy: 1.0)
+            XCTAssertEqual(img.size.height, 760, accuracy: 1.0)
+            XCTAssertLessThanOrEqual(snapshotCache.cachedCount, 5)
+        }
+
+        XCTAssertEqual(snapshotCache.cachedCount, 5)
+        XCTAssertEqual(snapshotCache.evictionCount, 3)
+        XCTAssertEqual(snapshotCache.cachedPagesLRUOrder, [4, 5, 6, 7, 8])
+
+        nc.post(name: V2QPC1FontCache.memoryWarningNotificationName, object: nil)
+        XCTAssertEqual(snapshotCache.cachedCount, 0, "Snapshot cache must clear on memory warning")
+        XCTAssertTrue(snapshotCache.cachedPagesLRUOrder.isEmpty)
+        #endif
+    }
 }

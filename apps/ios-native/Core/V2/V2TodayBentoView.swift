@@ -100,6 +100,7 @@ public struct V2TodayBentoView: View {
     @State private var liveHeadingDegrees: Double?
     @State private var wasQiblaAligned: Bool = false
     @State private var draggingModule: V2BentoModuleKind?
+    @StateObject private var gpsLocator = V2GPSCityLocator()
 
     @MainActor
     public init(
@@ -193,6 +194,8 @@ public struct V2TodayBentoView: View {
         ScrollView { bodyContent }
             .safeAreaPadding(.bottom, 28)
             .background(palette.canvas)
+            .overlay(alignment: .top) { topSafeAreaFadeMask }
+            .overlay(alignment: .bottom) { thumbZoneSalahCapsuleOverlay }
             .sensoryFeedback(.selection, trigger: selectionFeedbackCount)
             .sensoryFeedback(.impact(weight: .medium, intensity: 0.75), trigger: reorderHapticCount)
             .sensoryFeedback(.impact(weight: .medium, intensity: 0.85), trigger: qiblaAlignHapticCount)
@@ -230,19 +233,39 @@ public struct V2TodayBentoView: View {
                     .foregroundStyle(palette.primaryInk)
                     .lineLimit(1)
 
-                HStack(spacing: 5) {
-                    Image(systemName: "location.fill")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(palette.emeraldAccent)
-                    Text(locationText)
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(palette.secondaryInk)
-                        .lineLimit(1)
+                Button {
+                    selectionFeedbackCount += 1
+                    gpsLocator.requestCurrentCity { coord in
+                        viewModel.updateCityFromGPS(coordinate: coord)
+                        Task { await viewModel.resyncAdhanAlerts() }
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        if gpsLocator.isLocating {
+                            ProgressView()
+                                .controlSize(.mini)
+                                .tint(palette.emeraldAccent)
+                        } else {
+                            Image(systemName: "location.fill")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(palette.emeraldAccent)
+                        }
+                        Text(verbatim: locationText)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(palette.secondaryInk)
+                            .lineLimit(1)
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(palette.secondaryInk.opacity(0.75))
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(palette.surface, in: Capsule())
+                    .overlay(Capsule().strokeBorder(palette.border, lineWidth: 1))
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 4)
-                .background(palette.surface, in: Capsule())
-                .overlay(Capsule().strokeBorder(palette.border, lineWidth: 1))
+                .buttonStyle(.plain)
+                .disabled(gpsLocator.isLocating)
+                .accessibilityLabel(l10n.isArabic ? "تحديث الموقع عبر GPS" : "Refresh location via GPS")
             }
 
             Spacer(minLength: 8)
@@ -395,29 +418,70 @@ public struct V2TodayBentoView: View {
         )
     }
 
-    /// Top Qibla card: compass ring, or the docked calm Salah check-in during the unlogged post-prayer window.
-    private var liveQiblaTile: some View {
-        ZStack {
-            switch viewModel.qiblaCardMode {
-            case .compass:
-                qiblaCompassTile.transition(.opacity)
-            case .salahCheckIn(let prompt):
-                V2QiblaSalahDockCard(
-                    prompt: prompt, l10n: l10n, palette: palette, cornerRadius: 20,
-                    onPrayed: { logDockedSalah(.prayed) },
-                    onLater: { logDockedSalah(.missed) }
-                )
-                .transition(.opacity)
-            }
+    /// Subtle top safe-area blur + canvas gradient scrim so scrolling cards never clash with Dynamic Island / status bar.
+    private var topSafeAreaFadeMask: some View {
+        GeometryReader { proxy in
+            let topInset = max(proxy.safeAreaInsets.top, 44)
+            LinearGradient(
+                stops: [
+                    .init(color: palette.canvas.opacity(0.96), location: 0.0),
+                    .init(color: palette.canvas.opacity(0.80), location: 0.68),
+                    .init(color: palette.canvas.opacity(0.0), location: 1.0)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .background(
+                Rectangle()
+                    .fill(.ultraThinMaterial)
+                    .mask(
+                        LinearGradient(
+                            stops: [
+                                .init(color: .black, location: 0.0),
+                                .init(color: .black.opacity(0.60), location: 0.65),
+                                .init(color: .clear, location: 1.0)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+            )
+            .frame(height: topInset + 16)
+            .ignoresSafeArea(edges: .top)
+            .allowsHitTesting(false)
         }
-        .animation(V2QiblaDockMotion.animation(reduceMotion: reduceMotion), value: viewModel.qiblaCardMode)
+        .allowsHitTesting(false)
     }
 
-    private func logDockedSalah(_ status: CoreSalahStatus) {
-        selectionFeedbackCount += 1
-        withAnimation(V2QiblaDockMotion.animation(reduceMotion: reduceMotion)) {
-            viewModel.logSalahCheckIn(status)
+    /// Floating thumb-zone Salah check-in capsule above native iOS 26 TabView safe area (zero extra scroll bloat).
+    @ViewBuilder
+    private var thumbZoneSalahCapsuleOverlay: some View {
+        if !viewModel.isEditMode, let prompt = viewModel.thumbZoneSalahCapsulePrompt {
+            V2TodaySalahCapsule(
+                prompt: prompt,
+                l10n: l10n,
+                palette: palette,
+                onPrayed: {
+                    withAnimation(V2QiblaDockMotion.animation(reduceMotion: reduceMotion)) {
+                        viewModel.logSalahCheckIn(.prayed)
+                    }
+                },
+                onDismiss: {
+                    selectionFeedbackCount += 1
+                    withAnimation(V2QiblaDockMotion.animation(reduceMotion: reduceMotion)) {
+                        viewModel.dismissActiveSalahCheckIn()
+                    }
+                }
+            )
+            .padding(.horizontal, 16)
+            .padding(.bottom, 10)
+            .transition(.move(edge: .bottom).combined(with: .opacity))
         }
+    }
+
+    /// Top Qibla card: permanently renders the full live Qibla compass ring.
+    private var liveQiblaTile: some View {
+        qiblaCompassTile
     }
 
     private var qiblaCompassTile: some View {
@@ -575,7 +639,7 @@ public struct V2TodayBentoView: View {
         case .hidden:
             EmptyView()
         case .prompt:
-            EmptyView() // docked inside the top Qibla card (V2QiblaSalahDockCard)
+            EmptyView() // shown in floating thumb-zone V2TodaySalahCapsule
 
         case .postPrayerAthkar(let prayer, _):
             Button {
@@ -585,7 +649,7 @@ public struct V2TodayBentoView: View {
                 HStack(spacing: 5) {
                     Image(systemName: "hands.sparkles.fill")
                         .font(.caption2.weight(.bold))
-                    Text("\(l10n.t(.afterPrayerAthkarPrefix)) \(l10n.salahName(prayer))")
+                    Text(verbatim: l10n.postPrayerAthkarLabel(for: prayer))
                         .font(.caption2.weight(.bold))
                         .lineLimit(1)
                     Spacer(minLength: 2)

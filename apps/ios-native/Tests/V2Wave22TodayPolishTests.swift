@@ -5,6 +5,7 @@
 // Wave 2.5B: offline Haversine GPS city (Zagazig), docked Salah check-in, Kaaba needle tip.
 // ============================================================================
 
+import CoreLocation
 import Foundation
 import SwiftUI
 import XCTest
@@ -427,13 +428,51 @@ final class V2Wave22TodayPolishTests: XCTestCase {
         func at(_ ms: Int64, _ min: Double) -> Date { Date(timeIntervalSince1970: TimeInterval(ms) / 1000.0 + min * 60) }
         let pub = V2WidgetSnapshotPublisher(core: core, baseURL: tempDir, reloadWidgetsOnPublish: false)
         let vm = V2TodayViewModel(core: core, defaults: defaults, publisher: pub, checkInExpiryMinutes: 90, now: at(times.dhuhr, 10))
-        guard case .salahCheckIn(let prompt) = vm.qiblaCardMode else { return XCTFail("Expected docked check-in in unlogged window") }
-        XCTAssertEqual(prompt.prayer, .dhuhr); vm.logSalahCheckIn(.prayed, now: at(times.dhuhr, 10)); XCTAssertEqual(vm.qiblaCardMode, .compass)
+        // Wave 2.6A: Qibla card permanently stays in .compass mode while thumb-zone capsule drives check-in
+        XCTAssertEqual(vm.qiblaCardMode, .compass)
+        XCTAssertEqual(vm.thumbZoneSalahCapsulePrompt?.prayer, .dhuhr)
+        vm.logSalahCheckIn(.prayed, now: at(times.dhuhr, 10))
+        XCTAssertEqual(vm.qiblaCardMode, .compass)
+        XCTAssertNil(vm.thumbZoneSalahCapsulePrompt)
         vm.refresh(now: at(times.asr, 10))
-        XCTAssertNotEqual(vm.qiblaCardMode, .compass, "Expected docked Asr check-in")
-        vm.logSalahCheckIn(.missed, now: at(times.asr, 10)); XCTAssertEqual(vm.qiblaCardMode, .compass)
-        vm.refresh(now: at(times.asr, 95)); XCTAssertEqual(vm.qiblaCardMode, .compass)
+        XCTAssertEqual(vm.qiblaCardMode, .compass)
+        XCTAssertEqual(vm.thumbZoneSalahCapsulePrompt?.prayer, .asr)
+        vm.dismissActiveSalahCheckIn()
+        XCTAssertEqual(vm.qiblaCardMode, .compass)
+        XCTAssertNil(vm.thumbZoneSalahCapsulePrompt)
+        vm.refresh(now: at(times.asr, 95))
+        XCTAssertEqual(vm.qiblaCardMode, .compass)
+        XCTAssertNil(vm.thumbZoneSalahCapsulePrompt)
         XCTAssertNil(V2QiblaDockMotion.animation(reduceMotion: true))
+    }
+
+    // MARK: - 9. Wave 2.6A BiDi Arabic Copy, 1-Tap GPS Refresh & Thumb-Zone Salah Capsule
+    func testWave26ABiDiCopyGPSRefreshAndThumbZoneCapsule() throws {
+        let core = MockCoreAPI(); let (defaults, suite) = makeIsolatedDefaults(); let tempDir = try makeTempDir()
+        defer { defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: tempDir) }
+        let l10n = V2L10n(defaults: defaults)
+        l10n.setLanguage(.arabic)
+
+        // Natural Arabic BiDi strings across all 5 prayers
+        let expected: [(CoreSalahName, String, String)] = [
+            (.fajr, "أذكار بعد صلاة الفجر", "صلّيت الفجر؟"),
+            (.dhuhr, "أذكار بعد صلاة الظهر", "صلّيت الظهر؟"),
+            (.asr, "أذكار بعد صلاة العصر", "صلّيت العصر؟"),
+            (.maghrib, "أذكار بعد صلاة المغرب", "صلّيت المغرب؟"),
+            (.isha, "أذكار بعد صلاة العشاء", "صلّيت العشاء؟")
+        ]
+        for (prayer, athkar, question) in expected {
+            XCTAssertEqual(l10n.postPrayerAthkarLabel(for: prayer), athkar)
+            XCTAssertEqual(l10n.salahCheckInQuestion(for: prayer), question)
+        }
+
+        // 1-tap offline Haversine GPS refresh updates city to Zagazig without onboarding
+        let pub = V2WidgetSnapshotPublisher(core: core, baseURL: tempDir, reloadWidgetsOnPublish: false)
+        let vm = V2TodayViewModel(core: core, defaults: defaults, publisher: pub)
+        let resolved = vm.updateCityFromGPS(coordinate: CLLocationCoordinate2D(latitude: 30.5877, longitude: 31.5020))
+        XCTAssertEqual(resolved.id, "eg-zagazig")
+        XCTAssertEqual(vm.city.id, "eg-zagazig")
+        XCTAssertEqual(V2GPSFixStore.storedCity(defaults: defaults)?.id, "eg-zagazig")
     }
     func testWave25BKaabaNeedleTipWiredAndZeroReverseGeocoder() throws {
         XCTAssertFalse(V2KaabaGlyph.faces(in: CGRect(x: 0, y: 0, width: 16, height: 16)).band.boundingRect.isEmpty)

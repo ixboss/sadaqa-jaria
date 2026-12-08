@@ -145,6 +145,20 @@ public final class V2L10n: ObservableObject {
         }
     }
 
+    /// Pre-composed BiDi-safe post-prayer Athkar label (use with `Text(verbatim:)` to avoid SwiftUI FSI/PDI reversal).
+    public func postPrayerAthkarLabel(for salah: CoreSalahName) -> String {
+        isArabic
+            ? "أذكار بعد صلاة \(salahName(salah))"
+            : "After-Prayer Athkar · \(salahName(salah))"
+    }
+
+    /// Pre-composed BiDi-safe Salah check-in question (e.g. "صلّيت العصر؟").
+    public func salahCheckInQuestion(for salah: CoreSalahName) -> String {
+        isArabic
+            ? "صلّيت \(salahName(salah))؟"
+            : "Did you pray \(salahName(salah))?"
+    }
+
     public func cityName(_ city: V2OfflineCity) -> String {
         isArabic ? city.nameAr : city.nameEn
     }

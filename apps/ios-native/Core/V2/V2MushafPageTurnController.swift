@@ -108,18 +108,63 @@ public enum V2MushafPageTurnMode: String, CaseIterable, Identifiable, Codable, S
 // MARK: - UIKit 120fps UIPageViewController Wrapper (.scroll & .pageCurl)
 
 #if canImport(UIKit)
-private final class V2MushafPageHostController: UIHostingController<AnyView> {
+private final class V2MushafPageHostController: UIViewController {
     let pageNumber: Int
+    private let hostingController: UIHostingController<AnyView>
+    private let snapshotImageView: UIImageView
+
+    var rootView: AnyView {
+        get { hostingController.rootView }
+        set { hostingController.rootView = newValue }
+    }
 
     init(pageNumber: Int, rootView: AnyView, backgroundColor: UIColor) {
         self.pageNumber = pageNumber
-        super.init(rootView: rootView)
+        self.hostingController = UIHostingController(rootView: rootView)
+        self.snapshotImageView = UIImageView()
+        super.init(nibName: nil, bundle: nil)
         self.view.backgroundColor = backgroundColor
+        self.hostingController.view.backgroundColor = backgroundColor
     }
 
     @available(*, unavailable)
     required init?(coder aDecoder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        addChild(hostingController)
+        hostingController.view.frame = view.bounds
+        hostingController.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(hostingController.view)
+        hostingController.didMove(toParent: self)
+
+        snapshotImageView.frame = view.bounds
+        snapshotImageView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        snapshotImageView.contentMode = .scaleToFill
+        snapshotImageView.isUserInteractionEnabled = false
+        snapshotImageView.isHidden = true
+        view.addSubview(snapshotImageView)
+    }
+
+    func updateBackgroundColor(_ color: UIColor) {
+        view.backgroundColor = color
+        hostingController.view.backgroundColor = color
+    }
+
+    /// Swaps between flat snapshot UIImageView (zero live CoreText/SwiftUI redraw during `.pageCurl`)
+    /// and live interactive CoreText hosting view when settled.
+    func setSnapshotMode(_ enabled: Bool, image: UIImage?) {
+        if enabled, let image {
+            snapshotImageView.image = image
+            snapshotImageView.isHidden = false
+            hostingController.view.isHidden = true
+        } else {
+            hostingController.view.isHidden = false
+            snapshotImageView.isHidden = true
+            snapshotImageView.image = nil
+        }
     }
 }
 
@@ -197,6 +242,7 @@ public struct V2MushafUIKitPagerRepresentable: UIViewControllerRepresentable {
         var parent: V2MushafUIKitPagerRepresentable
         private var displayedPage: Int = 0
         private var slots: [Int: V2MushafPageHostController] = [:]
+        private let snapshotCache = V2MushafPageSnapshotCache()
         private var lastSignature: RenderSignature
 
         init(parent: V2MushafUIKitPagerRepresentable) {
@@ -244,7 +290,7 @@ public struct V2MushafUIKitPagerRepresentable: UIViewControllerRepresentable {
         private func slot(for page: Int) -> V2MushafPageHostController {
             let clamped = V2QPC1FontCache.clampedPage(page)
             if let cached = slots[clamped] {
-                cached.view.backgroundColor = canvasUIColor
+                cached.updateBackgroundColor(canvasUIColor)
                 return cached
             }
             let staleKeys = slots.keys.filter { abs($0 - displayedPage) > 3 }
@@ -258,14 +304,55 @@ public struct V2MushafUIKitPagerRepresentable: UIViewControllerRepresentable {
             return vc
         }
 
+        private var usesCurlSnapshots: Bool {
+            parent.mode == .pageCurl && parent.viewModel.readingMode == .qpc15Line
+        }
+
+        private func snapshotSpec(for pvc: UIPageViewController) -> V2MushafSnapshotSpec? {
+            let size = pvc.view.bounds.size
+            guard size.width >= 120, size.height >= 200 else { return nil }
+            let scale = pvc.view.window?.screen.scale ?? pvc.traitCollection.displayScale
+            return V2MushafSnapshotSpec(
+                size: size,
+                scale: scale > 0 ? scale : 2.0,
+                palette: parent.palette,
+                useArabicIndicDigits: parent.useArabicIndicDigits,
+                isHifzMode: parent.viewModel.isHifzMode,
+                revealedHifzAyahs: parent.viewModel.revealedHifzAyahs
+            )
+        }
+
+        private func activateSnapshot(on host: V2MushafPageHostController, pvc: UIPageViewController) {
+            guard usesCurlSnapshots, let spec = snapshotSpec(for: pvc) else { return }
+            let key = V2MushafSnapshotKey(page: host.pageNumber, spec: spec)
+            let img = snapshotCache.cachedImage(for: key)
+                ?? snapshotCache.snapshot(for: parent.viewModel.pageData(for: host.pageNumber), spec: spec, fontCache: parent.viewModel.fontCache)
+            host.setSnapshotMode(img != nil, image: img)
+        }
+
+        private func restoreLiveViews(in controllers: [UIViewController]) {
+            for vc in controllers {
+                (vc as? V2MushafPageHostController)?.setSnapshotMode(false, image: nil)
+            }
+        }
+
+        private func prefetchSnapshots(around page: Int, in pvc: UIPageViewController) {
+            guard usesCurlSnapshots, let spec = snapshotSpec(for: pvc) else { return }
+            let pages = V2QPC1FontCache.prefetchWindow(around: page, radius: snapshotCache.prefetchRadius)
+                .map { parent.viewModel.pageData(for: $0) }
+            snapshotCache.prefetch(pages: pages, spec: spec, fontCache: parent.viewModel.fontCache)
+        }
+
         /// Rebuilds cached page hosting views ONLY when content-affecting state changes.
         /// HUD visibility toggles never touch the hosting controllers (zero canvas reflow).
         func refreshSlotContentIfNeeded() {
             let currentSig = Self.signature(for: parent)
             guard currentSig != lastSignature else { return }
             lastSignature = currentSig
+            snapshotCache.clear()
             for (page, vc) in slots {
-                vc.view.backgroundColor = canvasUIColor
+                vc.updateBackgroundColor(canvasUIColor)
+                vc.setSnapshotMode(false, image: nil)
                 vc.rootView = makeRootView(for: page)
             }
         }
@@ -275,11 +362,28 @@ public struct V2MushafUIKitPagerRepresentable: UIViewControllerRepresentable {
             guard target != displayedPage else { return }
             let direction: UIPageViewController.NavigationDirection = target > displayedPage ? .reverse : .forward
             displayedPage = target
+            let targetSlot = slot(for: target)
             if pvc.isDoubleSided && animated {
+                let activeControllers = pvc.viewControllers ?? []
+                if usesCurlSnapshots {
+                    for vc in activeControllers {
+                        if let host = vc as? V2MushafPageHostController { activateSnapshot(on: host, pvc: pvc) }
+                    }
+                    activateSnapshot(on: targetSlot, pvc: pvc)
+                }
                 let backface = V2MushafCurlBackfaceViewController(targetPage: target, tintColor: curlBackfaceUIColor)
-                pvc.setViewControllers([slot(for: target), backface], direction: direction, animated: true)
+                pvc.setViewControllers([targetSlot, backface], direction: direction, animated: true) { [weak self, weak pvc] _ in
+                    guard let self else { return }
+                    self.restoreLiveViews(in: activeControllers + [targetSlot])
+                    if let pvc { self.prefetchSnapshots(around: target, in: pvc) }
+                }
             } else {
-                pvc.setViewControllers([slot(for: target)], direction: direction, animated: animated)
+                targetSlot.setSnapshotMode(false, image: nil)
+                pvc.setViewControllers([targetSlot], direction: direction, animated: animated)
+                DispatchQueue.main.async { [weak self, weak pvc] in
+                    guard let self, let pvc else { return }
+                    self.prefetchSnapshots(around: target, in: pvc)
+                }
             }
         }
 
@@ -304,10 +408,21 @@ public struct V2MushafUIKitPagerRepresentable: UIViewControllerRepresentable {
             return pvc.isDoubleSided ? V2MushafCurlBackfaceViewController(targetPage: prevPage, tintColor: curlBackfaceUIColor) : slot(for: prevPage)
         }
 
+        public func pageViewController(_ pvc: UIPageViewController, willTransitionTo pendingViewControllers: [UIViewController]) {
+            guard usesCurlSnapshots else { return }
+            for vc in (pvc.viewControllers ?? []) + pendingViewControllers {
+                if let host = vc as? V2MushafPageHostController {
+                    activateSnapshot(on: host, pvc: pvc)
+                }
+            }
+        }
+
         public func pageViewController(_ pvc: UIPageViewController, didFinishAnimating finished: Bool, previousViewControllers: [UIViewController], transitionCompleted completed: Bool) {
+            restoreLiveViews(in: previousViewControllers + (pvc.viewControllers ?? []))
             guard completed, let host = pvc.viewControllers?.first as? V2MushafPageHostController else { return }
             displayedPage = host.pageNumber
             if parent.viewModel.currentPage != host.pageNumber { parent.viewModel.goToPage(host.pageNumber) }
+            prefetchSnapshots(around: displayedPage, in: pvc)
         }
     }
 }
