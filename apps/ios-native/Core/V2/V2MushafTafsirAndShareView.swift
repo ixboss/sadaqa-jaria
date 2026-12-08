@@ -111,7 +111,7 @@ public struct V2AyahShareCardView: View {
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(palette.goldAccent)
                 Spacer()
-                Text("Athar • أثر")
+                Text("Ghayth • غَيْث")
                     .font(.caption2.weight(.medium))
                     .foregroundStyle(palette.secondaryInk)
             }

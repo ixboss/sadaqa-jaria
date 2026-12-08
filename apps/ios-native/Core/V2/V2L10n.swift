@@ -27,6 +27,7 @@ public enum V2AppLanguagePreference: String, CaseIterable, Identifiable, Sendabl
 
 public enum V2StringKey: String, CaseIterable, Sendable {
     // Tabs & Header
+    case brandName
     case tabToday, tabMushaf, tabAthkar, tabTools, tabSearch
     case favorites, reliabilityCenter, settings, done, cancel, reset, change, share
 
@@ -77,6 +78,8 @@ public enum V2StringKey: String, CaseIterable, Sendable {
 public final class V2L10n: ObservableObject {
     public static let storageKey = V2AppLanguagePreference.storageKey
     public static let defaultLanguageCode = V2AppLanguagePreference.arabic.rawValue
+    nonisolated public static let brandNameAr = "غَيْث"
+    nonisolated public static let brandNameEn = "Ghayth"
 
     private let defaults: UserDefaults
 
@@ -254,6 +257,7 @@ public final class V2L10n: ObservableObject {
     public static func text(_ key: V2StringKey, language: V2AppLanguagePreference) -> String {
         let ar = (language == .arabic)
         switch key {
+        case .brandName: return ar ? brandNameAr : brandNameEn
         case .tabToday: return ar ? "اليوم" : "Today"
         case .tabMushaf: return ar ? "المصحف" : "Mushaf"
         case .tabAthkar: return ar ? "الأذكار" : "Athkar"

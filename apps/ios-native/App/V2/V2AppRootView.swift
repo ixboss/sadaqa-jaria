@@ -44,27 +44,17 @@ public enum V2StoragePaths {
     public static let contentDatabaseBaseName = "content"
     public static let contentDatabaseExtension = "db"
 
-    /// Locates bundled read-only `content.db` (checks bundle root and `Resources/`).
     public static func contentDatabaseURL(bundle: Bundle = .main, fileManager: FileManager = .default) -> URL? {
-        if let rootURL = bundle.url(
-            forResource: contentDatabaseBaseName,
-            withExtension: contentDatabaseExtension
-        ) {
+        if let rootURL = bundle.url(forResource: contentDatabaseBaseName, withExtension: contentDatabaseExtension) {
             return rootURL
         }
-        if let subURL = bundle.url(
-            forResource: contentDatabaseBaseName,
-            withExtension: contentDatabaseExtension,
-            subdirectory: "Resources"
-        ) {
+        if let subURL = bundle.url(forResource: contentDatabaseBaseName, withExtension: contentDatabaseExtension, subdirectory: "Resources") {
             return subURL
         }
         if let resourceURL = bundle.resourceURL {
             for rel in ["\(contentDatabaseBaseName).\(contentDatabaseExtension)", "Resources/\(contentDatabaseBaseName).\(contentDatabaseExtension)"] {
                 let candidate = resourceURL.appendingPathComponent(rel)
-                if fileManager.fileExists(atPath: candidate.path) {
-                    return candidate
-                }
+                if fileManager.fileExists(atPath: candidate.path) { return candidate }
             }
         }
         return nil
@@ -72,12 +62,7 @@ public enum V2StoragePaths {
 
     /// Resolves private R/W `Application Support/Athar/user.db` (never App Bundle or App Group).
     public static func userDatabaseURL(fileManager: FileManager = .default) throws -> URL {
-        let appSupport = try fileManager.url(
-            for: .applicationSupportDirectory,
-            in: .userDomainMask,
-            appropriateFor: nil,
-            create: true
-        )
+        let appSupport = try fileManager.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
         let atharDir = appSupport.appendingPathComponent(userSubdirectory, isDirectory: true)
         if !fileManager.fileExists(atPath: atharDir.path) {
             try fileManager.createDirectory(at: atharDir, withIntermediateDirectories: true)
@@ -426,6 +411,9 @@ public struct V2AppRootView: View {
             }
         }
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.28), value: controller.phase)
+        .overlay {
+            V2GhaythLaunchOverlay()
+        }
         .overlay(alignment: .top) {
             if let warning = controller.mockFallbackDebugWarning {
                 Text(warning)

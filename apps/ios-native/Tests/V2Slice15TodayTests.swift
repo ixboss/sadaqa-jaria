@@ -91,15 +91,26 @@ final class V2Slice15TodayTests: XCTestCase {
             onHaptic: { hapticSteps.append($0) }
         )
 
-        // Step 1: Athkari Intent
+        // Step 1: First Breath (Welcome)
         XCTAssertFalse(store.isCompleted)
-        XCTAssertEqual(store.currentStep, .intent)
+        XCTAssertEqual(store.currentStep, .welcome)
         XCTAssertFalse(store.useArabicIndicDigits)
         store.selectIntent(.dailyQuran)
         XCTAssertTrue(store.advanceStep())
+        XCTAssertEqual(store.currentStep, .location)
+
+        // Step 2: Offline City + Live Prayer Preview + 123/١٢٣ toggle
+        let matched = store.selectNearestCity(
+            coordinate: CLLocationCoordinate2D(latitude: 21.4225, longitude: 39.8262),
+            now: fixedNow
+        )
+        XCTAssertEqual(matched.id, "sa-makkah")
+        XCTAssertNotNil(store.previewTimes)
+        store.setUseArabicIndicDigits(true, now: fixedNow)
+        XCTAssertTrue(store.advanceStep())
         XCTAssertEqual(store.currentStep, .dhikr)
 
-        // Step 2: 3-Tap Haptic Dhikr gate
+        // Step 3: 3-Tap Haptic Dhikr gate
         XCTAssertFalse(store.canAdvance)
         XCTAssertFalse(store.advanceStep())
         store.recordDhikrTap()
@@ -111,16 +122,9 @@ final class V2Slice15TodayTests: XCTestCase {
         XCTAssertTrue(store.canAdvance)
         XCTAssertEqual(hapticSteps, [1, 2, 3])
         XCTAssertTrue(store.advanceStep())
-        XCTAssertEqual(store.currentStep, .locationPreview)
+        XCTAssertEqual(store.currentStep, .reminders)
 
-        // Step 3: Offline City + Live Prayer Preview + 123/١٢٣ toggle
-        let matched = store.selectNearestCity(
-            coordinate: CLLocationCoordinate2D(latitude: 21.4225, longitude: 39.8262),
-            now: fixedNow
-        )
-        XCTAssertEqual(matched.id, "sa-makkah")
-        XCTAssertNotNil(store.previewTimes)
-        store.setUseArabicIndicDigits(true, now: fixedNow)
+        // Step 4: Gentle Reminders pre-permission primer
         store.setNotificationsPrimerAccepted(true)
 
         let snapshot = store.completeOnboarding(now: fixedNow)

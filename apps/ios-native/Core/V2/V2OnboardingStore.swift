@@ -1,7 +1,10 @@
 // ============================================================================
-// V2OnboardingStore.swift — Hybrid <60s Onboarding 3-step state machine,
-// offline city + live prayer preview, UserDefaults persistence, and atomic
-// `widget_snapshot.json` publishing.
+// V2OnboardingStore.swift — 4-Screen <60s Offline Onboarding State Machine:
+//   1. welcome   (First Breath + Privacy Trust + Continue/Skip)
+//   2. location  (Equal-weight offline GPS + manual city picker + prayer preview)
+//   3. dhikr     (Interactive 3-tap "سبحان الله" with .light -> .success haptic)
+//   4. reminders (Pre-permission explainer before system notification prompt)
+// Persists preferences in UserDefaults and publishes atomic `widget_snapshot.json`.
 // ============================================================================
 
 import CoreLocation
@@ -50,9 +53,10 @@ public enum V2SpiritualIntent: String, CaseIterable, Codable, Identifiable, Send
 }
 
 public enum V2OnboardingStep: Int, CaseIterable, Comparable, Sendable {
-    case intent = 0
-    case dhikr = 1
-    case locationPreview = 2
+    case welcome = 0
+    case location = 1
+    case dhikr = 2
+    case reminders = 3
 
     public static func < (lhs: V2OnboardingStep, rhs: V2OnboardingStep) -> Bool {
         lhs.rawValue < rhs.rawValue
@@ -60,9 +64,19 @@ public enum V2OnboardingStep: Int, CaseIterable, Comparable, Sendable {
 
     public var title: String {
         switch self {
-        case .intent: return "Your Focus"
-        case .dhikr: return "Pause & Remember"
-        case .locationPreview: return "Prayer Times"
+        case .welcome: return V2L10n.brandNameEn
+        case .location: return "Location & Prayer Times"
+        case .dhikr: return "A Quiet Moment"
+        case .reminders: return "Gentle Reminders"
+        }
+    }
+
+    public var titleAr: String {
+        switch self {
+        case .welcome: return V2L10n.brandNameAr
+        case .location: return "موقعك ومواقيت الصلاة"
+        case .dhikr: return "لحظة ذكر"
+        case .reminders: return "تنبيهات لطيفة"
         }
     }
 }
@@ -72,10 +86,16 @@ public struct V2DhikrPhrase: Equatable, Sendable {
     public let transliteration: String
     public let meaning: String
 
+    public static let subhanAllah = V2DhikrPhrase(
+        arabic: "سُبْحَانَ اللَّهِ",
+        transliteration: "SubhanAllah",
+        meaning: "Glory be to Allah"
+    )
+
     public static let sequence: [V2DhikrPhrase] = [
-        V2DhikrPhrase(arabic: "سُبْحَانَ اللَّهِ", transliteration: "SubhanAllah", meaning: "Glory be to Allah"),
-        V2DhikrPhrase(arabic: "الْحَمْدُ لِلَّهِ", transliteration: "Alhamdulillah", meaning: "All praise is due to Allah"),
-        V2DhikrPhrase(arabic: "اللَّهُ أَكْبَرُ", transliteration: "Allahu Akbar", meaning: "Allah is the Greatest")
+        subhanAllah,
+        subhanAllah,
+        subhanAllah
     ]
 }
 
@@ -99,7 +119,7 @@ public final class V2OnboardingStore: ObservableObject {
     private let publisher: V2WidgetSnapshotPublisher
     private let onHaptic: ((Int) -> Void)?
 
-    @Published public private(set) var currentStep: V2OnboardingStep = .intent
+    @Published public private(set) var currentStep: V2OnboardingStep = .welcome
     @Published public var isCompleted: Bool
     @Published public var selectedIntent: V2SpiritualIntent
     @Published public private(set) var dhikrTapCount: Int = 0
@@ -153,18 +173,20 @@ public final class V2OnboardingStore: ObservableObject {
         return V2DhikrPhrase.sequence[index]
     }
 
+    public var dhikrProgress: Double {
+        min(1.0, Double(dhikrTapCount) / Double(Self.dhikrTargetCount))
+    }
+
     public var isDhikrComplete: Bool {
         dhikrTapCount >= Self.dhikrTargetCount
     }
 
     public var canAdvance: Bool {
         switch currentStep {
-        case .intent:
+        case .welcome, .location, .reminders:
             return true
         case .dhikr:
             return isDhikrComplete
-        case .locationPreview:
-            return true
         }
     }
 
@@ -257,6 +279,12 @@ public final class V2OnboardingStore: ObservableObject {
         )
     }
 
+    /// Skips remaining onboarding steps and lands cleanly on Today with offline defaults persisted.
+    @discardableResult
+    public func skipOnboarding(now: Date = Date()) -> CoreWidgetSnapshot? {
+        completeOnboarding(now: now)
+    }
+
     @discardableResult
     public func completeOnboarding(now: Date = Date()) -> CoreWidgetSnapshot? {
         defaults.set(selectedIntent.rawValue, forKey: Keys.intent)
@@ -285,9 +313,15 @@ public final class V2OnboardingStore: ObservableObject {
 
     private func triggerImpactHaptic(isFinal: Bool) {
         #if canImport(UIKit)
-        let generator = UIImpactFeedbackGenerator(style: isFinal ? .heavy : .medium)
-        generator.prepare()
-        generator.impactOccurred()
+        if isFinal {
+            let notification = UINotificationFeedbackGenerator()
+            notification.prepare()
+            notification.notificationOccurred(.success)
+        } else {
+            let impact = UIImpactFeedbackGenerator(style: .light)
+            impact.prepare()
+            impact.impactOccurred()
+        }
         #endif
     }
 }

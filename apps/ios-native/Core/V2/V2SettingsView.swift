@@ -320,7 +320,24 @@ public struct V2SettingsView: View {
     }
 
     private var privacySupportAndDiagnosticsSection: some View {
-        Section(txt("الخصوصية والدعم والتشخيص", "Privacy, Support & Diagnostics")) {
+        Section(txt("عن غَيْث والخصوصية", "About Ghayth & Privacy")) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(l10n.t(.brandName))
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(palette.primaryInk)
+                    Text(txt("كل شيء يبقى على جهازك · بلا حساب ولا تتبع", "Everything stays on your device · No account, ever"))
+                        .font(.caption2)
+                        .foregroundStyle(palette.secondaryInk)
+                }
+                Spacer()
+                Text("v\(V2ReleaseTrain.marketingVersion)")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(palette.goldAccent)
+                    .atharMonospacedDigits()
+            }
+            .listRowBackground(palette.surface)
+
             Link(destination: V2LegalURLs.privacyPolicy) {
                 Label(txt("سياسة الخصوصية", "Privacy Policy"), systemImage: "hand.raised.fill")
                     .foregroundStyle(palette.emeraldAccent)

@@ -1,6 +1,6 @@
 // ============================================================================
 // V2TodayBentoView.swift — Wave 2.4B Asymmetric 6-Prayer Flagship Today Bento:
-// - Editorial Brand Header ("أَثَر" / "Athar" 28pt Bold) + compact offline
+// - Editorial Brand Header ("غَيْث" / "Ghayth" 28pt Bold) + compact offline
 //   location chip + clean 2-button trailing cluster (Bookmarks + Settings)
 // - Row 1 (62% / 38%, 10pt gutter): Weekday + Hijri + Gregorian + unified
 //   contextual micro-pill | Live Qibla compass ring (#A7E8B5 + haptic +-3 deg)
@@ -218,10 +218,10 @@ public struct V2TodayBentoView: View {
             }
     }
 
-    // MARK: - Editorial Brand Header ("أَثَر" / "Athar" 28pt Bold + Inline Location Chip + 2-Button Cluster)
+    // MARK: - Editorial Brand Header ("غَيْث" / "Ghayth" 28pt Bold + Inline Location Chip + 2-Button Cluster)
 
     private var editorialBrandHeader: some View {
-        let brandTitle = l10n.isArabic ? "أَثَر" : "Athar"
+        let brandTitle = l10n.t(.brandName)
         let locationText = l10n.isArabic
             ? "\(l10n.cityName(viewModel.city)) · محدث محلياً"
             : "\(l10n.cityName(viewModel.city)) · Updated locally"
