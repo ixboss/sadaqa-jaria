@@ -18,45 +18,20 @@ public enum V2AthkarCollectionKind: String, CaseIterable, Identifiable, Codable,
     public var id: String { rawValue }
     public static let dailyHeroCollections: [V2AthkarCollectionKind] = [.morning, .evening, .sleep, .afterPrayer]
 
-    public var titleAr: String {
+    private var meta: (ar: String, en: String, subtitleEn: String, icon: String) {
         switch self {
-        case .morning: return "أذكار الصباح"
-        case .evening: return "أذكار المساء"
-        case .sleep: return "أذكار النوم"
-        case .afterPrayer: return "أذكار بعد الصلاة"
-        case .ruqyah: return "الرقية الشرعية"
+        case .morning: return ("أذكار الصباح", "Morning", "Fajr to Midday", "sunrise.fill")
+        case .evening: return ("أذكار المساء", "Evening", "Asr to Maghrib", "sunset.fill")
+        case .sleep: return ("أذكار النوم", "Sleep", "Night Protection", "moon.stars.fill")
+        case .afterPrayer: return ("أذكار بعد الصلاة", "After Prayer", "Post-Salah Adhkar", "hands.sparkles.fill")
+        case .ruqyah: return ("الرقية الشرعية", "Ruqyah", "Quranic & Prophetic Protection", "shield.lefthalf.filled")
         }
     }
 
-    public var titleEn: String {
-        switch self {
-        case .morning: return "Morning"
-        case .evening: return "Evening"
-        case .sleep: return "Sleep"
-        case .afterPrayer: return "After Prayer"
-        case .ruqyah: return "Ruqyah"
-        }
-    }
-
-    public var subtitleEn: String {
-        switch self {
-        case .morning: return "Fajr to Midday"
-        case .evening: return "Asr to Maghrib"
-        case .sleep: return "Night Protection"
-        case .afterPrayer: return "Post-Salah Adhkar"
-        case .ruqyah: return "Quranic & Prophetic Protection"
-        }
-    }
-
-    public var systemImage: String {
-        switch self {
-        case .morning: return "sunrise.fill"
-        case .evening: return "sunset.fill"
-        case .sleep: return "moon.stars.fill"
-        case .afterPrayer: return "hands.sparkles.fill"
-        case .ruqyah: return "shield.lefthalf.filled"
-        }
-    }
+    public var titleAr: String { meta.ar }
+    public var titleEn: String { meta.en }
+    public var subtitleEn: String { meta.subtitleEn }
+    public var systemImage: String { meta.icon }
 
     /// Time-of-day recommendation with night-window awareness for Sleep Athkar.
     public static func recommendedForDate(_ date: Date, calendar: Calendar = .current) -> V2AthkarCollectionKind {
@@ -111,21 +86,10 @@ public struct V2AthkarItem: Identifiable, Equatable, Codable, Sendable {
     public let sourceEn: String
     public let countTarget: Int
 
-    public init(
-        id: String, categoryId: String, titleAr: String, titleEn: String,
-        textAr: String, transliteration: String, translationEn: String,
-        sourceAr: String, sourceEn: String, countTarget: Int
-    ) {
-        self.id = id
-        self.categoryId = categoryId
-        self.titleAr = titleAr
-        self.titleEn = titleEn
-        self.textAr = textAr
-        self.transliteration = transliteration
-        self.translationEn = translationEn
-        self.sourceAr = sourceAr
-        self.sourceEn = sourceEn
-        self.countTarget = max(1, countTarget)
+    public init(id: String, categoryId: String, titleAr: String, titleEn: String, textAr: String, transliteration: String, translationEn: String, sourceAr: String, sourceEn: String, countTarget: Int) {
+        self.id = id; self.categoryId = categoryId; self.titleAr = titleAr; self.titleEn = titleEn
+        self.textAr = textAr; self.transliteration = transliteration; self.translationEn = translationEn
+        self.sourceAr = sourceAr; self.sourceEn = sourceEn; self.countTarget = max(1, countTarget)
     }
 }
 
@@ -159,13 +123,7 @@ public struct V2AthkarCompletionSummary: Equatable, Sendable {
     public let completedItemsCount: Int
     public let totalRecitationsCount: Int
 
-    public init(
-        sessionId: String,
-        titleAr: String,
-        titleEn: String,
-        completedItemsCount: Int,
-        totalRecitationsCount: Int
-    ) {
+    public init(sessionId: String, titleAr: String, titleEn: String, completedItemsCount: Int, totalRecitationsCount: Int) {
         self.sessionId = sessionId
         self.titleAr = titleAr
         self.titleEn = titleEn
@@ -178,8 +136,8 @@ public struct V2AthkarCompletionSummary: Equatable, Sendable {
 
 @MainActor
 public final class V2AthkarViewModel: ObservableObject {
-    /// Checkmark bounce beat duration (350-450ms) before RTL spring auto-advance.
-    public static let completionBeatDuration: TimeInterval = 0.40
+    /// Wave 2.6B cancellable Mint hold duration (650ms) before 420ms RTL spring auto-advance.
+    public static let completionBeatDuration: TimeInterval = 0.65
 
     private enum StorageKey {
         static let completedPrefix = "v2.athkar.completed."
@@ -212,12 +170,7 @@ public final class V2AthkarViewModel: ObservableObject {
     @Published public private(set) var pendingAutoAdvanceItemId: String?
     @Published public private(set) var pendingCompletionSummary: Bool = false
 
-    public init(
-        core: any CoreAPI,
-        defaults: UserDefaults = .standard,
-        now: Date = Date(),
-        calendar: Calendar = .current
-    ) {
+    public init(core: any CoreAPI, defaults: UserDefaults = .standard, now: Date = Date(), calendar: Calendar = .current) {
         self.core = core
         self.defaults = defaults
         let key = Self.makeDayKey(for: now, calendar: calendar)
@@ -225,17 +178,14 @@ public final class V2AthkarViewModel: ObservableObject {
         self.hisnulGroups = Self.loadHisnulGroups(from: core)
         self.completedCollectionIds = Set(defaults.stringArray(forKey: StorageKey.completedPrefix + key) ?? [])
         self.favoriteItemIds = Set(defaults.stringArray(forKey: StorageKey.favorites) ?? [])
-
         if let data = defaults.data(forKey: StorageKey.tapsPrefix + key),
            let decoded = try? JSONDecoder().decode([String: Int].self, from: data) {
             self.tapCounts = decoded
         } else {
             self.tapCounts = [:]
         }
-        self.showTransliteration = defaults.object(forKey: StorageKey.showTransliteration) == nil
-            ? true : defaults.bool(forKey: StorageKey.showTransliteration)
-        self.showTranslation = defaults.object(forKey: StorageKey.showTranslation) == nil
-            ? true : defaults.bool(forKey: StorageKey.showTranslation)
+        self.showTransliteration = defaults.object(forKey: StorageKey.showTransliteration) == nil ? true : defaults.bool(forKey: StorageKey.showTransliteration)
+        self.showTranslation = defaults.object(forKey: StorageKey.showTranslation) == nil ? true : defaults.bool(forKey: StorageKey.showTranslation)
     }
 
     // MARK: - Collections & Lookup
@@ -252,13 +202,8 @@ public final class V2AthkarViewModel: ObservableObject {
         return loaded
     }
 
-    public func hisnulGroup(for id: V2HisnulGroupID) -> V2HisnulGroup? {
-        hisnulGroups.first { $0.groupId == id }
-    }
-
-    public func searchCoreAthkar(query: String, limit: UInt32 = 20) -> [CoreAthkarSearchHit] {
-        (try? core.searchAthkar(query: query, limit: limit)) ?? []
-    }
+    public func hisnulGroup(for id: V2HisnulGroupID) -> V2HisnulGroup? { hisnulGroups.first { $0.groupId == id } }
+    public func searchCoreAthkar(query: String, limit: UInt32 = 20) -> [CoreAthkarSearchHit] { (try? core.searchAthkar(query: query, limit: limit)) ?? [] }
 
     // MARK: - Session Control
 
@@ -284,26 +229,14 @@ public final class V2AthkarViewModel: ObservableObject {
         return session.items[currentIndex]
     }
 
-    public func completedCount(for item: V2AthkarItem) -> Int {
-        min(max(tapCounts[item.id] ?? 0, 0), item.countTarget)
-    }
-
-    public func remainingCount(for item: V2AthkarItem) -> Int {
-        max(0, item.countTarget - completedCount(for: item))
-    }
-
-    public func isItemCompleted(_ item: V2AthkarItem) -> Bool {
-        completedCount(for: item) >= item.countTarget
-    }
-
-    public func isCollectionCompletedToday(_ collectionId: String) -> Bool {
-        completedCollectionIds.contains(collectionId)
-    }
+    public func completedCount(for item: V2AthkarItem) -> Int { min(max(tapCounts[item.id] ?? 0, 0), item.countTarget) }
+    public func remainingCount(for item: V2AthkarItem) -> Int { max(0, item.countTarget - completedCount(for: item)) }
+    public func isItemCompleted(_ item: V2AthkarItem) -> Bool { completedCount(for: item) >= item.countTarget }
+    public func isCollectionCompletedToday(_ collectionId: String) -> Bool { completedCollectionIds.contains(collectionId) }
 
     public func collectionProgress(for collection: V2AthkarCollectionKind) -> Double {
         let list = items(for: collection)
-        guard !list.isEmpty else { return 0 }
-        return Double(list.filter { isItemCompleted($0) }.count) / Double(list.count)
+        return list.isEmpty ? 0 : Double(list.filter { isItemCompleted($0) }.count) / Double(list.count)
     }
 
     public func activeSessionProgress() -> Double {
@@ -385,19 +318,28 @@ public final class V2AthkarViewModel: ObservableObject {
         return true
     }
 
+    public var hasPendingAutoAdvance: Bool {
+        pendingAutoAdvanceItemId != nil || pendingCompletionSummary
+    }
+
     public func cancelPendingAutoAdvance() {
         pendingAutoAdvanceItemId = nil
         pendingCompletionSummary = false
     }
 
+    public func shareText(for item: V2AthkarItem) -> String {
+        let body = V2AthkarQuranFormatter.containsQuranicBlock(item.textAr)
+            ? V2AthkarQuranFormatter.formattedPlainText(item.textAr)
+            : item.textAr
+        let source = item.sourceAr.trimmingCharacters(in: .whitespacesAndNewlines)
+        return source.isEmpty ? body : "\(body)\n\n— \(source)"
+    }
+
     private func presentCompletionSummary(for session: V2AthkarActiveSession) {
         let totalRecitations = session.items.reduce(0) { $0 + $1.countTarget }
         completionSummary = V2AthkarCompletionSummary(
-            sessionId: session.id,
-            titleAr: session.titleAr,
-            titleEn: session.titleEn,
-            completedItemsCount: session.items.count,
-            totalRecitationsCount: totalRecitations
+            sessionId: session.id, titleAr: session.titleAr, titleEn: session.titleEn,
+            completedItemsCount: session.items.count, totalRecitationsCount: totalRecitations
         )
         isPresentingCompletionSummary = true
     }
@@ -450,14 +392,10 @@ public final class V2AthkarViewModel: ObservableObject {
     }
 
     private func persistTapCounts() {
-        if let encoded = try? JSONEncoder().encode(tapCounts) {
-            defaults.set(encoded, forKey: StorageKey.tapsPrefix + dayKey)
-        }
+        if let encoded = try? JSONEncoder().encode(tapCounts) { defaults.set(encoded, forKey: StorageKey.tapsPrefix + dayKey) }
     }
 
-    private func persistCompletedCollections() {
-        defaults.set(Array(completedCollectionIds).sorted(), forKey: StorageKey.completedPrefix + dayKey)
-    }
+    private func persistCompletedCollections() { defaults.set(Array(completedCollectionIds).sorted(), forKey: StorageKey.completedPrefix + dayKey) }
 
     private static func makeDayKey(for date: Date, calendar: Calendar) -> String {
         let c = calendar.dateComponents([.year, .month, .day], from: date)
@@ -472,15 +410,10 @@ private extension V2AthkarViewModel {
         let source = rec.sourceAr?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let fadl = rec.fadlAr?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return V2AthkarItem(
-            id: rec.itemId,
-            categoryId: rec.categoryId,
-            titleAr: rec.categoryNameAr.isEmpty ? "ذكر" : rec.categoryNameAr,
-            titleEn: fallbackTitleEn,
-            textAr: rec.textAr,
-            transliteration: "",
-            translationEn: fadl,
-            sourceAr: source.isEmpty ? "حصن المسلم" : source,
-            sourceEn: source.isEmpty ? "Hisnul Muslim" : "",
+            id: rec.itemId, categoryId: rec.categoryId,
+            titleAr: rec.categoryNameAr.isEmpty ? "ذكر" : rec.categoryNameAr, titleEn: fallbackTitleEn,
+            textAr: rec.textAr, transliteration: "", translationEn: fadl,
+            sourceAr: source.isEmpty ? "حصن المسلم" : source, sourceEn: source.isEmpty ? "Hisnul Muslim" : "",
             countTarget: max(1, Int(rec.countTarget))
         )
     }
@@ -499,28 +432,12 @@ private extension V2AthkarViewModel {
                 .compactMap { g in
                     guard let gid = V2HisnulGroupID(rawValue: g.groupId) else { return nil }
                     let items = loadItems(from: core, categoryKey: g.groupId, fallbackTitleEn: g.nameEn)
-                    return V2HisnulGroup(
-                        groupId: gid,
-                        nameAr: g.nameAr,
-                        nameEn: g.nameEn,
-                        systemImage: gid.systemImage,
-                        sortOrder: Int(g.sortOrder),
-                        items: items
-                    )
+                    return V2HisnulGroup(groupId: gid, nameAr: g.nameAr, nameEn: g.nameEn, systemImage: gid.systemImage, sortOrder: Int(g.sortOrder), items: items)
                 }
             if !mapped.isEmpty { return mapped }
         }
-        return V2HisnulGroupID.allCases
-            .sorted { $0.sortOrder < $1.sortOrder }
-            .map { gid in
-                V2HisnulGroup(
-                    groupId: gid,
-                    nameAr: gid.nameAr,
-                    nameEn: gid.nameEn,
-                    systemImage: gid.systemImage,
-                    sortOrder: gid.sortOrder,
-                    items: loadItems(from: core, categoryKey: gid.rawValue, fallbackTitleEn: gid.nameEn)
-                )
-            }
+        return V2HisnulGroupID.allCases.sorted { $0.sortOrder < $1.sortOrder }.map { gid in
+            V2HisnulGroup(groupId: gid, nameAr: gid.nameAr, nameEn: gid.nameEn, systemImage: gid.systemImage, sortOrder: gid.sortOrder, items: loadItems(from: core, categoryKey: gid.rawValue, fallbackTitleEn: gid.nameEn))
+        }
     }
 }
