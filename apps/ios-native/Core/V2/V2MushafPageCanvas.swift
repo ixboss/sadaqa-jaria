@@ -302,7 +302,7 @@ public struct V2MushafPageCanvas: View {
         .clipped()
         return Group {
             if let slotHeight {
-                banner.padding(.top, topInset).frame(maxWidth: .infinity, height: slotHeight, alignment: .top)
+                banner.padding(.top, topInset).frame(maxWidth: .infinity, minHeight: slotHeight, maxHeight: slotHeight, alignment: .top)
             } else {
                 banner
             }
