@@ -1,10 +1,13 @@
 // ============================================================================
-// V2OnboardingView.swift — World-Class 4-Screen <60s Offline Onboarding:
-// Screen 1 (First Breath): Ghayth emblem + quiet promise + privacy trust + Continue & Skip
-// Screen 2 (Location): Equal-weight 1-tap offline GPS (V2GPSCityLocator, ZERO CLGeocoder,
-//                      ZERO LocationButton) + manual offline city picker + live prayer preview
-// Screen 3 (First Tactile Moment): 3-tap "سبحان الله" with Emerald+Gold ring & haptic win
-// Screen 4 (Gentle Reminders): Pre-permission trust explainer with equal Enable & Later buttons
+// V2OnboardingView.swift — Wave 2.8 4-Screen <60s Offline Onboarding:
+// Screen 1 (First Breath): V2MathabEmblem + Mathab tagline + privacy trust
+// Screen 2 (Location): 1-tap offline GPS (V2GPSCityLocator, ZERO CLGeocoder)
+//                      + manual offline city picker + live prayer preview
+// Screen 3 (First Tactile Moment): 3-tap "سبحان الله" with Emerald+Gold ring
+// Screen 4 (Gentle Reminders): Pre-permission trust explainer
+// - Optically centered hero + copy (~5% above geometric center, hero <=33% H)
+// - Bottom-anchored .safeAreaInset(edge: .bottom) dock with expanding Capsule
+//   page indicator (24x7 / 7x7), 56pt mint Capsule CTA, and secondary button.
 // ============================================================================
 
 import CoreLocation
@@ -32,88 +35,121 @@ public struct V2OnboardingView: View {
     private var palette: AtharTheme.Palette { AtharTheme.palette(for: colorScheme) }
     private func txt(_ ar: String, _ en: String) -> String { l10n.isArabic ? ar : en }
 
+    private var isCityListExpanded: Bool {
+        store.currentStep == .location && (showManualCityPicker || !store.citySearchQuery.isEmpty)
+    }
+
     public var body: some View {
-        VStack(spacing: 0) {
-            stepHeader.padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 10)
-            ScrollView {
-                VStack(spacing: 20) {
-                    switch store.currentStep {
-                    case .welcome: welcomeStepView
-                    case .location: locationStepView
-                    case .dhikr: dhikrStepView
-                    case .reminders: remindersStepView
+        GeometryReader { proxy in
+            let screenHeight = max(proxy.size.height, 560)
+            let heroCapHeight = min(max(screenHeight * 0.33, 176), 270)
+            let opticalOffsetY = isCityListExpanded ? 0 : -(screenHeight * 0.05)
+
+            VStack(spacing: 0) {
+                stepHeader
+                    .padding(.horizontal, 20)
+                    .padding(.top, 12)
+                    .padding(.bottom, 6)
+
+                ScrollView(showsIndicators: false) {
+                    VStack(spacing: 20) {
+                        switch store.currentStep {
+                        case .welcome: welcomeStepView(heroCap: heroCapHeight)
+                        case .location: locationStepView(heroCap: heroCapHeight)
+                        case .dhikr: dhikrStepView(heroCap: heroCapHeight)
+                        case .reminders: remindersStepView(heroCap: heroCapHeight)
+                        }
                     }
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 12)
+                    .frame(
+                        maxWidth: .infinity,
+                        minHeight: max(320, screenHeight - 230),
+                        alignment: isCityListExpanded ? .top : .center
+                    )
+                    .offset(y: opticalOffsetY)
                 }
-                .padding(.horizontal, 20).padding(.vertical, 12)
             }
-            if store.currentStep != .reminders {
-                footerControls.padding(.horizontal, 20).padding(.vertical, 16)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                bottomActionDock
             }
         }
         .background(palette.canvas.ignoresSafeArea())
         .environment(\.layoutDirection, l10n.layoutDirection)
     }
 
-    // MARK: - Progress Header
+    // MARK: - Compact Top Navigation Header
 
     private var stepHeader: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 6) {
-                ForEach(V2OnboardingStep.allCases, id: \.rawValue) { step in
-                    Capsule().fill(step <= store.currentStep ? palette.emeraldAccent : palette.border).frame(height: 4)
+        HStack(spacing: 10) {
+            if store.currentStep != .welcome {
+                Button {
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { store.previousStep() }
+                } label: {
+                    Image(systemName: l10n.isArabic ? "chevron.right" : "chevron.left")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(palette.secondaryInk)
+                        .frame(width: 34, height: 34)
+                        .background(palette.surface, in: Circle())
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel(txt("رجوع", "Back"))
             }
-            HStack {
-                if store.currentStep != .welcome {
-                    Button {
-                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { store.previousStep() }
-                    } label: {
-                        Image(systemName: l10n.isArabic ? "chevron.right" : "chevron.left")
-                            .font(.subheadline.weight(.semibold)).foregroundStyle(palette.secondaryInk)
-                            .frame(width: 32, height: 32).background(palette.surface, in: Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(txt("رجوع", "Back"))
-                }
-                Text(l10n.isArabic ? store.currentStep.titleAr : store.currentStep.title)
-                    .font(.title3.weight(.bold)).foregroundStyle(palette.primaryInk)
-                Spacer()
-                Text(DigitFormatter.format("\(store.currentStep.rawValue + 1)/\(V2OnboardingStep.allCases.count)", useArabicIndic: store.useArabicIndicDigits))
-                    .font(.caption.weight(.semibold)).foregroundStyle(palette.goldAccent).atharMonospacedDigits()
-            }
+            Text(l10n.isArabic ? store.currentStep.titleAr : store.currentStep.title)
+                .font(.title3.weight(.bold))
+                .foregroundStyle(palette.primaryInk)
+            Spacer()
+            Text(DigitFormatter.format("\(store.currentStep.rawValue + 1)/\(V2OnboardingStep.allCases.count)", useArabicIndic: store.useArabicIndicDigits))
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(palette.goldAccent)
+                .atharMonospacedDigits()
         }
     }
 
-    // MARK: - Screen 1: First Breath
+    // MARK: - Screen 1: First Breath (Unified Rub-el-Hizb Emblem)
 
-    private var welcomeStepView: some View {
-        VStack(spacing: 22) {
-            Spacer(minLength: 18)
-            V2GhaythEmblemView(isDark: colorScheme == .dark).frame(width: 104, height: 104)
+    private func welcomeStepView(heroCap: CGFloat) -> some View {
+        let emblemSize = min(132, heroCap * 0.62)
+        return VStack(spacing: 22) {
+            V2MathabEmblem(isDark: colorScheme == .dark)
+                .frame(width: emblemSize, height: emblemSize)
+                .frame(maxHeight: heroCap)
+
             VStack(spacing: 10) {
                 Text(l10n.t(.brandName))
-                    .font(.system(size: 38, weight: .bold)).foregroundStyle(palette.primaryInk)
-                Text(txt("دقائق كل يوم، بلا ضجيج.", "A few quiet minutes a day."))
-                    .font(.title3.weight(.semibold)).foregroundStyle(palette.goldAccent).multilineTextAlignment(.center)
+                    .font(.system(size: 38, weight: .bold))
+                    .foregroundStyle(palette.primaryInk)
+                Text(l10n.t(.brandTagline))
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(palette.goldAccent)
+                    .multilineTextAlignment(.center)
             }
+
             HStack(spacing: 8) {
-                Image(systemName: "lock.shield.fill").font(.subheadline).foregroundStyle(palette.emeraldAccent)
+                Image(systemName: "lock.shield.fill")
+                    .font(.subheadline)
+                    .foregroundStyle(palette.emeraldAccent)
                 Text(txt("كل شيء يبقى على جهازك · بلا حساب ولا تتبع", "Everything stays on your device. No account, ever."))
-                    .font(.footnote.weight(.medium)).foregroundStyle(palette.secondaryInk).multilineTextAlignment(.center)
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(palette.secondaryInk)
+                    .multilineTextAlignment(.center)
             }
-            .padding(.horizontal, 16).padding(.vertical, 12).frame(maxWidth: .infinity)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity)
             .background(palette.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(palette.border, lineWidth: 1))
-            Spacer(minLength: 12)
         }
         .frame(maxWidth: .infinity)
     }
 
-    // MARK: - Screen 2: Location (Equal-Weight Offline GPS + Manual City Picker)
+    // MARK: - Screen 2: Location (1-Tap Offline GPS + Manual City Picker)
 
-    private var locationStepView: some View {
+    private func locationStepView(heroCap: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             livePrayerPreviewCard
+                .frame(maxHeight: heroCap)
 
             HStack(spacing: 10) {
                 Button {
@@ -128,11 +164,13 @@ public struct V2OnboardingView: View {
                         Text(txt(locator.isLocating ? "جارٍ التحديد..." : "تحديد موقعي", locator.isLocating ? "Locating..." : "Use GPS Offline"))
                             .lineLimit(1).minimumScaleFactor(0.85)
                     }
-                    .font(.subheadline.weight(.semibold)).foregroundStyle(palette.activePrayerInk)
-                    .frame(maxWidth: .infinity, minHeight: 46)
-                    .background(palette.activePrayerHero, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(palette.activePrayerInk)
+                    .frame(maxWidth: .infinity, minHeight: 48)
+                    .background(palette.activePrayerHero, in: Capsule())
                 }
-                .buttonStyle(.plain).disabled(locator.isLocating)
+                .buttonStyle(.plain)
+                .disabled(locator.isLocating)
 
                 Button {
                     withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { showManualCityPicker.toggle() }
@@ -141,11 +179,16 @@ public struct V2OnboardingView: View {
                         Image(systemName: "magnifyingglass")
                         Text(txt("اختيار مدينة", "Pick City")).lineLimit(1).minimumScaleFactor(0.85)
                     }
-                    .font(.subheadline.weight(.semibold)).foregroundStyle(palette.primaryInk)
-                    .frame(maxWidth: .infinity, minHeight: 46)
-                    .background(palette.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .strokeBorder(showManualCityPicker ? palette.emeraldAccent : palette.border, lineWidth: showManualCityPicker ? 1.5 : 1))
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(palette.primaryInk)
+                    .frame(maxWidth: .infinity, minHeight: 48)
+                    .background(palette.surface, in: Capsule())
+                    .overlay(
+                        Capsule().strokeBorder(
+                            showManualCityPicker ? palette.emeraldAccent : palette.border,
+                            lineWidth: showManualCityPicker ? 1.5 : 1
+                        )
+                    )
                 }
                 .buttonStyle(.plain)
             }
@@ -156,7 +199,9 @@ public struct V2OnboardingView: View {
 
             if showManualCityPicker || !store.citySearchQuery.isEmpty {
                 TextField(txt("ابحث عن مدينة (القاهرة، مكة، لندن...)", "Search offline cities (Cairo, Makkah, London...)"), text: $store.citySearchQuery)
-                    .textFieldStyle(.plain).padding(12).foregroundStyle(palette.primaryInk)
+                    .textFieldStyle(.plain)
+                    .padding(12)
+                    .foregroundStyle(palette.primaryInk)
                     .background(palette.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(palette.border))
 
@@ -178,8 +223,10 @@ public struct V2OnboardingView: View {
                             }
                             .padding(10)
                             .background(palette.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .strokeBorder(isSelected ? palette.emeraldAccent : palette.border, lineWidth: isSelected ? 1.2 : 0.8))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .strokeBorder(isSelected ? palette.emeraldAccent : palette.border, lineWidth: isSelected ? 1.2 : 0.8)
+                            )
                         }
                         .buttonStyle(.plain)
                     }
@@ -232,8 +279,9 @@ public struct V2OnboardingView: View {
 
     // MARK: - Screen 3: First Tactile Moment (3-Tap "سبحان الله")
 
-    private var dhikrStepView: some View {
-        VStack(spacing: 22) {
+    private func dhikrStepView(heroCap: CGFloat) -> some View {
+        let ringSize = min(214, heroCap)
+        return VStack(spacing: 20) {
             Text(txt("ابدأ بثلاث تسبيحات هادئة.", "Begin with three calm breaths of remembrance."))
                 .font(.subheadline).foregroundStyle(palette.secondaryInk).multilineTextAlignment(.center)
 
@@ -247,20 +295,20 @@ public struct V2OnboardingView: View {
                 }
             } label: {
                 ZStack {
-                    Circle().fill(store.isDhikrComplete ? palette.activePrayerHero : palette.surface).frame(width: 220, height: 220)
-                    Circle().stroke(palette.border, lineWidth: 5).frame(width: 220, height: 220)
+                    Circle().fill(store.isDhikrComplete ? palette.activePrayerHero : palette.surface).frame(width: ringSize, height: ringSize)
+                    Circle().stroke(palette.border, lineWidth: 5).frame(width: ringSize, height: ringSize)
                     Circle()
                         .trim(from: 0, to: store.dhikrProgress)
                         .stroke(
                             AngularGradient(colors: [palette.emeraldAccent, palette.goldAccent, palette.emeraldAccent], center: .center),
                             style: StrokeStyle(lineWidth: 5.5, lineCap: .round)
                         )
-                        .rotationEffect(.degrees(-90)).frame(width: 220, height: 220)
+                        .rotationEffect(.degrees(-90)).frame(width: ringSize, height: ringSize)
                         .animation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.82), value: store.dhikrTapCount)
 
                     VStack(spacing: 8) {
                         Text(store.currentDhikrPhrase.arabic)
-                            .font(.system(size: 32, weight: .bold))
+                            .font(.system(size: 30, weight: .bold))
                             .foregroundStyle(store.isDhikrComplete ? palette.activePrayerInk : palette.primaryInk)
                         Text(DigitFormatter.format("\(store.dhikrTapCount) / \(V2OnboardingStore.dhikrTargetCount)", useArabicIndic: store.useArabicIndicDigits))
                             .font(.headline.weight(.bold))
@@ -288,87 +336,108 @@ public struct V2OnboardingView: View {
             )
             .font(.footnote.weight(.medium)).foregroundStyle(palette.secondaryInk).atharMonospacedDigits()
         }
-        .frame(maxWidth: .infinity).padding(.vertical, 12)
+        .frame(maxWidth: .infinity)
     }
 
-    // MARK: - Screen 4: Gentle Reminders (Pre-Permission Trust Explainer)
+    // MARK: - Screen 4: Gentle Reminders (Optically Centered Hero + Copy)
 
-    private var remindersStepView: some View {
-        VStack(spacing: 22) {
-            Spacer(minLength: 18)
-            Image(systemName: "bell.badge.fill")
-                .font(.system(size: 46)).foregroundStyle(palette.goldAccent)
-                .frame(width: 88, height: 88).background(palette.surface, in: Circle())
-                .overlay(Circle().strokeBorder(palette.border, lineWidth: 1))
+    private func remindersStepView(heroCap: CGFloat) -> some View {
+        let iconSize = min(104, heroCap * 0.5)
+        return VStack(spacing: 22) {
+            ZStack {
+                Circle()
+                    .fill(palette.surface)
+                    .frame(width: iconSize, height: iconSize)
+                    .overlay(Circle().strokeBorder(palette.goldAccent.opacity(0.45), lineWidth: 1.2))
+                Image(systemName: "bell.badge.fill")
+                    .font(.system(size: iconSize * 0.44))
+                    .foregroundStyle(palette.goldAccent)
+            }
+            .frame(maxHeight: heroCap)
 
             VStack(spacing: 10) {
                 Text(txt("نذكّرك بلطف عند دخول الوقت؟", "Gentle reminders when prayer enters?"))
-                    .font(.title2.weight(.bold)).foregroundStyle(palette.primaryInk).multilineTextAlignment(.center)
+                    .font(.title2.weight(.bold))
+                    .foregroundStyle(palette.primaryInk)
+                    .multilineTextAlignment(.center)
                 Text(txt(
                     "تنبيهات محلية هادئة قبل الأذان على جهازك فقط، يمكنك تعديلها أو إيقافها في أي وقت.",
                     "Quiet local alerts on your device only. You can adjust or pause them anytime."
                 ))
-                .font(.subheadline).foregroundStyle(palette.secondaryInk).multilineTextAlignment(.center)
+                .font(.subheadline)
+                .foregroundStyle(palette.secondaryInk)
+                .multilineTextAlignment(.center)
             }
             .padding(.horizontal, 8)
-
-            VStack(spacing: 12) {
-                Button {
-                    store.setNotificationsPrimerAccepted(true)
-                    UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
-                    store.completeOnboarding()
-                    onComplete()
-                } label: {
-                    Text(txt("تفعيل التنبيهات", "Enable Reminders"))
-                        .font(.headline).foregroundStyle(palette.activePrayerInk)
-                        .frame(maxWidth: .infinity, minHeight: 50)
-                        .background(palette.activePrayerHero, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                }
-                .buttonStyle(.plain)
-
-                Button {
-                    store.setNotificationsPrimerAccepted(false)
-                    store.completeOnboarding()
-                    onComplete()
-                } label: {
-                    Text(txt("لاحقاً", "Later"))
-                        .font(.headline).foregroundStyle(palette.primaryInk)
-                        .frame(maxWidth: .infinity, minHeight: 50)
-                        .background(palette.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(palette.border, lineWidth: 1))
-                }
-                .buttonStyle(.plain)
-            }
-            .padding(.top, 8)
         }
         .frame(maxWidth: .infinity)
     }
 
-    // MARK: - Footer Controls (Screens 1-3)
+    // MARK: - Bottom Thumb-Zone Action Dock (.safeAreaInset(edge: .bottom))
 
-    private var footerControls: some View {
-        VStack(spacing: 10) {
-            Button {
-                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { _ = store.advanceStep() }
-            } label: {
-                Text(txt("متابعة", "Continue"))
-                    .font(.headline).foregroundStyle(palette.activePrayerInk)
-                    .frame(maxWidth: .infinity, minHeight: 50)
-                    .background(store.canAdvance ? palette.activePrayerHero : palette.border, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    private var bottomActionDock: some View {
+        let isReminders = store.currentStep == .reminders
+        let primaryEnabled = isReminders ? true : store.canAdvance
+        let primaryTitle = isReminders ? txt("تفعيل التنبيهات", "Enable Reminders") : txt("متابعة", "Continue")
+
+        return VStack(spacing: 12) {
+            // Expanding Capsule page indicator (24x7 active / 7x7 inactive)
+            HStack(spacing: 6) {
+                ForEach(V2OnboardingStep.allCases, id: \.rawValue) { step in
+                    let isActive = step == store.currentStep
+                    Capsule()
+                        .fill(isActive ? palette.activePrayerHero : palette.border)
+                        .frame(width: isActive ? 24 : 7, height: 7)
+                        .animation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.85), value: store.currentStep)
+                }
             }
-            .buttonStyle(.plain).disabled(!store.canAdvance)
+            .accessibilityHidden(true)
 
-            if store.currentStep == .welcome {
+            // 56pt-tall mint Capsule primary CTA
+            Button {
+                if isReminders {
+                    store.setNotificationsPrimerAccepted(true)
+                    UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+                    store.completeOnboarding()
+                    onComplete()
+                } else {
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { _ = store.advanceStep() }
+                }
+            } label: {
+                Text(primaryTitle)
+                    .font(.headline.weight(.bold))
+                    .foregroundStyle(primaryEnabled ? palette.activePrayerInk : palette.secondaryInk)
+                    .frame(maxWidth: .infinity, minHeight: 56, maxHeight: 56)
+                    .background(primaryEnabled ? palette.activePrayerHero : palette.border, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .disabled(!primaryEnabled)
+
+            // Secondary skip / later button
+            if store.currentStep == .welcome || isReminders {
                 Button {
-                    store.skipOnboarding()
+                    if isReminders {
+                        store.setNotificationsPrimerAccepted(false)
+                        store.completeOnboarding()
+                    } else {
+                        store.skipOnboarding()
+                    }
                     onComplete()
                 } label: {
-                    Text(txt("تخطي", "Skip"))
-                        .font(.subheadline.weight(.semibold)).foregroundStyle(palette.secondaryInk)
-                        .frame(maxWidth: .infinity, minHeight: 40)
+                    Text(isReminders ? txt("لاحقاً", "Later") : txt("تخطي", "Skip"))
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(palette.secondaryInk)
+                        .frame(maxWidth: .infinity, minHeight: 38)
                 }
                 .buttonStyle(.plain)
             }
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 12)
+        .padding(.bottom, 12)
+        .background(palette.canvas.opacity(0.96))
+        .overlay(alignment: .top) {
+            Rectangle().fill(palette.border.opacity(0.5)).frame(height: 0.5)
         }
     }
 }

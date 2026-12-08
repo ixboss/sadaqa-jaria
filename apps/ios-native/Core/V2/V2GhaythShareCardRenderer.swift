@@ -4,7 +4,7 @@
 // - Deep Forest Emerald (#0C1813 -> #13241C) subtle vignette
 // - Fine double warm-gold (#D4B56A) ornamental frame + corner diamonds
 // - Top category label, crisp auto-fitted centered Arabic text, gold divider,
-//   source/Surah citation, and bottom "غَيْث · Ghayth" emblem lockup
+//   source/Surah citation, and bottom "مَثَاب · Mathab" emblem lockup
 // - Reusable 1-tap V2GhaythShareButton presenting native iOS Share Sheet
 // ============================================================================
 
@@ -143,7 +143,7 @@ public struct V2GhaythShareCardView: View {
     private var topCategoryHeader: some View {
         HStack(spacing: 18) {
             Rectangle().fill(warmGold.opacity(0.5)).frame(width: 44, height: 1.5)
-            Text(content.categoryLabel.isEmpty ? "غَيْث" : content.categoryLabel)
+            Text(content.categoryLabel.isEmpty ? "مَثَاب" : content.categoryLabel)
                 .font(.system(size: 28, weight: .semibold)).foregroundStyle(warmGold).lineLimit(1)
             Rectangle().fill(warmGold.opacity(0.5)).frame(width: 44, height: 1.5)
         }
@@ -159,10 +159,10 @@ public struct V2GhaythShareCardView: View {
 
     private var bottomBrandLockup: some View {
         HStack(spacing: 14) {
-            V2GhaythEmblemView(isDark: true).frame(width: 42, height: 42)
-            Text("غَيْث").font(.system(size: 30, weight: .bold)).foregroundStyle(primaryInk)
+            V2MathabEmblem(isDark: true).frame(width: 42, height: 42)
+            Text("مَثَاب").font(.system(size: 30, weight: .bold)).foregroundStyle(primaryInk)
             Text("·").font(.system(size: 30, weight: .bold)).foregroundStyle(warmGold)
-            Text("Ghayth").font(.system(size: 26, weight: .semibold)).foregroundStyle(warmGold)
+            Text("Mathab").font(.system(size: 26, weight: .semibold)).foregroundStyle(warmGold)
         }
     }
 }
@@ -214,7 +214,7 @@ private struct V2ActivityShareSheet: UIViewControllerRepresentable {
 }
 #endif
 
-/// Unified 1-tap Share button: lazily renders the 1080x1350 Ghayth PNG card and
+/// Unified 1-tap Share button: lazily renders the 1080x1350 Mathab PNG card and
 /// opens the native iOS Share Sheet directly (zero intermediate picker sheet).
 public struct V2GhaythShareButton<Label: View>: View {
     private let makeContent: () -> V2GhaythShareCardContent

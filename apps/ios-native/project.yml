@@ -63,7 +63,7 @@ targets:
     info:
       path: App/Info.plist
       properties:
-        CFBundleDisplayName: غَيْث
+        CFBundleDisplayName: مَثَاب
         CFBundleShortVersionString: "1.0.0"
         CFBundleVersion: "10"
         UILaunchScreen: {}

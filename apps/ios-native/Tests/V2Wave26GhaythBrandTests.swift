@@ -1,9 +1,9 @@
 // ============================================================================
-// V2Wave26GhaythBrandTests.swift — Wave 2.6C Regression Tests:
+// V2Wave26GhaythBrandTests.swift — Wave 2.6C / 2.8 Regression Tests:
 // 1. iOS 26 Light/Dark/Tinted AppIcon.appiconset Contents.json + 1024x1024 PNGs
-// 2. Ghayth brand identity strings (AR "غَيْث" / EN "Ghayth")
-// 3. 4-screen <60s offline onboarding progression + skip state transitions
-// 4. 1.0s Ghayth launch animation timing constants
+// 2. Mathab brand identity strings (AR "مَثَاب" / EN "Mathab") + taglines
+// 3. 4-screen <60s offline onboarding progression + thumb-zone ergonomics
+// 4. 0.72s curved KeyframeAnimator launch reveal + V2MathabEmblem + reduceMotion
 // ============================================================================
 
 import CoreGraphics
@@ -95,28 +95,68 @@ final class V2Wave26GhaythBrandTests: XCTestCase {
         XCTAssertTrue(foundTinted, "Missing Tinted AppIcon appearance")
     }
 
-    // MARK: - 2. Ghayth Brand Identity Strings (AR / EN)
+    // MARK: - 2. Mathab Brand Identity Strings & 0.72s Launch Timing Contract
 
     @MainActor
     func testGhaythBrandStringsAndLaunchTimingContract() {
-        XCTAssertEqual(V2L10n.brandNameAr, "غَيْث")
-        XCTAssertEqual(V2L10n.brandNameEn, "Ghayth")
-        XCTAssertEqual(V2L10n.text(.brandName, language: .arabic), "غَيْث")
-        XCTAssertEqual(V2L10n.text(.brandName, language: .english), "Ghayth")
+        XCTAssertEqual(V2L10n.brandNameAr, "مَثَاب")
+        XCTAssertEqual(V2L10n.brandNameEn, "Mathab")
+        XCTAssertEqual(V2L10n.brandTaglineAr, "مَثَابك اليومي — بلا إعلانات ولا إنترنت")
+        XCTAssertEqual(V2L10n.brandTaglineEn, "Your offline daily sanctuary")
+        XCTAssertEqual(V2L10n.text(.brandName, language: .arabic), "مَثَاب")
+        XCTAssertEqual(V2L10n.text(.brandName, language: .english), "Mathab")
+        XCTAssertEqual(V2L10n.text(.brandTagline, language: .arabic), "مَثَابك اليومي — بلا إعلانات ولا إنترنت")
+        XCTAssertEqual(V2L10n.text(.brandTagline, language: .english), "Your offline daily sanctuary")
 
         let (defaults, suite) = makeIsolatedDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
         let l10n = V2L10n(defaults: defaults)
-        XCTAssertEqual(l10n.t(.brandName), "غَيْث")
+        XCTAssertEqual(l10n.t(.brandName), "مَثَاب")
+        XCTAssertEqual(l10n.t(.brandTagline), "مَثَابك اليومي — بلا إعلانات ولا إنترنت")
         l10n.setLanguage(.english)
-        XCTAssertEqual(l10n.t(.brandName), "Ghayth")
+        XCTAssertEqual(l10n.t(.brandName), "Mathab")
+        XCTAssertEqual(l10n.t(.brandTagline), "Your offline daily sanctuary")
 
-        XCTAssertEqual(V2GhaythLaunchOverlay.totalDuration, 1.0, accuracy: 0.001)
-        XCTAssertEqual(V2GhaythLaunchOverlay.reduceMotionDuration, 0.25, accuracy: 0.001)
-        XCTAssertEqual(V2GhaythLaunchOverlay.strokeStagger, 0.06, accuracy: 0.001)
-        XCTAssertEqual(V2GhaythLaunchOverlay.emblemSettleDuration, 0.55, accuracy: 0.001)
-        XCTAssertEqual(V2GhaythLaunchOverlay.heroMorphDuration, 0.45, accuracy: 0.001)
-        XCTAssertEqual(V2GhaythLaunchOverlay.heroWordmarkID, "ghayth.launch.wordmark")
+        XCTAssertEqual(V2GhaythLaunchOverlay.totalDuration, 0.72, accuracy: 0.001)
+        XCTAssertEqual(V2GhaythLaunchOverlay.reduceMotionDuration, 0.18, accuracy: 0.001)
+        XCTAssertEqual(V2GhaythLaunchOverlay.emblemConvergeDuration, 0.60, accuracy: 0.001)
+        XCTAssertEqual(V2GhaythLaunchOverlay.crossfadeDuration, 0.12, accuracy: 0.001)
+        XCTAssertEqual(V2GhaythLaunchOverlay.heroWordmarkID, "mathab.launch.wordmark")
+    }
+
+    func testWave28MathabRebrandAndRubElHizbLaunchErgonomicsContract() throws {
+        let iosRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let read: (String) throws -> String = { rel in
+            try String(contentsOf: iosRoot.appendingPathComponent(rel), encoding: .utf8)
+        }
+
+        let projectYml = try read("project.yml")
+        XCTAssertTrue(projectYml.contains("CFBundleDisplayName: مَثَاب"))
+        XCTAssertFalse(projectYml.contains("غَيْث") || projectYml.contains("غيث"))
+
+        let rebrandPaths = [
+            "Core/V2/V2L10n.swift", "Core/V2/V2SettingsView.swift",
+            "Core/V2/V2GhaythShareCardRenderer.swift", "Core/V2/V2MushafTafsirAndShareView.swift",
+            "Core/V2/V2OnboardingView.swift", "App/V2/V2GhaythLaunchOverlay.swift"
+        ]
+        for rel in rebrandPaths {
+            let src = try read(rel)
+            XCTAssertFalse(src.contains("غَيْث") || src.contains("غيث"), "Leftover Arabic Ghayth in \(rel)")
+            XCTAssertFalse(src.contains("\"Ghayth\"") || src.contains("About Ghayth"), "Leftover English Ghayth in \(rel)")
+        }
+
+        let launchSrc = try read("App/V2/V2GhaythLaunchOverlay.swift")
+        for token in ["struct V2MathabEmblem", "#D4B56A", "#A7E8B5", "#0C1813", "KeyframeAnimator", "CubicKeyframe(", ".accessibilityReduceMotion", ".spring(response: 0.34, dampingFraction: 0.90)"] {
+            XCTAssertTrue(launchSrc.contains(token), "Missing launch contract token: \(token)")
+        }
+        XCTAssertFalse(launchSrc.contains("matchedGeometryEffect"), "Rigid matchedGeometryEffect must be removed")
+        XCTAssertFalse(launchSrc.contains("TaperedRainStrokeShape"), "3-rain-stroke vector must be removed")
+        XCTAssertFalse(launchSrc.contains("timingCurve:"), "CubicKeyframe must strictly omit timingCurve:")
+
+        let onboardingSrc = try read("Core/V2/V2OnboardingView.swift")
+        for token in ["V2MathabEmblem(", ".safeAreaInset(edge: .bottom", "minHeight: 56", "width: isActive ? 24 : 7, height: 7", "case .welcome:", "case .location:", "case .dhikr:", "case .reminders:"] {
+            XCTAssertTrue(onboardingSrc.contains(token), "Missing onboarding ergonomics token: \(token)")
+        }
     }
 
     // MARK: - 3. 4-Screen Onboarding Progression & Skip State Transitions

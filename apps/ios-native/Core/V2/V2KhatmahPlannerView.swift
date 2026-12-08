@@ -1,8 +1,9 @@
 // ============================================================================
-// V2KhatmahPlannerView.swift — Wave 2.7B Upgraded 3-Mode Khatmah Planner UI:
-// - Segmented mode selector (By Duration | Daily Target | Per Prayer)
-// - Calm auto-rebalance indicator (zero red guilt badges) + Hijri/Gregorian ETA
-// - Live 5-prayer daily checklist persisted per local date + Wird sync
+// V2KhatmahPlannerView.swift — Wave 2.8 Ergonomic 3-Mode Khatmah Planner UI:
+// - Upper-half read-only progress, calm auto-rebalance & Hijri/Gregorian ETA
+// - Lower-half thumb-zone segmented mode selector, presets, stepper & checklist
+// - Pinned bottom action/summary rail (.safeAreaInset(edge: .bottom)) with
+//   live pace readout and 1-tap "+1 Page" mint Capsule CTA (zero dead void).
 // ============================================================================
 
 import SwiftUI
@@ -42,19 +43,32 @@ public struct V2KhatmahPlannerView: View {
     private var snapshot: V2KhatmahScheduleSnapshot { V2KhatmahPlannerEngine.evaluate(state) }
 
     public var body: some View {
-        ScrollView {
-            VStack(spacing: 14) {
-                progressCard
-                modeSelector
-                rebalanceAndEtaCard
-                modeControlsCard
-                if state.mode == .perPrayer {
-                    perPrayerChecklistCard
-                } else {
-                    paceBreakdownCard
+        GeometryReader { proxy in
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: 14) {
+                    // Upper-half: visual progress & calm schedule readout
+                    progressCard
+                    rebalanceAndEtaCard
+                    if state.mode != .perPrayer {
+                        paceBreakdownCard
+                    }
+
+                    // Push interactive controls into lower-half thumb reach when sheet has extra vertical space
+                    Spacer(minLength: 12)
+
+                    // Lower-half thumb zone: mode selector + presets/stepper + interactive checklist
+                    modeSelector
+                    modeControlsCard
+                    if state.mode == .perPrayer {
+                        perPrayerChecklistCard
+                    }
                 }
+                .padding(16)
+                .frame(minHeight: max(420, proxy.size.height - 92), alignment: .top)
             }
-            .padding(16)
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            bottomSummaryActionRail
         }
         .background(palette.canvas.ignoresSafeArea())
         .navigationTitle(l10n.t(.toolKhatmahTitle))
@@ -73,11 +87,8 @@ public struct V2KhatmahPlannerView: View {
             }
             ProgressView(value: state.progressFraction).tint(palette.activePrayerInk)
             HStack {
-                Button(fmt(txt("+1 صفحة", "+1 Page"))) {
-                    mutateState { $0.completedPages = min(V2KhatmahPlan.totalMushafPages, $0.completedPages + 1) }
-                }
-                .font(.caption.weight(.bold)).padding(.horizontal, 12).padding(.vertical, 6)
-                .background(palette.activePrayerInk.opacity(0.14), in: Capsule())
+                Text(fmt(txt("المنجز: \(Int((state.progressFraction * 100).rounded()))٪", "Completed: \(Int((state.progressFraction * 100).rounded()))%")))
+                    .font(.caption.weight(.semibold)).atharMonospacedDigits()
                 Spacer()
                 Text(fmt(txt("المتبقي: \(snapshot.remainingPages) صفحة", "Remaining: \(snapshot.remainingPages) pages")))
                     .font(.caption.weight(.semibold)).atharMonospacedDigits()
@@ -282,6 +293,49 @@ public struct V2KhatmahPlannerView: View {
         .frame(maxWidth: .infinity).padding(12)
         .background(palette.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(palette.border, lineWidth: 1))
+    }
+
+    // MARK: - 7. Pinned Bottom Action & Summary Rail
+
+    private var bottomSummaryActionRail: some View {
+        let isCompleted = state.completedPages >= V2KhatmahPlan.totalMushafPages
+        return HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(fmt(txt("الورد: \(snapshot.adjustedDailyPages) ص/يوم", "Pace: \(snapshot.adjustedDailyPages) p/day")))
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(palette.primaryInk)
+                    .atharMonospacedDigits()
+                Text(fmt(txt("المتبقي \(snapshot.remainingPages) صفحة", "\(snapshot.remainingPages) pages left")))
+                    .font(.caption)
+                    .foregroundStyle(palette.secondaryInk)
+                    .atharMonospacedDigits()
+            }
+
+            Spacer(minLength: 8)
+
+            Button {
+                mutateState { $0.completedPages = min(V2KhatmahPlan.totalMushafPages, $0.completedPages + 1) }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: isCompleted ? "checkmark.seal.fill" : "plus.circle.fill")
+                    Text(isCompleted ? txt("مكتملة", "Completed") : fmt(txt("+1 صفحة", "+1 Page")))
+                }
+                .font(.subheadline.weight(.bold))
+                .foregroundStyle(isCompleted ? palette.secondaryInk : palette.activePrayerInk)
+                .padding(.horizontal, 20)
+                .frame(minHeight: 48)
+                .background(isCompleted ? palette.border : palette.activePrayerHero, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .disabled(isCompleted)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .background(.ultraThinMaterial)
+        .background(palette.surface.opacity(0.88))
+        .overlay(alignment: .top) {
+            Rectangle().fill(palette.border).frame(height: 0.5)
+        }
     }
 
     private func presetPill(_ label: String, selected: Bool, action: @escaping () -> Void) -> some View {

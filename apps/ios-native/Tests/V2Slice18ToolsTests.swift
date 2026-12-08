@@ -439,4 +439,10 @@ final class V2Slice18ToolsTests: XCTestCase {
         XCTAssertTrue(enSubtitle.hasPrefix("Juz 1"))
         XCTAssertTrue(enSubtitle.contains(baqarah.nameEn))
     }
+
+    func testWave28KhatmahPlannerThumbZoneErgonomicsContract() throws {
+        let viewURL = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Core/V2/V2KhatmahPlannerView.swift")
+        let src = try String(contentsOf: viewURL, encoding: .utf8)
+        for token in [".safeAreaInset(edge: .bottom", "bottomSummaryActionRail", ".ultraThinMaterial", "Spacer(minLength:"] { XCTAssertTrue(src.contains(token), "Missing Khatmah ergonomics token: \(token)") }
+    }
 }
