@@ -64,6 +64,11 @@ targets:
         CFBundleVersion: "10"
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
         NSLocationWhenInUseUsageDescription: "تحديد مدينتك وحساب اتجاه القبلة بدقة دون اتصال بالإنترنت. Used offline to select your nearest city and calculate Qibla direction; your location never leaves your device."
         NSAlarmKitUsageDescription: "تنبيه صلاة الفجر بصوت واضح حتى في وضع عدم الإزعاج عند تفعيلك لهذا الخيار. Used only when you opt in to Fajr AlarmKit alerts."
         UIApplicationSceneManifest:

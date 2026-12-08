@@ -1,6 +1,6 @@
 // ============================================================================
 // V2ReliabilityCenterView.swift — Alert Reliability Center View & ViewModel:
-// Live diagnostic cards in AtharTheme:
+// Live diagnostic cards in AtharTheme with 100% Arabic + English localization:
 // (a) Notification + Time Sensitive delivery status
 // (b) Active scheduled slots (e.g. 58/58 slots, horizon days covered)
 // (c) Opt-in iOS 26 Fajr AlarmKit toggle + availability / fallback status
@@ -10,6 +10,130 @@
 
 import Foundation
 import SwiftUI
+
+// MARK: - Reliability Center Localization Helper (Pure, Testable, Zero Leaks)
+
+public enum V2ReliabilityCenterL10n {
+    public static func navigationTitle(isArabic: Bool) -> String {
+        isArabic ? "مركز موثوقية الأذان" : "Reliability Center"
+    }
+
+    public static func doneButton(isArabic: Bool) -> String {
+        isArabic ? "تم" : "Done"
+    }
+
+    public static func notificationsCardTitle(isArabic: Bool) -> String {
+        isArabic ? "الإشعارات الحساسة للوقت" : "Notifications & Time Sensitive"
+    }
+
+    public static func enableAlertsButton(isArabic: Bool) -> String {
+        isArabic ? "تفعيل التنبيهات" : "Enable Alerts"
+    }
+
+    public static func scheduledQueueTitle(isArabic: Bool) -> String {
+        isArabic ? "جدول تنبيهات الصلاة" : "Scheduled Prayer Queue"
+    }
+
+    public static func queueCapLabel(isArabic: Bool, useArabicIndic: Bool) -> String {
+        let raw = isArabic ? "الحد الأقصى: 58 تنبيهاً (حد النظام 64)" : "Cap: <=58 (Apple 64 limit)"
+        return DigitFormatter.format(raw, useArabicIndic: useArabicIndic)
+    }
+
+    public static func fajrAlarmTitle(isArabic: Bool) -> String {
+        isArabic ? "منبه الفجر (iOS 26)" : "Fajr System Alarm (iOS 26)"
+    }
+
+    public static func fajrAlarmSubtitle(isArabic: Bool) -> String {
+        isArabic
+            ? "منبّه اختياري لصلاة الفجر فقط عبر AlarmKit مع بديل حساس للوقت تلقائياً على iOS 18–25."
+            : "Opt-in AlarmKit for Fajr only; automatic Time Sensitive fallback on iOS 18-25."
+    }
+
+    public static func osAvailabilityPill(isAvailable: Bool, isArabic: Bool) -> String {
+        if isAvailable {
+            return isArabic ? "متاح على iOS 26" : "iOS 26 Available"
+        }
+        return isArabic ? "بديل iOS 18–25" : "iOS 18-25 Fallback"
+    }
+
+    public static func offlineAdhanSoundTitle(isArabic: Bool) -> String {
+        isArabic ? "صوت الأذان دون إنترنت" : "Offline Adhan Sound"
+    }
+
+    public static func bundledClipsBadge(isArabic: Bool, useArabicIndic: Bool) -> String {
+        let raw = isArabic ? "3 أصوات مدمجة (≤29 ث)" : "3 bundled <=29s CAF"
+        return DigitFormatter.format(raw, useArabicIndic: useArabicIndic)
+    }
+
+    public static func clipTitle(_ clip: V2AdhanClip, isArabic: Bool) -> String {
+        isArabic ? clip.titleAr : "\(clip.titleEn) • \(clip.titleAr)"
+    }
+
+    public static func clipSubtitle(_ clip: V2AdhanClip, isArabic: Bool) -> String {
+        guard isArabic else { return clip.subtitleEn }
+        switch clip {
+        case .makkah: return "صوت مدمج دون إنترنت · المسجد الحرام"
+        case .madinah: return "صوت مدمج دون إنترنت · المسجد النبوي"
+        case .aqsa: return "صوت مدمج دون إنترنت · المسجد الأقصى"
+        }
+    }
+
+    public static func resyncButtonTitle(isSyncing: Bool, isArabic: Bool) -> String {
+        if isSyncing {
+            return isArabic ? "جارٍ مزامنة الجدول..." : "Syncing Schedule..."
+        }
+        return isArabic ? "إعادة مزامنة الجدول" : "Resync Schedule"
+    }
+
+    public static func authorizationLabel(_ status: V2NotificationAuthStatus, isArabic: Bool) -> String {
+        switch status {
+        case .authorized: return isArabic ? "مفعّل" : "Authorized"
+        case .provisional: return isArabic ? "مؤقت" : "Provisional"
+        case .ephemeral: return isArabic ? "مؤقت" : "Ephemeral"
+        case .denied: return isArabic ? "مرفوض" : "Denied"
+        case .notDetermined: return isArabic ? "لم يُطلب بعد" : "Not Requested"
+        }
+    }
+
+    public static func timeSensitiveLabel(enabled: Bool, isArabic: Bool) -> String {
+        if enabled {
+            return isArabic ? "التنبيهات الحساسة للوقت مفعّلة" : "Time Sensitive On"
+        }
+        return isArabic ? "التوصيل القياسي" : "Standard Delivery"
+    }
+
+    public static func fajrFallbackLabel(_ reason: V2FajrFallbackReason, isArabic: Bool) -> String {
+        guard isArabic else { return reason.summaryText }
+        switch reason {
+        case .optInDisabled:
+            return "متوقف — يستخدم الفجر تنبيهاً حساساً للوقت"
+        case .osBelow26:
+            return "بديل iOS 18–25 — تنبيه الفجر الحساس للوقت مفعّل"
+        case .permissionDenied:
+            return "تم رفض إذن المنبه — تنبيه الفجر الحساس للوقت مفعّل"
+        case .permissionNotDetermined:
+            return "إذن المنبه بانتظار الموافقة — تنبيه الفجر الحساس للوقت مفعّل"
+        case .noUpcomingFajr:
+            return "لا يوجد موعد فجر قادم في الجدول"
+        case .schedulingFailed(let detail):
+            return "البديل مفعّل (\(detail))"
+        }
+    }
+
+    public static func slotRatio(active: Int, maxSlots: Int, isArabic: Bool, useArabicIndic: Bool) -> String {
+        let unit = isArabic ? "تنبيه مجدول" : "slots"
+        return DigitFormatter.format("\(active)/\(maxSlots) \(unit)", useArabicIndic: useArabicIndic)
+    }
+
+    public static func horizonLabel(days: Int, isArabic: Bool, useArabicIndic: Bool) -> String {
+        if isArabic {
+            let word = (days == 1 || days == 0) ? "يوم مغطّى" : (days <= 10 ? "أيام مغطّاة" : "يوماً مغطّى")
+            return DigitFormatter.format("\(days) \(word)", useArabicIndic: useArabicIndic)
+        }
+        let dayWord = days == 1 ? "day" : "days"
+        return DigitFormatter.format("\(days) \(dayWord) covered", useArabicIndic: useArabicIndic)
+    }
+}
 
 // MARK: - Diagnostic Summary Snapshot (Testable Pure Value)
 
@@ -32,24 +156,18 @@ public struct V2ReliabilityCenterSummary: Equatable, Sendable {
         report: V2AdhanSyncReport?,
         preferences: V2AlertPreferences,
         isOS26AlarmKitAvailable: Bool,
-        useArabicIndicDigits: Bool
+        useArabicIndicDigits: Bool,
+        language: V2AppLanguagePreference = .english
     ) -> V2ReliabilityCenterSummary {
+        let isArabic = (language == .arabic)
         let auth = report?.authSnapshot ?? V2NotificationAuthSnapshot(
             authorizationStatus: .notDetermined,
             timeSensitiveEnabled: false,
             soundEnabled: false
         )
 
-        let notifLabel: String
-        switch auth.authorizationStatus {
-        case .authorized: notifLabel = "Authorized"
-        case .provisional: notifLabel = "Provisional"
-        case .ephemeral: notifLabel = "Ephemeral"
-        case .denied: notifLabel = "Denied"
-        case .notDetermined: notifLabel = "Not Requested"
-        }
-
-        let tsLabel = auth.timeSensitiveEnabled ? "Time Sensitive On" : "Standard Delivery"
+        let notifLabel = V2ReliabilityCenterL10n.authorizationLabel(auth.authorizationStatus, isArabic: isArabic)
+        let tsLabel = V2ReliabilityCenterL10n.timeSensitiveLabel(enabled: auth.timeSensitiveEnabled, isArabic: isArabic)
         let active = report?.totalActiveAlertSlots ?? 0
         let maxSlots = report?.maxSlots ?? V2AdhanAlertPlanner.maxNotificationSlots
         let horizonDays = report?.horizonDaysCovered ?? 0
@@ -59,26 +177,34 @@ public struct V2ReliabilityCenterSummary: Equatable, Sendable {
         if let outcome = report?.fajrAlarmOutcome {
             switch outcome {
             case .scheduledAlarmKit:
-                fajrLabel = "iOS 26 AlarmKit Active (Fajr)"
+                fajrLabel = isArabic ? "منبه الفجر (iOS 26) مفعّل" : "iOS 26 AlarmKit Active (Fajr)"
                 fajrActive = true
             case .fallbackToNotification(let reason):
-                fajrLabel = reason.summaryText
+                fajrLabel = V2ReliabilityCenterL10n.fajrFallbackLabel(reason, isArabic: isArabic)
                 fajrActive = false
             }
         } else if !preferences.fajrAlarmKitOptIn {
-            fajrLabel = V2FajrFallbackReason.optInDisabled.summaryText
+            fajrLabel = V2ReliabilityCenterL10n.fajrFallbackLabel(.optInDisabled, isArabic: isArabic)
             fajrActive = false
         } else if !isOS26AlarmKitAvailable {
-            fajrLabel = V2FajrFallbackReason.osBelow26.summaryText
+            fajrLabel = V2ReliabilityCenterL10n.fajrFallbackLabel(.osBelow26, isArabic: isArabic)
             fajrActive = false
         } else {
-            fajrLabel = "Ready — tap Resync Schedule"
+            fajrLabel = isArabic ? "جاهز — اضغط إعادة مزامنة الجدول" : "Ready — tap Resync Schedule"
             fajrActive = false
         }
 
-        let slotRatio = DigitFormatter.format("\(active)/\(maxSlots) slots", useArabicIndic: useArabicIndicDigits)
-        let dayWord = horizonDays == 1 ? "day" : "days"
-        let horizonLabel = DigitFormatter.format("\(horizonDays) \(dayWord) covered", useArabicIndic: useArabicIndicDigits)
+        let slotRatio = V2ReliabilityCenterL10n.slotRatio(
+            active: active,
+            maxSlots: maxSlots,
+            isArabic: isArabic,
+            useArabicIndic: useArabicIndicDigits
+        )
+        let horizonLabel = V2ReliabilityCenterL10n.horizonLabel(
+            days: horizonDays,
+            isArabic: isArabic,
+            useArabicIndic: useArabicIndicDigits
+        )
 
         return V2ReliabilityCenterSummary(
             notificationStatusLabel: notifLabel,
@@ -107,6 +233,7 @@ public final class V2ReliabilityCenterViewModel: ObservableObject {
     private let cityProvider: () -> V2OfflineCity
     private let configProvider: () -> CorePrayerConfig
     private let arabicIndicProvider: () -> Bool
+    private let languageProvider: () -> V2AppLanguagePreference
 
     @Published public private(set) var preferences: V2AlertPreferences
     @Published public private(set) var lastReport: V2AdhanSyncReport?
@@ -117,13 +244,15 @@ public final class V2ReliabilityCenterViewModel: ObservableObject {
         service: V2AdhanNotificationService = V2AdhanNotificationService(),
         cityProvider: @escaping () -> V2OfflineCity,
         configProvider: @escaping () -> CorePrayerConfig,
-        arabicIndicProvider: @escaping () -> Bool
+        arabicIndicProvider: @escaping () -> Bool,
+        languageProvider: @escaping () -> V2AppLanguagePreference = { .english }
     ) {
         self.core = core
         self.service = service
         self.cityProvider = cityProvider
         self.configProvider = configProvider
         self.arabicIndicProvider = arabicIndicProvider
+        self.languageProvider = languageProvider
         var loaded = service.loadPreferences()
         loaded.useArabicIndicDigits = arabicIndicProvider()
         self.preferences = loaded
@@ -134,7 +263,8 @@ public final class V2ReliabilityCenterViewModel: ObservableObject {
             report: lastReport,
             preferences: preferences,
             isOS26AlarmKitAvailable: service.isFajrAlarmKitOSAvailable,
-            useArabicIndicDigits: arabicIndicProvider()
+            useArabicIndicDigits: arabicIndicProvider(),
+            language: languageProvider()
         )
     }
 
@@ -180,23 +310,30 @@ public final class V2ReliabilityCenterViewModel: ObservableObject {
 
 public struct V2ReliabilityCenterView: View {
     @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var l10n: V2L10n
     @StateObject private var viewModel: V2ReliabilityCenterViewModel
     private let palette: AtharTheme.Palette
+    private let useArabicIndicDigits: Bool
 
     @MainActor
     public init(
         core: any CoreAPI,
         todayViewModel: V2TodayViewModel,
+        l10n: V2L10n? = nil,
         palette: AtharTheme.Palette,
         service: V2AdhanNotificationService = V2AdhanNotificationService()
     ) {
+        let resolvedL10n = l10n ?? V2L10n()
+        self.l10n = resolvedL10n
         self.palette = palette
+        self.useArabicIndicDigits = todayViewModel.useArabicIndicDigits
         let vm = V2ReliabilityCenterViewModel(
             core: core,
             service: service,
             cityProvider: { todayViewModel.city },
             configProvider: { todayViewModel.activeConfig },
-            arabicIndicProvider: { todayViewModel.useArabicIndicDigits }
+            arabicIndicProvider: { todayViewModel.useArabicIndicDigits },
+            languageProvider: { resolvedL10n.language }
         )
         _viewModel = StateObject(wrappedValue: vm)
     }
@@ -216,13 +353,13 @@ public struct V2ReliabilityCenterView: View {
                 .padding(.bottom, 20)
             }
             .background(palette.canvas.ignoresSafeArea())
-            .navigationTitle("Reliability Center")
+            .navigationTitle(V2ReliabilityCenterL10n.navigationTitle(isArabic: l10n.isArabic))
             .navigationBarTitleDisplayMode(.inline)
             .toolbarBackground(palette.canvas, for: .navigationBar)
             .toolbarBackground(.visible, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") { dismiss() }
+                    Button(V2ReliabilityCenterL10n.doneButton(isArabic: l10n.isArabic)) { dismiss() }
                         .foregroundStyle(palette.goldAccent)
                 }
             }
@@ -232,6 +369,7 @@ public struct V2ReliabilityCenterView: View {
                 }
             }
         }
+        .environment(\.layoutDirection, l10n.layoutDirection)
     }
 
     // MARK: - (a) Notification + Time Sensitive Status
@@ -240,9 +378,12 @@ public struct V2ReliabilityCenterView: View {
         let diag = viewModel.summary
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Label("Notifications & Time Sensitive", systemImage: "bell.badge.fill")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(palette.primaryInk)
+                Label(
+                    V2ReliabilityCenterL10n.notificationsCardTitle(isArabic: l10n.isArabic),
+                    systemImage: "bell.badge.fill"
+                )
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(palette.primaryInk)
                 Spacer()
                 statusPill(
                     text: diag.notificationStatusLabel,
@@ -256,7 +397,7 @@ public struct V2ReliabilityCenterView: View {
                     .foregroundStyle(palette.secondaryInk)
                 Spacer()
                 if !diag.isNotificationReady {
-                    Button("Enable Alerts") {
+                    Button(V2ReliabilityCenterL10n.enableAlertsButton(isArabic: l10n.isArabic)) {
                         Task { await viewModel.requestPermissionsAndSync() }
                     }
                     .font(.caption.weight(.semibold))
@@ -278,9 +419,12 @@ public struct V2ReliabilityCenterView: View {
         let diag = viewModel.summary
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Label("Scheduled Prayer Queue", systemImage: "calendar.badge.clock")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(palette.primaryInk)
+                Label(
+                    V2ReliabilityCenterL10n.scheduledQueueTitle(isArabic: l10n.isArabic),
+                    systemImage: "calendar.badge.clock"
+                )
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(palette.primaryInk)
                 Spacer()
                 Text(diag.formattedSlotRatio)
                     .font(.subheadline.weight(.bold))
@@ -297,7 +441,7 @@ public struct V2ReliabilityCenterView: View {
                     .foregroundStyle(palette.secondaryInk)
                     .atharMonospacedDigits()
                 Spacer()
-                Text("Cap: <=58 (Apple 64 limit)")
+                Text(V2ReliabilityCenterL10n.queueCapLabel(isArabic: l10n.isArabic, useArabicIndic: useArabicIndicDigits))
                     .font(.caption2)
                     .foregroundStyle(palette.secondaryInk)
             }
@@ -324,10 +468,10 @@ public struct V2ReliabilityCenterView: View {
         return VStack(alignment: .leading, spacing: 10) {
             Toggle(isOn: toggleBinding) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Fajr System Alarm (iOS 26)")
+                    Text(V2ReliabilityCenterL10n.fajrAlarmTitle(isArabic: l10n.isArabic))
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(palette.primaryInk)
-                    Text("Opt-in AlarmKit for Fajr only; automatic Time Sensitive fallback on iOS 18-25.")
+                    Text(V2ReliabilityCenterL10n.fajrAlarmSubtitle(isArabic: l10n.isArabic))
                         .font(.caption)
                         .foregroundStyle(palette.secondaryInk)
                 }
@@ -336,7 +480,10 @@ public struct V2ReliabilityCenterView: View {
 
             HStack(spacing: 8) {
                 statusPill(
-                    text: diag.isOS26AlarmKitAvailable ? "iOS 26 Available" : "iOS 18-25 Fallback",
+                    text: V2ReliabilityCenterL10n.osAvailabilityPill(
+                        isAvailable: diag.isOS26AlarmKitAvailable,
+                        isArabic: l10n.isArabic
+                    ),
                     isPositive: diag.isOS26AlarmKitAvailable
                 )
                 Text(diag.fajrAlarmStatusLabel)
@@ -358,11 +505,14 @@ public struct V2ReliabilityCenterView: View {
     private var adhanClipSelectorCard: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Label("Offline Adhan Sound", systemImage: "speaker.wave.2.fill")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(palette.primaryInk)
+                Label(
+                    V2ReliabilityCenterL10n.offlineAdhanSoundTitle(isArabic: l10n.isArabic),
+                    systemImage: "speaker.wave.2.fill"
+                )
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(palette.primaryInk)
                 Spacer()
-                Text("3 bundled <=29s CAF")
+                Text(V2ReliabilityCenterL10n.bundledClipsBadge(isArabic: l10n.isArabic, useArabicIndic: useArabicIndicDigits))
                     .font(.caption2)
                     .foregroundStyle(palette.goldAccent)
             }
@@ -374,10 +524,10 @@ public struct V2ReliabilityCenterView: View {
                 } label: {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("\(clip.titleEn) • \(clip.titleAr)")
+                            Text(V2ReliabilityCenterL10n.clipTitle(clip, isArabic: l10n.isArabic))
                                 .font(.subheadline.weight(isSelected ? .bold : .medium))
                                 .foregroundStyle(palette.primaryInk)
-                            Text(clip.subtitleEn)
+                            Text(V2ReliabilityCenterL10n.clipSubtitle(clip, isArabic: l10n.isArabic))
                                 .font(.caption2)
                                 .foregroundStyle(palette.secondaryInk)
                         }
@@ -415,7 +565,7 @@ public struct V2ReliabilityCenterView: View {
                 } else {
                     Image(systemName: "arrow.triangle.2.circlepath")
                 }
-                Text(viewModel.isSyncing ? "Syncing Schedule..." : "Resync Schedule")
+                Text(V2ReliabilityCenterL10n.resyncButtonTitle(isSyncing: viewModel.isSyncing, isArabic: l10n.isArabic))
                     .font(.subheadline.weight(.bold))
             }
             .foregroundStyle(palette.activePrayerInk)

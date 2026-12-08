@@ -296,4 +296,123 @@ final class V2Wave22TodayPolishTests: XCTestCase {
         XCTAssertTrue(cairo.localizedLocationSubtitle(isArabic: false).contains("Africa/Cairo"))
         XCTAssertTrue(V2OfflineCityCatalog.search("مصر").contains(where: { $0.id == "eg-cairo" }))
     }
+
+    // MARK: - 5. Wave 2.4B Asymmetric 6-Prayer Bento Grid (Includes Sunrise / الشروق)
+
+    func testWave24AsymmetricSixPrayerGridIncludesSunriseAndSplitsCleanly() throws {
+        let core = MockCoreAPI()
+        let (defaults, suite) = makeIsolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let tempDir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let l10n = V2L10n(defaults: defaults)
+        l10n.setLanguage(.arabic)
+        let publisher = V2WidgetSnapshotPublisher(core: core, baseURL: tempDir, reloadWidgetsOnPublish: false)
+        let times = try core.computePrayerTimes(year: 2026, month: 3, day: 15, config: .cairoDefault)
+
+        // (a) Pre-Fajr: Hero = Fajr, Next Boundary = Sunrise (الشروق), Remaining = 4 prayers
+        let preFajr = Date(timeIntervalSince1970: TimeInterval(times.fajr) / 1000.0 - 30 * 60)
+        let vm = V2TodayViewModel(core: core, defaults: defaults, publisher: publisher, now: preFajr)
+        let preFajrGrid = try XCTUnwrap(vm.asymmetricSixPrayerGrid(l10n: l10n, now: preFajr))
+        XCTAssertEqual(preFajrGrid.hero.prayer, .fajr)
+        XCTAssertEqual(preFajrGrid.nextBoundary.prayer, .sunrise)
+        XCTAssertEqual(preFajrGrid.nextBoundary.label, "الشروق")
+        XCTAssertEqual(preFajrGrid.remainingFour.count, 4)
+        XCTAssertEqual(Set(preFajrGrid.allSixPrayers), Set(CorePrayerName.allCases))
+        XCTAssertTrue(preFajrGrid.allSixPrayers.contains(.sunrise))
+        XCTAssertGreaterThan(preFajrGrid.heroProgress, 0.0)
+        XCTAssertLessThanOrEqual(preFajrGrid.heroProgress, 1.0)
+
+        // (b) Between Sunrise and Dhuhr: Hero = Dhuhr, Next Boundary = Asr, Sunrise in remaining 4
+        let midMorning = Date(timeIntervalSince1970: TimeInterval(times.sunrise) / 1000.0 + 90 * 60)
+        vm.refresh(now: midMorning)
+        let midMorningGrid = try XCTUnwrap(vm.asymmetricSixPrayerGrid(l10n: l10n, now: midMorning))
+        XCTAssertEqual(midMorningGrid.hero.prayer, .dhuhr)
+        XCTAssertEqual(midMorningGrid.nextBoundary.prayer, .asr)
+        XCTAssertEqual(midMorningGrid.remainingFour.count, 4)
+        XCTAssertTrue(midMorningGrid.remainingFour.contains(where: { $0.prayer == .sunrise && $0.label == "الشروق" }))
+        XCTAssertEqual(Set(midMorningGrid.allSixPrayers), Set(CorePrayerName.allCases))
+
+        // (c) Post-Isha: Hero = Tomorrow's Fajr, Next Boundary = Sunrise (الشروق)
+        let postIsha = Date(timeIntervalSince1970: TimeInterval(times.isha) / 1000.0 + 30 * 60)
+        vm.refresh(now: postIsha)
+        let postIshaGrid = try XCTUnwrap(vm.asymmetricSixPrayerGrid(l10n: l10n, now: postIsha))
+        XCTAssertEqual(postIshaGrid.hero.prayer, .fajr)
+        XCTAssertEqual(postIshaGrid.hero.label, l10n.t(.tomorrowsFajr))
+        XCTAssertEqual(postIshaGrid.nextBoundary.prayer, .sunrise)
+        XCTAssertEqual(postIshaGrid.remainingFour.count, 4)
+
+        // Unified context pill absorbs Last Third of Night at night
+        let nightPill = vm.unifiedContextPill(l10n: l10n, now: postIsha)
+        XCTAssertTrue(nightPill.label.contains("الثلث الأخير"))
+    }
+
+    // MARK: - 6. Wave 2.4B Reliability Center Arabic Localization (Zero English Leaks)
+
+    func testWave24ReliabilityCenterArabicLocalizationZeroEnglishLeaks() {
+        XCTAssertEqual(V2ReliabilityCenterL10n.navigationTitle(isArabic: true), "مركز موثوقية الأذان")
+        XCTAssertEqual(V2ReliabilityCenterL10n.doneButton(isArabic: true), "تم")
+        XCTAssertEqual(V2ReliabilityCenterL10n.notificationsCardTitle(isArabic: true), "الإشعارات الحساسة للوقت")
+        XCTAssertEqual(V2ReliabilityCenterL10n.enableAlertsButton(isArabic: true), "تفعيل التنبيهات")
+        XCTAssertEqual(V2ReliabilityCenterL10n.fajrAlarmTitle(isArabic: true), "منبه الفجر (iOS 26)")
+        XCTAssertEqual(V2ReliabilityCenterL10n.offlineAdhanSoundTitle(isArabic: true), "صوت الأذان دون إنترنت")
+        XCTAssertEqual(V2ReliabilityCenterL10n.resyncButtonTitle(isSyncing: false, isArabic: true), "إعادة مزامنة الجدول")
+
+        let summary = V2ReliabilityCenterSummary.build(
+            report: nil,
+            preferences: V2AlertPreferences(),
+            isOS26AlarmKitAvailable: false,
+            useArabicIndicDigits: false,
+            language: .arabic
+        )
+        XCTAssertEqual(summary.notificationStatusLabel, "لم يُطلب بعد")
+        XCTAssertEqual(summary.formattedSlotRatio, "0/58 تنبيه مجدول")
+
+        let forbiddenEnglish = [
+            "Done", "Reliability Center", "Not Requested", "Enable Alerts",
+            "slots", "Resync Schedule", "Offline Adhan Sound", "Standard Delivery",
+            "Authorized", "Denied", "days covered"
+        ]
+        let arabicOutputs = [
+            V2ReliabilityCenterL10n.navigationTitle(isArabic: true),
+            V2ReliabilityCenterL10n.doneButton(isArabic: true),
+            V2ReliabilityCenterL10n.notificationsCardTitle(isArabic: true),
+            V2ReliabilityCenterL10n.enableAlertsButton(isArabic: true),
+            V2ReliabilityCenterL10n.scheduledQueueTitle(isArabic: true),
+            V2ReliabilityCenterL10n.offlineAdhanSoundTitle(isArabic: true),
+            V2ReliabilityCenterL10n.resyncButtonTitle(isSyncing: false, isArabic: true),
+            V2ReliabilityCenterL10n.resyncButtonTitle(isSyncing: true, isArabic: true),
+            summary.notificationStatusLabel,
+            summary.timeSensitiveStatusLabel,
+            summary.fajrAlarmStatusLabel,
+            summary.formattedSlotRatio,
+            summary.formattedHorizonLabel
+        ] + V2AdhanClip.allCases.flatMap { [
+            V2ReliabilityCenterL10n.clipTitle($0, isArabic: true),
+            V2ReliabilityCenterL10n.clipSubtitle($0, isArabic: true)
+        ] }
+
+        for output in arabicOutputs {
+            for leak in forbiddenEnglish {
+                XCTAssertFalse(output.contains(leak), "Untranslated English leak '\(leak)' found in '\(output)'")
+            }
+        }
+    }
+
+    // MARK: - 7. Wave 2.4B App Store iPad 4-Orientation Info.plist Validation (ITMS-90474)
+
+    func testWave24ProjectYmlHasFourIPadOrientations() throws {
+        let testFileURL = URL(fileURLWithPath: #filePath)
+        let projectYmlURL = testFileURL
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("project.yml")
+        let yaml = try String(contentsOf: projectYmlURL, encoding: .utf8)
+        XCTAssertTrue(yaml.contains("UISupportedInterfaceOrientations~ipad:"))
+        XCTAssertTrue(yaml.contains("UIInterfaceOrientationPortrait"))
+        XCTAssertTrue(yaml.contains("UIInterfaceOrientationPortraitUpsideDown"))
+        XCTAssertTrue(yaml.contains("UIInterfaceOrientationLandscapeLeft"))
+        XCTAssertTrue(yaml.contains("UIInterfaceOrientationLandscapeRight"))
+    }
 }

@@ -56,6 +56,33 @@ public struct V2PrayerGridItem: Identifiable, Equatable, Sendable {
     public let systemImage: String
 }
 
+public struct V2AsymmetricPrayerCell: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let prayer: CorePrayerName
+    public let label: String
+    public let timestampMs: Int64
+    public let systemImage: String
+    public let hasActiveReminder: Bool
+}
+
+public struct V2AsymmetricPrayerGrid: Equatable, Sendable {
+    public let hero: V2AsymmetricPrayerCell
+    public let nextBoundary: V2AsymmetricPrayerCell
+    public let remainingFour: [V2AsymmetricPrayerCell]
+    public let heroProgress: Double
+
+    public var allSixPrayers: [CorePrayerName] {
+        [hero.prayer, nextBoundary.prayer] + remainingFour.map(\.prayer)
+    }
+}
+
+public struct V2UnifiedContextPill: Equatable, Sendable {
+    public let label: String
+    public let systemImage: String
+    public let suggestedTab: AtharShellTab?
+    public let isAlKahfAction: Bool
+}
+
 public enum V2BentoModuleKind: String, CaseIterable, Codable, Identifiable, Sendable {
     case continueReadingWird = "continue_reading_wird"
     case salahCheckIn = "salah_check_in"
@@ -204,6 +231,7 @@ public final class V2TodayViewModel: ObservableObject {
     @Published public private(set) var lastGravityEvaluatedAt: Date?
     @Published public private(set) var lastRefreshedAt: Date
     @Published public private(set) var lastPublishedSnapshot: CoreWidgetSnapshot?
+    @Published public private(set) var enabledAlertPrayers: Set<CorePrayerName> = V2AlertPreferences.defaultEnabledPrayers
 
     private var dismissedPromptKeys: Set<String> = []
 
@@ -296,6 +324,114 @@ public final class V2TodayViewModel: ObservableObject {
         return items
     }
 
+    /// Wave 2.4B 6-Prayer Asymmetric Bento Grid (ALWAYS includes Sunrise / الشروق):
+    /// - Row A: Active/Upcoming Prayer (2 cols) + Immediate Next Boundary (1 col)
+    /// - Row B: Remaining 4 prayers in equal 1x cells with reminder alert dot state.
+    public func asymmetricSixPrayerGrid(l10n: V2L10n, now: Date? = nil) -> V2AsymmetricPrayerGrid? {
+        guard let times = prayerTimes else { return nil }
+        let ref = now ?? lastRefreshedAt
+        let nowMs = Int64(ref.timeIntervalSince1970 * 1000.0)
+        let cycle: [CorePrayerName] = [.fajr, .sunrise, .dhuhr, .asr, .maghrib, .isha]
+        let heroPrayer = nextPrayerName
+        let heroIdx = cycle.firstIndex(of: heroPrayer) ?? 0
+        let nextBoundaryPrayer = cycle[(heroIdx + 1) % cycle.count]
+        let prevPrayer = cycle[(heroIdx - 1 + cycle.count) % cycle.count]
+
+        let heroMs = nextPrayerAtMs > 0 ? nextPrayerAtMs : times.timestampMs(for: heroPrayer)
+        var nextBoundaryMs = times.timestampMs(for: nextBoundaryPrayer)
+        if isPostIsha && nextBoundaryPrayer == .sunrise {
+            nextBoundaryMs += 86_400_000
+        }
+
+        var prevMs = times.timestampMs(for: prevPrayer)
+        if prevMs >= heroMs {
+            prevMs -= 86_400_000
+        }
+        let span = max(Int64(60_000), heroMs - prevMs)
+        let rawProgress = Double(nowMs - prevMs) / Double(span)
+        let heroProgress = min(max(rawProgress, 0.04), 1.0)
+
+        let heroCell = V2AsymmetricPrayerCell(
+            id: heroPrayer.rawValue,
+            prayer: heroPrayer,
+            label: isPostIsha ? l10n.t(.tomorrowsFajr) : l10n.prayerName(heroPrayer),
+            timestampMs: heroMs,
+            systemImage: Self.skyIcon(for: heroPrayer),
+            hasActiveReminder: enabledAlertPrayers.contains(heroPrayer)
+        )
+        let nextBoundaryCell = V2AsymmetricPrayerCell(
+            id: nextBoundaryPrayer.rawValue,
+            prayer: nextBoundaryPrayer,
+            label: l10n.prayerName(nextBoundaryPrayer),
+            timestampMs: nextBoundaryMs,
+            systemImage: Self.skyIcon(for: nextBoundaryPrayer),
+            hasActiveReminder: enabledAlertPrayers.contains(nextBoundaryPrayer)
+        )
+        let remainingFour = cycle
+            .filter { $0 != heroPrayer && $0 != nextBoundaryPrayer }
+            .map { prayer in
+                V2AsymmetricPrayerCell(
+                    id: prayer.rawValue,
+                    prayer: prayer,
+                    label: l10n.prayerName(prayer),
+                    timestampMs: times.timestampMs(for: prayer),
+                    systemImage: Self.skyIcon(for: prayer),
+                    hasActiveReminder: enabledAlertPrayers.contains(prayer)
+                )
+            }
+
+        return V2AsymmetricPrayerGrid(
+            hero: heroCell,
+            nextBoundary: nextBoundaryCell,
+            remainingFour: remainingFour,
+            heroProgress: heroProgress
+        )
+    }
+
+    /// Unified offline contextual micro-pill inside Row 1's Date tile:
+    /// Priority: (1) Jumu'ah Surah Al-Kahf -> (2) Last Third of Night -> (3) Ramadan Countdown.
+    public func unifiedContextPill(l10n: V2L10n, now: Date? = nil) -> V2UnifiedContextPill {
+        if isJumuahKahfWindow {
+            return V2UnifiedContextPill(
+                label: l10n.t(.surahAlKahfJumuah),
+                systemImage: "sparkles",
+                suggestedTab: .mushaf,
+                isAlKahfAction: true
+            )
+        }
+        if isNightWindow, lastThirdOfNightMs > 0 {
+            let formatted = DigitFormatter.formatEpochMs12h(
+                lastThirdOfNightMs,
+                timeZoneIdentifier: city.timezoneId,
+                useArabicIndic: useArabicIndicDigits
+            )
+            return V2UnifiedContextPill(
+                label: "\(l10n.t(.lastThirdOfNight)) · \(formatted)",
+                systemImage: "moon.stars.fill",
+                suggestedTab: .athkar,
+                isAlKahfAction: false
+            )
+        }
+        let rc = ramadanCountdown
+        let badge = V2TodayBentoView.formattedRamadanBadge(
+            rc,
+            isArabic: l10n.isArabic,
+            ramadanMubarakText: l10n.t(.ramadanMubarak),
+            monthsUnit: l10n.t(.monthsRemaining),
+            daysUnit: l10n.t(.daysRemaining),
+            useArabicIndic: useArabicIndicDigits
+        )
+        let label = rc.isRamadanNow
+            ? badge
+            : (l10n.isArabic ? "رمضان · \(badge)" : "Ramadan · \(badge)")
+        return V2UnifiedContextPill(
+            label: label,
+            systemImage: "moon.stars.fill",
+            suggestedTab: nil,
+            isAlKahfAction: false
+        )
+    }
+
     public static func skyIcon(for prayer: CorePrayerName) -> String {
         switch prayer {
         case .fajr: return "sun.horizon.fill"; case .sunrise: return "sunrise.fill"
@@ -361,6 +497,7 @@ public final class V2TodayViewModel: ObservableObject {
         isJumuahKahfWindow = V2JumuahKahfPolicy.isJumuahKahfWindow(now: now, prayerTimes: prayerTimes, timeZone: city.timeZone)
         let dayKey = Self.dayKey(for: now, timeZone: city.timeZone)
         todaySalahEntries = (try? core.getSalahLog(forDay: dayKey)) ?? []
+        enabledAlertPrayers = V2AdhanNotificationService(defaults: defaults).loadPreferences().enabledPrayers
         syncHeroSalahState(now: now, dayKey: dayKey)
         if publishSnapshot { publishWidgetSnapshot(now: now) }
     }

@@ -152,6 +152,7 @@ public struct V2MushafTafsirAndShareView: View {
     private let ayah: V2MushafAyah
     private let tafsir: V2AyahTafsirEntry
     private let isBookmarked: Bool
+    @ObservedObject private var l10n: V2L10n
     private let palette: AtharTheme.Palette
     private let useArabicIndicDigits: Bool
     private let onToggleBookmark: () -> Void
@@ -160,10 +161,12 @@ public struct V2MushafTafsirAndShareView: View {
     @State private var includeTranslationInCard: Bool = true
     @State private var renderedStatusMessage: String?
 
+    @MainActor
     public init(
         ayah: V2MushafAyah,
         tafsir: V2AyahTafsirEntry,
         isBookmarked: Bool,
+        l10n: V2L10n? = nil,
         palette: AtharTheme.Palette,
         useArabicIndicDigits: Bool,
         onToggleBookmark: @escaping () -> Void
@@ -171,10 +174,13 @@ public struct V2MushafTafsirAndShareView: View {
         self.ayah = ayah
         self.tafsir = tafsir
         self.isBookmarked = isBookmarked
+        self.l10n = l10n ?? V2L10n()
         self.palette = palette
         self.useArabicIndicDigits = useArabicIndicDigits
         self.onToggleBookmark = onToggleBookmark
     }
+
+    private func txt(_ ar: String, _ en: String) -> String { l10n.isArabic ? ar : en }
 
     private var sharePayload: V2AyahShareCardPayload {
         V2AyahShareCardPayload.make(
@@ -196,7 +202,7 @@ public struct V2MushafTafsirAndShareView: View {
                 .padding(16)
             }
             .background(palette.canvas.ignoresSafeArea())
-            .navigationTitle(DigitFormatter.format(ayah.attributionEn, useArabicIndic: useArabicIndicDigits))
+            .navigationTitle(DigitFormatter.format(l10n.isArabic ? ayah.attributionAr : ayah.attributionEn, useArabicIndic: useArabicIndicDigits))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -204,14 +210,15 @@ public struct V2MushafTafsirAndShareView: View {
                         Image(systemName: isBookmarked ? "bookmark.fill" : "bookmark")
                             .foregroundStyle(palette.goldAccent)
                     }
-                    .accessibilityLabel(isBookmarked ? "Remove Bookmark" : "Bookmark Ayah")
+                    .accessibilityLabel(isBookmarked ? txt("إزالة العلامة المرجعية", "Remove Bookmark") : txt("حفظ الآية", "Bookmark Ayah"))
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") { dismiss() }
+                    Button(l10n.t(.done)) { dismiss() }
                         .foregroundStyle(palette.emeraldAccent)
                 }
             }
         }
+        .environment(\.layoutDirection, l10n.layoutDirection)
     }
 
     private var ayahHeaderCard: some View {
@@ -240,7 +247,7 @@ public struct V2MushafTafsirAndShareView: View {
     private var tafsirMuyassarCard: some View {
         VStack(alignment: .trailing, spacing: 8) {
             HStack {
-                Text("Offline")
+                Text(txt("دون إنترنت", "Offline"))
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(palette.emeraldAccent)
                 Spacer()
@@ -288,11 +295,11 @@ public struct V2MushafTafsirAndShareView: View {
     private var shareCardSection: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("Share Card")
+                Text(txt("بطاقة المشاركة", "Share Card"))
                     .font(.headline)
                     .foregroundStyle(palette.primaryInk)
                 Spacer()
-                Toggle("EN Translation", isOn: $includeTranslationInCard)
+                Toggle(txt("الترجمة الإنجليزية", "EN Translation"), isOn: $includeTranslationInCard)
                     .labelsHidden()
                     .tint(palette.emeraldAccent)
             }
@@ -301,7 +308,7 @@ public struct V2MushafTafsirAndShareView: View {
 
             HStack(spacing: 12) {
                 ShareLink(item: sharePayload.plainTextShareString) {
-                    Label("Share Text", systemImage: "square.and.arrow.up")
+                    Label(txt("مشاركة النص", "Share Text"), systemImage: "square.and.arrow.up")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(palette.activePrayerInk)
                         .frame(maxWidth: .infinity)
@@ -313,12 +320,17 @@ public struct V2MushafTafsirAndShareView: View {
                 #if canImport(UIKit)
                 Button {
                     if let image = V2AyahShareCardRenderer.renderUIImage(payload: sharePayload, palette: palette) {
-                        renderedStatusMessage = "Card rendered (\(Int(image.size.width))×\(Int(image.size.height))pt)"
+                        let w = Int(image.size.width)
+                        let h = Int(image.size.height)
+                        renderedStatusMessage = DigitFormatter.format(
+                            txt("تم إنشاء البطاقة (\(w)×\(h))", "Card rendered (\(w)×\(h)pt)"),
+                            useArabicIndic: useArabicIndicDigits
+                        )
                     } else {
-                        renderedStatusMessage = "Unable to render card"
+                        renderedStatusMessage = txt("تعذّر إنشاء البطاقة", "Unable to render card")
                     }
                 } label: {
-                    Label("Render Card", systemImage: "photo")
+                    Label(txt("حفظ كصورة", "Render Card"), systemImage: "photo")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(palette.primaryInk)
                         .frame(maxWidth: .infinity)

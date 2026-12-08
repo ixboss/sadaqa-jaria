@@ -165,7 +165,7 @@ public struct TieredTabShellView: View {
             )
         }
         .sheet(isPresented: $showReliabilitySheet) {
-            V2ReliabilityCenterView(core: core, todayViewModel: todayViewModel, palette: palette)
+            V2ReliabilityCenterView(core: core, todayViewModel: todayViewModel, l10n: l10n, palette: palette)
                 .environment(\.layoutDirection, l10n.layoutDirection)
         }
         .sheet(isPresented: $showSettingsSheet) {
@@ -220,7 +220,7 @@ public struct TieredTabShellView: View {
     private var ios26NativeTabShell: some View {
         TabView(selection: $selectedTab) {
             Tab(AtharShellTab.today.localizedTitle(l10n), systemImage: AtharShellTab.today.systemImage, value: AtharShellTab.today) {
-                tabNavigationContainer(title: AtharShellTab.today.localizedTitle(l10n)) { todayBentoContent }
+                todayNavigationContainer { todayBentoContent }
             }
             Tab(AtharShellTab.mushaf.localizedTitle(l10n), systemImage: AtharShellTab.mushaf.systemImage, value: AtharShellTab.mushaf) {
                 tabNavigationContainer(title: AtharShellTab.mushaf.localizedTitle(l10n)) {
@@ -251,7 +251,7 @@ public struct TieredTabShellView: View {
             Group {
                 switch selectedTab {
                 case .today:
-                    tabNavigationContainer(title: AtharShellTab.today.localizedTitle(l10n)) { todayBentoContent }
+                    todayNavigationContainer { todayBentoContent }
                 case .mushaf:
                     tabNavigationContainer(title: AtharShellTab.mushaf.localizedTitle(l10n)) {
                         mushafHubContent
@@ -295,6 +295,8 @@ public struct TieredTabShellView: View {
             onSelectTab: { selectedTab = $0 },
             onOpenQibla: { showQiblaSheet = true },
             onOpenTasbih: { showTasbihSheet = true },
+            onOpenFavorites: { showFavoritesSheet = true },
+            onOpenSettings: { showSettingsSheet = true },
             onOpenPostPrayerAthkar: {
                 athkarViewModel.startCollection(.afterPrayer)
                 selectedTab = .athkar
@@ -305,6 +307,16 @@ public struct TieredTabShellView: View {
                 showFullScreenMushaf = true
             }
         )
+    }
+
+    private func todayNavigationContainer<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        NavigationStack {
+            content()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(palette.canvas.ignoresSafeArea())
+                .toolbar(.hidden, for: .navigationBar)
+        }
+        .environment(\.layoutDirection, l10n.layoutDirection)
     }
 
     private var mushafHubContent: some View {
