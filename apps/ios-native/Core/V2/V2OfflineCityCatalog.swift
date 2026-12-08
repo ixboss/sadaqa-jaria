@@ -1,6 +1,6 @@
 // ============================================================================
 // V2OfflineCityCatalog.swift — Bundled Offline City & IANA Timezone Catalog
-// (zero CLGeocoder, zero network) + Atomic `widget_snapshot.json` Publisher.
+// (zero CLGeocoder, zero network; entries in V2OfflineCityCatalogData.swift) + Atomic `widget_snapshot.json` Publisher.
 // ============================================================================
 
 import CoreLocation
@@ -92,7 +92,13 @@ public struct V2OfflineCity: Identifiable, Equatable, Codable, Sendable {
         "Germany": "ألمانيا",
         "United States": "الولايات المتحدة",
         "Canada": "كندا",
-        "Australia": "أستراليا"
+        "Australia": "أستراليا",
+        "Libya": "ليبيا",
+        "Syria": "سوريا",
+        "Yemen": "اليمن",
+        "Bahrain": "البحرين",
+        "Bangladesh": "بنغلاديش",
+        "Singapore": "سنغافورة"
     ]
 
     public func prayerConfig(
@@ -133,48 +139,6 @@ public enum V2OfflineCityCatalog {
         defaultMethod: .ummAlQura
     )
 
-    public static let cities: [V2OfflineCity] = [
-        // Egypt & North Africa
-        cairo,
-        V2OfflineCity(id: "eg-alexandria", nameAr: "الإسكندرية", nameEn: "Alexandria", countryEn: "Egypt", lat: 31.2001, lng: 29.9187, timezoneId: "Africa/Cairo", defaultMethod: .egyptian),
-        V2OfflineCity(id: "eg-giza", nameAr: "الجيزة", nameEn: "Giza", countryEn: "Egypt", lat: 30.0131, lng: 31.2089, timezoneId: "Africa/Cairo", defaultMethod: .egyptian),
-        V2OfflineCity(id: "eg-luxor", nameAr: "الأقصر", nameEn: "Luxor", countryEn: "Egypt", lat: 25.6872, lng: 32.6396, timezoneId: "Africa/Cairo", defaultMethod: .egyptian),
-        V2OfflineCity(id: "eg-aswan", nameAr: "أسوان", nameEn: "Aswan", countryEn: "Egypt", lat: 24.0889, lng: 32.8998, timezoneId: "Africa/Cairo", defaultMethod: .egyptian),
-        V2OfflineCity(id: "ma-casablanca", nameAr: "الدار البيضاء", nameEn: "Casablanca", countryEn: "Morocco", lat: 33.5731, lng: -7.5898, timezoneId: "Africa/Casablanca", defaultMethod: .muslimWorldLeague),
-        V2OfflineCity(id: "dz-algiers", nameAr: "الجزائر", nameEn: "Algiers", countryEn: "Algeria", lat: 36.7538, lng: 3.0588, timezoneId: "Africa/Algiers", defaultMethod: .muslimWorldLeague),
-        V2OfflineCity(id: "tn-tunis", nameAr: "تونس", nameEn: "Tunis", countryEn: "Tunisia", lat: 36.8065, lng: 10.1815, timezoneId: "Africa/Tunis", defaultMethod: .muslimWorldLeague),
-        V2OfflineCity(id: "sd-khartoum", nameAr: "الخرطوم", nameEn: "Khartoum", countryEn: "Sudan", lat: 15.5007, lng: 32.5599, timezoneId: "Africa/Khartoum", defaultMethod: .egyptian),
-        // Gulf & Levant
-        makkah,
-        V2OfflineCity(id: "sa-madinah", nameAr: "المدينة المنورة", nameEn: "Madinah", countryEn: "Saudi Arabia", lat: 24.4672, lng: 39.6111, timezoneId: "Asia/Riyadh", defaultMethod: .ummAlQura),
-        V2OfflineCity(id: "sa-riyadh", nameAr: "الرياض", nameEn: "Riyadh", countryEn: "Saudi Arabia", lat: 24.7136, lng: 46.6753, timezoneId: "Asia/Riyadh", defaultMethod: .ummAlQura),
-        V2OfflineCity(id: "sa-jeddah", nameAr: "جدة", nameEn: "Jeddah", countryEn: "Saudi Arabia", lat: 21.4858, lng: 39.1925, timezoneId: "Asia/Riyadh", defaultMethod: .ummAlQura),
-        V2OfflineCity(id: "ae-dubai", nameAr: "دبي", nameEn: "Dubai", countryEn: "UAE", lat: 25.2048, lng: 55.2708, timezoneId: "Asia/Dubai", defaultMethod: .dubai),
-        V2OfflineCity(id: "ae-abudhabi", nameAr: "أبوظبي", nameEn: "Abu Dhabi", countryEn: "UAE", lat: 24.4539, lng: 54.3773, timezoneId: "Asia/Dubai", defaultMethod: .dubai),
-        V2OfflineCity(id: "qa-doha", nameAr: "الدوحة", nameEn: "Doha", countryEn: "Qatar", lat: 25.2854, lng: 51.5310, timezoneId: "Asia/Qatar", defaultMethod: .qatar),
-        V2OfflineCity(id: "kw-kuwait", nameAr: "الكويت", nameEn: "Kuwait City", countryEn: "Kuwait", lat: 29.3759, lng: 47.9774, timezoneId: "Asia/Kuwait", defaultMethod: .kuwait),
-        V2OfflineCity(id: "om-muscat", nameAr: "مسقط", nameEn: "Muscat", countryEn: "Oman", lat: 23.5880, lng: 58.3829, timezoneId: "Asia/Muscat", defaultMethod: .dubai),
-        V2OfflineCity(id: "jo-amman", nameAr: "عمّان", nameEn: "Amman", countryEn: "Jordan", lat: 31.9454, lng: 35.9284, timezoneId: "Asia/Amman", defaultMethod: .muslimWorldLeague),
-        V2OfflineCity(id: "ps-jerusalem", nameAr: "القدس", nameEn: "Jerusalem", countryEn: "Palestine", lat: 31.7683, lng: 35.2137, timezoneId: "Asia/Jerusalem", defaultMethod: .muslimWorldLeague),
-        V2OfflineCity(id: "lb-beirut", nameAr: "بيروت", nameEn: "Beirut", countryEn: "Lebanon", lat: 33.8938, lng: 35.5018, timezoneId: "Asia/Beirut", defaultMethod: .muslimWorldLeague),
-        V2OfflineCity(id: "iq-baghdad", nameAr: "بغداد", nameEn: "Baghdad", countryEn: "Iraq", lat: 33.3152, lng: 44.3661, timezoneId: "Asia/Baghdad", defaultMethod: .muslimWorldLeague),
-        // Turkey, South & Southeast Asia
-        V2OfflineCity(id: "tr-istanbul", nameAr: "إسطنبول", nameEn: "Istanbul", countryEn: "Turkey", lat: 41.0082, lng: 28.9784, timezoneId: "Europe/Istanbul", defaultMethod: .turkey),
-        V2OfflineCity(id: "pk-karachi", nameAr: "كراتشي", nameEn: "Karachi", countryEn: "Pakistan", lat: 24.8607, lng: 67.0011, timezoneId: "Asia/Karachi", defaultMethod: .karachi, defaultMadhab: .hanafi),
-        V2OfflineCity(id: "pk-lahore", nameAr: "لاهور", nameEn: "Lahore", countryEn: "Pakistan", lat: 31.5204, lng: 74.3587, timezoneId: "Asia/Karachi", defaultMethod: .karachi, defaultMadhab: .hanafi),
-        V2OfflineCity(id: "my-kualalumpur", nameAr: "كوالالمبور", nameEn: "Kuala Lumpur", countryEn: "Malaysia", lat: 3.1390, lng: 101.6869, timezoneId: "Asia/Kuala_Lumpur", defaultMethod: .singapore),
-        V2OfflineCity(id: "id-jakarta", nameAr: "جاكرتا", nameEn: "Jakarta", countryEn: "Indonesia", lat: -6.2088, lng: 106.8456, timezoneId: "Asia/Jakarta", defaultMethod: .singapore),
-        // Europe, Americas, Oceania
-        V2OfflineCity(id: "gb-london", nameAr: "لندن", nameEn: "London", countryEn: "United Kingdom", lat: 51.5072, lng: -0.1276, timezoneId: "Europe/London", defaultMethod: .muslimWorldLeague),
-        V2OfflineCity(id: "fr-paris", nameAr: "باريس", nameEn: "Paris", countryEn: "France", lat: 48.8566, lng: 2.3522, timezoneId: "Europe/Paris", defaultMethod: .muslimWorldLeague),
-        V2OfflineCity(id: "de-berlin", nameAr: "برلين", nameEn: "Berlin", countryEn: "Germany", lat: 52.5200, lng: 13.4050, timezoneId: "Europe/Berlin", defaultMethod: .muslimWorldLeague),
-        V2OfflineCity(id: "us-newyork", nameAr: "نيويورك", nameEn: "New York", countryEn: "United States", lat: 40.7128, lng: -74.0060, timezoneId: "America/New_York", defaultMethod: .northAmerica),
-        V2OfflineCity(id: "us-chicago", nameAr: "شيكاغو", nameEn: "Chicago", countryEn: "United States", lat: 41.8781, lng: -87.6298, timezoneId: "America/Chicago", defaultMethod: .northAmerica),
-        V2OfflineCity(id: "us-losangeles", nameAr: "لوس أنجلوس", nameEn: "Los Angeles", countryEn: "United States", lat: 34.0522, lng: -118.2437, timezoneId: "America/Los_Angeles", defaultMethod: .northAmerica),
-        V2OfflineCity(id: "ca-toronto", nameAr: "تورونتو", nameEn: "Toronto", countryEn: "Canada", lat: 43.6532, lng: -79.3832, timezoneId: "America/Toronto", defaultMethod: .northAmerica),
-        V2OfflineCity(id: "au-sydney", nameAr: "سيدني", nameEn: "Sydney", countryEn: "Australia", lat: -33.8688, lng: 151.2093, timezoneId: "Australia/Sydney", defaultMethod: .muslimWorldLeague)
-    ]
-
     public static func city(byId id: String) -> V2OfflineCity? {
         cities.first { $0.id == id }
     }
@@ -185,15 +149,24 @@ public enum V2OfflineCityCatalog {
         guard !trimmed.isEmpty else {
             return Array(cities.prefix(limit))
         }
-        let folded = trimmed.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+        let needle = foldSearch(trimmed)
         let matched = cities.filter { city in
-            city.nameEn.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "en_US_POSIX")).contains(folded)
-                || city.countryEn.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "en_US_POSIX")).contains(folded)
-                || city.timezoneId.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "en_US_POSIX")).contains(folded)
-                || city.nameAr.localizedCaseInsensitiveContains(trimmed)
-                || city.countryAr.localizedCaseInsensitiveContains(trimmed)
+            let fields = [city.nameEn, city.countryEn, city.timezoneId, city.nameAr, city.countryAr] + (searchAliases[city.id] ?? [])
+            return fields.contains { foldSearch($0).contains(needle) }
         }
         return Array(matched.prefix(limit))
+    }
+
+    /// Case/diacritic-insensitive + Arabic-normalized fold (أ إ آ ٱ→ا, ة→ه, ى→ي, tashkeel stripped).
+    static func foldSearch(_ text: String) -> String {
+        let arabicMap: [Character: Character] = ["أ": "ا", "إ": "ا", "آ": "ا", "ٱ": "ا", "ة": "ه", "ى": "ي"]
+        let base = text.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+        var out = ""
+        for scalar in base.unicodeScalars where !(0x064B...0x065F).contains(scalar.value) && scalar.value != 0x0640 {
+            let ch = Character(scalar)
+            out.append(arabicMap[ch] ?? ch)
+        }
+        return out
     }
 
     public static func nearestCity(to coordinate: CLLocationCoordinate2D) -> V2OfflineCity {

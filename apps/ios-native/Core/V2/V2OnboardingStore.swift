@@ -132,8 +132,7 @@ public final class V2OnboardingStore: ObservableObject {
             self.selectedIntent = .all
         }
 
-        let storedCity = defaults.string(forKey: Keys.cityId).flatMap(V2OfflineCityCatalog.city(byId:))
-            ?? V2OfflineCityCatalog.cairo
+        let storedCity = V2GPSFixStore.storedCity(defaults: defaults) ?? V2OfflineCityCatalog.cairo
         self.selectedCity = storedCity
 
         if let rawMethod = defaults.string(forKey: Keys.method),
@@ -213,6 +212,7 @@ public final class V2OnboardingStore: ObservableObject {
         selectedCity = city
         selectedMethod = city.defaultMethod
         defaults.set(city.id, forKey: Keys.cityId)
+        V2GPSFixStore.clear(defaults: defaults) // manual pick drops any stale exact GPS fix
         defaults.set(city.defaultMethod.rawValue, forKey: Keys.method)
         refreshPreview(now: now)
         publishSnapshot(now: now)
@@ -220,8 +220,10 @@ public final class V2OnboardingStore: ObservableObject {
 
     @discardableResult
     public func selectNearestCity(coordinate: CLLocationCoordinate2D, now: Date = Date()) -> V2OfflineCity {
+        // Offline Haversine nearest city; exact GPS lat/lon kept for prayer & Qibla math (no reverse geocoding).
         let nearest = V2OfflineCityCatalog.nearestCity(to: coordinate)
-        selectCity(nearest, now: now)
+        selectCity(nearest.withExactCoordinate(lat: coordinate.latitude, lng: coordinate.longitude), now: now)
+        V2GPSFixStore.save(lat: coordinate.latitude, lng: coordinate.longitude, cityId: nearest.id, defaults: defaults)
         return nearest
     }
 

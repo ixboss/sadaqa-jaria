@@ -79,6 +79,7 @@ private struct V2SplitRowLayout: Layout {
 
 public struct V2TodayBentoView: View {
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @ObservedObject private var viewModel: V2TodayViewModel
@@ -394,7 +395,32 @@ public struct V2TodayBentoView: View {
         )
     }
 
+    /// Top Qibla card: compass ring, or the docked calm Salah check-in during the unlogged post-prayer window.
     private var liveQiblaTile: some View {
+        ZStack {
+            switch viewModel.qiblaCardMode {
+            case .compass:
+                qiblaCompassTile.transition(.opacity)
+            case .salahCheckIn(let prompt):
+                V2QiblaSalahDockCard(
+                    prompt: prompt, l10n: l10n, palette: palette, cornerRadius: 20,
+                    onPrayed: { logDockedSalah(.prayed) },
+                    onLater: { logDockedSalah(.missed) }
+                )
+                .transition(.opacity)
+            }
+        }
+        .animation(V2QiblaDockMotion.animation(reduceMotion: reduceMotion), value: viewModel.qiblaCardMode)
+    }
+
+    private func logDockedSalah(_ status: CoreSalahStatus) {
+        selectionFeedbackCount += 1
+        withAnimation(V2QiblaDockMotion.animation(reduceMotion: reduceMotion)) {
+            viewModel.logSalahCheckIn(status)
+        }
+    }
+
+    private var qiblaCompassTile: some View {
         let bearing = viewModel.qiblaBearingDegrees
         let aligned = isQiblaAligned
         let ringColor = aligned ? AtharTheme.color(hex: AtharTheme.Hex.darkActivePrayerHero) : palette.border
@@ -426,10 +452,7 @@ public struct V2TodayBentoView: View {
                         with: .color(aligned ? AtharTheme.color(hex: AtharTheme.Hex.darkActivePrayerHero) : palette.emeraldAccent),
                         style: StrokeStyle(lineWidth: 2.5, lineCap: .round)
                     )
-                    ctx.fill(
-                        Path(ellipseIn: CGRect(x: tip.x - 3, y: tip.y - 3, width: 6, height: 6)),
-                        with: .color(aligned ? AtharTheme.color(hex: AtharTheme.Hex.darkActivePrayerHero) : palette.goldAccent)
-                    )
+                    V2KaabaGlyph.draw(in: &ctx, center: tip, size: 14, gold: palette.goldAccent)
                 }
                 .frame(width: 52, height: 52)
 
@@ -522,7 +545,7 @@ public struct V2TodayBentoView: View {
                 }
             }
 
-            if viewModel.layout.isVisible(.salahCheckIn), viewModel.heroSalahCheckInState != .hidden {
+            if viewModel.layout.isVisible(.salahCheckIn), case .postPrayerAthkar = viewModel.heroSalahCheckInState {
                 inlineSalahCheckInPill(heroInk: heroInk, heroBg: heroBg, innerRadius: innerRadius)
             }
 
@@ -551,31 +574,8 @@ public struct V2TodayBentoView: View {
         switch viewModel.heroSalahCheckInState {
         case .hidden:
             EmptyView()
-        case .prompt(let prompt):
-            HStack(spacing: 6) {
-                Text("\(l10n.t(.didYouPray)) \(l10n.salahName(prompt.prayer))\(l10n.isArabic ? "؟" : "?")")
-                    .font(.caption2.weight(.bold))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                Spacer(minLength: 4)
-                Button {
-                    selectionFeedbackCount += 1
-                    withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
-                        viewModel.logSalahCheckIn(.prayed)
-                    }
-                } label: {
-                    Text(l10n.t(.prayed))
-                        .font(.caption2.weight(.bold))
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 4)
-                        .background(heroInk, in: Capsule())
-                        .foregroundStyle(heroBg)
-                }
-                .buttonStyle(.plain)
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .background(heroInk.opacity(0.10), in: RoundedRectangle(cornerRadius: innerRadius, style: .continuous))
+        case .prompt:
+            EmptyView() // docked inside the top Qibla card (V2QiblaSalahDockCard)
 
         case .postPrayerAthkar(let prayer, _):
             Button {

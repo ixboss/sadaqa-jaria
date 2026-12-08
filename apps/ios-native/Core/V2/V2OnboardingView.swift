@@ -2,7 +2,7 @@
 // V2OnboardingView.swift — Hybrid <60s Onboarding UI:
 // Step 1: Athkari Intent selector
 // Step 2: 3-Tap Haptic Dhikr sensory moment
-// Step 3: Ameen Live Location (zero CLGeocoder) / Offline City Picker +
+// Step 3: Ameen Live Location (zero CLGeocoder; V2GPSCityLocator) / Offline City Picker +
 //         Live Prayer Times Preview (12h Western + 123/١٢٣ toggle) +
 //         Contextual Notification Primer.
 // ============================================================================
@@ -11,66 +11,6 @@ import CoreLocation
 import SwiftUI
 import UserNotifications
 
-// MARK: - One-Shot Offline Coordinate Locator (Zero CLGeocoder)
-
-@MainActor
-private final class V2OneShotLocationFetcher: NSObject, ObservableObject, CLLocationManagerDelegate {
-    private let manager = CLLocationManager()
-    @Published var isLocating = false
-    @Published var statusNote: String?
-    private var onCoordinate: ((CLLocationCoordinate2D) -> Void)?
-
-    override init() {
-        super.init()
-        manager.delegate = self
-        manager.desiredAccuracy = kCLLocationAccuracyKilometer
-    }
-
-    func requestCurrentCity(onCoordinate: @escaping (CLLocationCoordinate2D) -> Void) {
-        self.onCoordinate = onCoordinate
-        isLocating = true
-        statusNote = nil
-        switch manager.authorizationStatus {
-        case .notDetermined:
-            manager.requestWhenInUseAuthorization()
-        case .authorizedWhenInUse, .authorizedAlways:
-            manager.requestLocation()
-        default:
-            isLocating = false
-            statusNote = "Location off — pick any offline city below."
-        }
-    }
-
-    nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
-        let status = manager.authorizationStatus
-        Task { @MainActor in
-            guard self.isLocating else { return }
-            if status == .authorizedWhenInUse || status == .authorizedAlways {
-                manager.requestLocation()
-            } else if status != .notDetermined {
-                self.isLocating = false
-                self.statusNote = "Location unavailable — select an offline city."
-            }
-        }
-    }
-
-    nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        guard let coord = locations.first?.coordinate else { return }
-        Task { @MainActor in
-            self.isLocating = false
-            self.onCoordinate?(coord)
-            self.onCoordinate = nil
-        }
-    }
-
-    nonisolated func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
-        Task { @MainActor in
-            self.isLocating = false
-            self.statusNote = "Could not read GPS — choose an offline city below."
-        }
-    }
-}
-
 // MARK: - Hybrid Onboarding View
 
 public struct V2OnboardingView: View {
@@ -78,7 +18,7 @@ public struct V2OnboardingView: View {
     private let onComplete: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
-    @StateObject private var locator = V2OneShotLocationFetcher()
+    @StateObject private var locator = V2GPSCityLocator()
 
     public init(store: V2OnboardingStore, onComplete: @escaping () -> Void) {
         self.store = store

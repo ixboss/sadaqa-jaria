@@ -1,13 +1,8 @@
 // ============================================================================
-// V2Wave22TodayPolishTests.swift — Permanent @MainActor XCTest Regressions
-// for Wave 2.2B:
-// 1. Last Third of the Night offline math: (Fajr - Maghrib) * 2/3 + Maghrib
-// 2. Post-Salah active-window gating (never stale Maghrib after Isha) &
-//    smooth morph into Post-Prayer Athkar chip upon tapping "صليت"
-// 3. Thursday Maghrib -> Friday Asr Surah Al-Kahf trigger + isolated ephemeral
-//    Sunnah bookmark slot preserving primary daily Khatmah page
-// 4. Circadian night-mode active surface token switch (Isha -> Fajr >= 7:1
-//    warm cream on deep luminous moss) + Arabic Settings location hygiene
+// V2Wave22TodayPolishTests.swift — Permanent @MainActor XCTest Regressions.
+// Wave 2.2B: last-third-of-night math, post-Salah window gating & Athkar morph,
+// Thursday->Friday Al-Kahf trigger, circadian night tokens, Arabic location hygiene.
+// Wave 2.5B: offline Haversine GPS city (Zagazig), docked Salah check-in, Kaaba needle tip.
 // ============================================================================
 
 import Foundation
@@ -414,5 +409,41 @@ final class V2Wave22TodayPolishTests: XCTestCase {
         XCTAssertTrue(yaml.contains("UIInterfaceOrientationPortraitUpsideDown"))
         XCTAssertTrue(yaml.contains("UIInterfaceOrientationLandscapeLeft"))
         XCTAssertTrue(yaml.contains("UIInterfaceOrientationLandscapeRight"))
+    }
+
+    // MARK: - 8. Wave 2.5B Haversine GPS city, docked Salah check-in, Kaaba needle tip
+    func testWave25BHaversineLookupZagazigCairoMakkahAndSearch() {
+        XCTAssertEqual(V2OfflineCityCatalog.nearestCity(lat: 30.5877, lng: 31.5020).id, "eg-zagazig")
+        XCTAssertEqual(V2OfflineCityCatalog.nearestCity(lat: 30.0444, lng: 31.2357).id, "eg-cairo")
+        XCTAssertEqual(V2OfflineCityCatalog.nearestCity(lat: 21.4225, lng: 39.8262).id, "sa-makkah")
+        XCTAssertEqual(V2OfflineCityCatalog.search("الزقازيق").first?.id, "eg-zagazig")
+        XCTAssertEqual(V2OfflineCityCatalog.search("Zagazig").first?.id, "eg-zagazig")
+        XCTAssertEqual(V2OfflineCityCatalog.cairo.withExactCoordinate(lat: 30.1, lng: 31.3).prayerConfig().lat, 30.1)
+    }
+    func testWave25BDockedSalahCheckInReturnsToQiblaCompass() throws {
+        let core = MockCoreAPI(); let (defaults, suite) = makeIsolatedDefaults(); let tempDir = try makeTempDir()
+        defer { defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: tempDir) }
+        let times = try core.computePrayerTimes(year: 2026, month: 3, day: 15, config: .cairoDefault)
+        func at(_ ms: Int64, _ min: Double) -> Date { Date(timeIntervalSince1970: TimeInterval(ms) / 1000.0 + min * 60) }
+        let pub = V2WidgetSnapshotPublisher(core: core, baseURL: tempDir, reloadWidgetsOnPublish: false)
+        let vm = V2TodayViewModel(core: core, defaults: defaults, publisher: pub, checkInExpiryMinutes: 90, now: at(times.dhuhr, 10))
+        guard case .salahCheckIn(let prompt) = vm.qiblaCardMode else { return XCTFail("Expected docked check-in in unlogged window") }
+        XCTAssertEqual(prompt.prayer, .dhuhr); vm.logSalahCheckIn(.prayed, now: at(times.dhuhr, 10)); XCTAssertEqual(vm.qiblaCardMode, .compass)
+        vm.refresh(now: at(times.asr, 10))
+        XCTAssertNotEqual(vm.qiblaCardMode, .compass, "Expected docked Asr check-in")
+        vm.logSalahCheckIn(.missed, now: at(times.asr, 10)); XCTAssertEqual(vm.qiblaCardMode, .compass)
+        vm.refresh(now: at(times.asr, 95)); XCTAssertEqual(vm.qiblaCardMode, .compass)
+        XCTAssertNil(V2QiblaDockMotion.animation(reduceMotion: true))
+    }
+    func testWave25BKaabaNeedleTipWiredAndZeroReverseGeocoder() throws {
+        XCTAssertFalse(V2KaabaGlyph.faces(in: CGRect(x: 0, y: 0, width: 16, height: 16)).band.boundingRect.isEmpty)
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        func src(_ name: String) throws -> String { try String(contentsOf: root.appendingPathComponent("Core/V2/\(name)"), encoding: .utf8) }
+        XCTAssertTrue(try src("V2TodayBentoView.swift").contains("V2KaabaGlyph.draw(in: &ctx, center: tip") && src("V2QiblaAndHijriView.swift").contains("V2KaabaGlyphView("))
+        let banned = "CLGeo" + "coder"
+        for case let url as URL in FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil)! where url.pathExtension == "swift" {
+            let code = try String(contentsOf: url, encoding: .utf8).split(separator: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }
+            XCTAssertFalse(code.contains { $0.contains(banned) }, "\(banned) call in \(url.lastPathComponent)")
+        }
     }
 }

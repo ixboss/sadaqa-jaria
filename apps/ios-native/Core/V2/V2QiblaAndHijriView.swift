@@ -168,15 +168,21 @@ public struct V2QiblaCompassView: View {
                     .rotationEffect(.degrees(angle - alignment.headingDegrees))
             }
 
-            VStack(spacing: 4) {
-                Image(systemName: "location.north.fill")
-                    .font(.system(size: 46, weight: .bold))
-                    .foregroundStyle(alignment.isAligned ? palette.emeraldAccent : palette.goldAccent)
-                Text(l10n.isArabic ? "الكعبة" : "Kaaba")
-                    .font(.caption2.weight(.bold))
-                    .foregroundStyle(palette.primaryInk)
+            // Needle: Kaaba vector glyph on the tip; half-height frame keeps the pivot at the dial center.
+            VStack(spacing: 0) {
+                V2KaabaGlyphView(size: 20, gold: palette.goldAccent)
+                Capsule()
+                    .fill(alignment.isAligned ? palette.emeraldAccent : palette.goldAccent)
+                    .frame(width: 3, height: 44)
+                Spacer(minLength: 0)
             }
+            .frame(width: 24, height: 128)
             .rotationEffect(.degrees(alignment.deltaDegrees))
+
+            Text(l10n.isArabic ? "الكعبة" : "Kaaba")
+                .font(.caption2.weight(.bold))
+                .foregroundStyle(palette.primaryInk)
+                .offset(y: 30)
         }
         .padding(.vertical, 8)
     }

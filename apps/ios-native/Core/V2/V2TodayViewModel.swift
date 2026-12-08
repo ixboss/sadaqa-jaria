@@ -242,7 +242,7 @@ public final class V2TodayViewModel: ObservableObject {
         self.core = core; self.defaults = defaults
         self.publisher = publisher ?? V2WidgetSnapshotPublisher(core: core)
         self.checkInExpiryMinutes = max(1, checkInExpiryMinutes)
-        let storedCity = defaults.string(forKey: V2OnboardingStore.Keys.cityId).flatMap(V2OfflineCityCatalog.city(byId:)) ?? V2OfflineCityCatalog.cairo
+        let storedCity = V2GPSFixStore.storedCity(defaults: defaults) ?? V2OfflineCityCatalog.cairo
         self.city = storedCity
         self.method = defaults.string(forKey: V2OnboardingStore.Keys.method).flatMap(CoreCalculationMethod.init(rawValue:)) ?? storedCity.defaultMethod
         self.madhab = defaults.string(forKey: Keys.madhab).flatMap(CoreMadhab.init(rawValue:)) ?? storedCity.defaultMadhab
@@ -255,6 +255,7 @@ public final class V2TodayViewModel: ObservableObject {
     }
 
     public var isAnchorLocked: Bool { layout.isAnchorLocked }
+    public var qiblaCardMode: V2QiblaCardMode { V2QiblaCardMode.resolve(heroSalahCheckInState, salahModuleVisible: layout.isVisible(.salahCheckIn)) }
     public var activeConfig: CorePrayerConfig { city.prayerConfig(methodOverride: method, madhabOverride: madhab) }
     public var nextPrayerDate: Date { Date(timeIntervalSince1970: TimeInterval(nextPrayerAtMs) / 1000.0) }
     public var currentInspirationItem: V2DailyInspirationItem { V2DailyInspirationItem.forTab(selectedInspirationTab) }
@@ -450,6 +451,7 @@ public final class V2TodayViewModel: ObservableObject {
     public func updateCity(_ newCity: V2OfflineCity, now: Date = Date()) {
         city = newCity; method = newCity.defaultMethod
         defaults.set(newCity.id, forKey: V2OnboardingStore.Keys.cityId)
+        V2GPSFixStore.clear(defaults: defaults)
         defaults.set(newCity.defaultMethod.rawValue, forKey: V2OnboardingStore.Keys.method)
         refresh(now: now, publishSnapshot: true)
     }
@@ -473,7 +475,7 @@ public final class V2TodayViewModel: ObservableObject {
     }
 
     public func syncFromDefaults(now: Date = Date()) {
-        let c = defaults.string(forKey: V2OnboardingStore.Keys.cityId).flatMap(V2OfflineCityCatalog.city(byId:)) ?? city
+        let c = V2GPSFixStore.storedCity(defaults: defaults) ?? city
         city = c
         method = defaults.string(forKey: V2OnboardingStore.Keys.method).flatMap(CoreCalculationMethod.init(rawValue:)) ?? c.defaultMethod
         madhab = defaults.string(forKey: Keys.madhab).flatMap(CoreMadhab.init(rawValue:)) ?? c.defaultMadhab
