@@ -384,13 +384,18 @@ public final class V2AppRootController: ObservableObject {
 public struct V2AppRootView: View {
     @StateObject private var controller: V2AppRootController
     @Namespace private var launchHeroNamespace
-    @State private var isLaunchWordmarkInOverlay: Bool = true
+    @State private var showLaunchOverlay: Bool
+    @State private var isLaunchWordmarkInOverlay: Bool
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @MainActor
     public init(controller: V2AppRootController? = nil) {
-        _controller = StateObject(wrappedValue: controller ?? V2AppRootController())
+        let resolved = controller ?? V2AppRootController()
+        let shouldPresentLaunch = V2GhaythLaunchOverlay.shouldPresent(isOnboardingActive: resolved.phase == .onboarding)
+        _controller = StateObject(wrappedValue: resolved)
+        _showLaunchOverlay = State(initialValue: shouldPresentLaunch)
+        _isLaunchWordmarkInOverlay = State(initialValue: shouldPresentLaunch)
     }
 
     public var body: some View {
@@ -416,7 +421,9 @@ public struct V2AppRootView: View {
         .environment(\.v2LaunchHeroInOverlay, isLaunchWordmarkInOverlay)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.28), value: controller.phase)
         .overlay {
-            V2GhaythLaunchOverlay(heroNamespace: launchHeroNamespace, isWordmarkInOverlay: $isLaunchWordmarkInOverlay)
+            if showLaunchOverlay {
+                V2GhaythLaunchOverlay(heroNamespace: launchHeroNamespace, isWordmarkInOverlay: $isLaunchWordmarkInOverlay)
+            }
         }
         .overlay(alignment: .top) {
             if let warning = controller.mockFallbackDebugWarning {

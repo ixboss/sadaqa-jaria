@@ -11,6 +11,29 @@ import SwiftUI
 import UIKit
 #endif
 
+// MARK: - Shortest-Path Continuous Angle Unwrapping & Low-Pass Smoother
+
+public enum V2QiblaAngleSmoother {
+    /// Shortest signed angular delta in [-180, 180] from `current` to `target`,
+    /// preventing 360-degree snaps when crossing 0°/360° North.
+    nonisolated public static func shortestDelta(from current: Double, to target: Double) -> Double {
+        let raw = (target - current + 540.0).truncatingRemainder(dividingBy: 360.0)
+        let normalized = raw < 0 ? raw + 360.0 : raw
+        return normalized - 180.0
+    }
+
+    /// Unwraps `target` continuously relative to `current` with low-pass `smoothingAlpha` in (0, 1].
+    nonisolated public static func unwrappedAngle(
+        current: Double,
+        target: Double,
+        smoothingAlpha: Double = 0.35
+    ) -> Double {
+        let delta = shortestDelta(from: current, to: target)
+        let alpha = min(max(smoothingAlpha, 0.05), 1.0)
+        return current + delta * alpha
+    }
+}
+
 // MARK: - Injectable Heading Stream (Zero Network)
 
 @MainActor
@@ -24,19 +47,44 @@ public protocol V2HeadingProviding: AnyObject {
 public final class V2CoreLocationHeadingProvider: NSObject, V2HeadingProviding, CLLocationManagerDelegate {
     public var onHeadingUpdate: ((Double) -> Void)?
     private let manager = CLLocationManager()
+    private var isActive = false
 
     public override init() {
         super.init()
         manager.delegate = self
         manager.headingFilter = 1.0
+        #if canImport(UIKit)
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(handleDidEnterBackground), name: UIApplication.didEnterBackgroundNotification, object: nil)
+        center.addObserver(self, selector: #selector(handleDidBecomeActive), name: UIApplication.didBecomeActiveNotification, object: nil)
+        #endif
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    @objc nonisolated private func handleDidEnterBackground() {
+        Task { @MainActor [weak self] in self?.manager.stopUpdatingHeading() }
+    }
+
+    @objc nonisolated private func handleDidBecomeActive() {
+        Task { @MainActor [weak self] in
+            guard let self, self.isActive, CLLocationManager.headingAvailable() else { return }
+            self.manager.stopUpdatingHeading()
+            self.manager.startUpdatingHeading()
+        }
     }
 
     public func startUpdating() {
+        isActive = true
         guard CLLocationManager.headingAvailable() else { return }
+        manager.stopUpdatingHeading()
         manager.startUpdatingHeading()
     }
 
     public func stopUpdating() {
+        isActive = false
         manager.stopUpdatingHeading()
     }
 
@@ -58,7 +106,12 @@ public struct V2QiblaCompassView: View {
     private let useArabicIndicDigits: Bool
     private let headingProvider: any V2HeadingProviding
 
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var headingDegrees: Double = 0
+    @State private var smoothedHeading: Double = 0
+    @State private var smoothedNeedleAngle: Double = 0
+    @State private var hasInitialHeading: Bool = false
     @State private var wasAligned: Bool = false
 
     @MainActor
@@ -107,7 +160,17 @@ public struct V2QiblaCompassView: View {
         .onAppear {
             headingProvider.onHeadingUpdate = { newHeading in
                 headingDegrees = newHeading
-                if let current = alignment {
+                let current = alignment
+                let targetDelta = current?.deltaDegrees ?? 0
+                if !hasInitialHeading {
+                    smoothedHeading = newHeading
+                    smoothedNeedleAngle = targetDelta
+                    hasInitialHeading = true
+                } else {
+                    smoothedHeading = V2QiblaAngleSmoother.unwrappedAngle(current: smoothedHeading, target: newHeading, smoothingAlpha: 0.35)
+                    smoothedNeedleAngle = V2QiblaAngleSmoother.unwrappedAngle(current: smoothedNeedleAngle, target: targetDelta, smoothingAlpha: 0.35)
+                }
+                if let current {
                     if current.isAligned && !wasAligned {
                         triggerAlignmentHaptic()
                     }
@@ -118,6 +181,17 @@ public struct V2QiblaCompassView: View {
         }
         .onDisappear {
             headingProvider.stopUpdating()
+        }
+        .onChange(of: scenePhase) { _, newPhase in
+            switch newPhase {
+            case .active:
+                headingProvider.stopUpdating()
+                headingProvider.startUpdating()
+            case .background:
+                headingProvider.stopUpdating()
+            default:
+                break
+            }
         }
     }
 
@@ -165,7 +239,8 @@ public struct V2QiblaCompassView: View {
                     .font(.caption.weight(.bold))
                     .foregroundStyle(isNorth ? palette.goldAccent : palette.secondaryInk)
                     .offset(y: -96)
-                    .rotationEffect(.degrees(angle - alignment.headingDegrees))
+                    .rotationEffect(.degrees(angle - smoothedHeading))
+                    .animation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.92), value: smoothedHeading)
             }
 
             // Needle: Kaaba vector glyph on the tip; half-height frame keeps the pivot at the dial center.
@@ -177,7 +252,8 @@ public struct V2QiblaCompassView: View {
                 Spacer(minLength: 0)
             }
             .frame(width: 24, height: 128)
-            .rotationEffect(.degrees(alignment.deltaDegrees))
+            .rotationEffect(.degrees(smoothedNeedleAngle))
+            .animation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.92), value: smoothedNeedleAngle)
 
             Text(l10n.isArabic ? "الكعبة" : "Kaaba")
                 .font(.caption2.weight(.bold))

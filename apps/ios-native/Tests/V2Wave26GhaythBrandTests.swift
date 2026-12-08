@@ -117,11 +117,18 @@ final class V2Wave26GhaythBrandTests: XCTestCase {
         XCTAssertEqual(l10n.t(.brandName), "Mathab")
         XCTAssertEqual(l10n.t(.brandTagline), "Your offline daily sanctuary")
 
-        XCTAssertEqual(V2GhaythLaunchOverlay.totalDuration, 0.72, accuracy: 0.001)
+        XCTAssertEqual(V2L10n.onboardingSubtitleAr, "القرآن، الصلاة، والأذكار في مساحة هادئة تحفظ وقتك")
+        XCTAssertEqual(V2L10n.onboardingSubtitleEn, "Quran, prayer, and athkar in one quiet space")
+        XCTAssertEqual(V2L10n.text(.onboardingSubtitle, language: .arabic), V2L10n.onboardingSubtitleAr)
+        XCTAssertEqual(V2L10n.text(.onboardingSubtitle, language: .english), V2L10n.onboardingSubtitleEn)
+
+        XCTAssertEqual(V2GhaythLaunchOverlay.totalDuration, 0.95, accuracy: 0.001)
         XCTAssertEqual(V2GhaythLaunchOverlay.reduceMotionDuration, 0.18, accuracy: 0.001)
-        XCTAssertEqual(V2GhaythLaunchOverlay.emblemConvergeDuration, 0.60, accuracy: 0.001)
-        XCTAssertEqual(V2GhaythLaunchOverlay.crossfadeDuration, 0.12, accuracy: 0.001)
+        XCTAssertEqual(V2GhaythLaunchOverlay.emblemConvergeDuration, 0.42, accuracy: 0.001)
+        XCTAssertEqual(V2GhaythLaunchOverlay.crossfadeDuration, 0.53, accuracy: 0.001)
         XCTAssertEqual(V2GhaythLaunchOverlay.heroWordmarkID, "mathab.launch.wordmark")
+        XCTAssertFalse(V2GhaythLaunchOverlay.shouldPresent(isOnboardingActive: true))
+        XCTAssertTrue(V2GhaythLaunchOverlay.shouldPresent(isOnboardingActive: false))
     }
 
     func testWave28MathabRebrandAndRubElHizbLaunchErgonomicsContract() throws {
@@ -146,16 +153,30 @@ final class V2Wave26GhaythBrandTests: XCTestCase {
         }
 
         let launchSrc = try read("App/V2/V2GhaythLaunchOverlay.swift")
-        for token in ["struct V2MathabEmblem", "#D4B56A", "#A7E8B5", "#0C1813", "KeyframeAnimator", "CubicKeyframe(", ".accessibilityReduceMotion", ".spring(response: 0.34, dampingFraction: 0.90)"] {
+        for token in ["struct V2MathabEmblem", "#D4B56A", "#A7E8B5", "#0C1813", "KeyframeAnimator", "CubicKeyframe(", ".accessibilityReduceMotion", ".spring(response: 0.48, dampingFraction: 0.90)", "shouldPresent(isOnboardingActive:"] {
             XCTAssertTrue(launchSrc.contains(token), "Missing launch contract token: \(token)")
         }
         XCTAssertFalse(launchSrc.contains("matchedGeometryEffect"), "Rigid matchedGeometryEffect must be removed")
         XCTAssertFalse(launchSrc.contains("TaperedRainStrokeShape"), "3-rain-stroke vector must be removed")
         XCTAssertFalse(launchSrc.contains("timingCurve:"), "CubicKeyframe must strictly omit timingCurve:")
 
+        let rootSrc = try read("App/V2/V2AppRootView.swift")
+        XCTAssertTrue(rootSrc.contains("V2GhaythLaunchOverlay.shouldPresent(isOnboardingActive:"), "Root view must skip launch overlay when onboarding is active")
+
         let onboardingSrc = try read("Core/V2/V2OnboardingView.swift")
-        for token in ["V2MathabEmblem(", ".safeAreaInset(edge: .bottom", "minHeight: 56", "width: isActive ? 24 : 7, height: 7", "case .welcome:", "case .location:", "case .dhikr:", "case .reminders:"] {
+        for token in ["V2MathabEmblem(", ".safeAreaInset(edge: .bottom", "minHeight: 56", "width: isActive ? 24 : 7, height: 7", "case .welcome:", "case .location:", "case .dhikr:", "case .reminders:", ".contentShape(Rectangle())", "dhikrAutoAdvanceDelayNs", "dhikrAdvanceToken", "l10n.t(.onboardingSubtitle)"] {
             XCTAssertTrue(onboardingSrc.contains(token), "Missing onboarding ergonomics token: \(token)")
+        }
+        XCTAssertEqual(V2OnboardingView.dhikrAutoAdvanceDelayNs, 350_000_000)
+
+        // Wave 2.9: Qibla shortest-path continuous angle unwrapping across North + foreground resume
+        XCTAssertEqual(V2QiblaAngleSmoother.shortestDelta(from: 355, to: 5), 10.0, accuracy: 0.001)
+        XCTAssertEqual(V2QiblaAngleSmoother.shortestDelta(from: 5, to: 355), -10.0, accuracy: 0.001)
+        XCTAssertEqual(V2QiblaAngleSmoother.unwrappedAngle(current: 355, target: 5, smoothingAlpha: 1.0), 365.0, accuracy: 0.001)
+        XCTAssertEqual(V2QiblaAngleSmoother.unwrappedAngle(current: 5, target: 355, smoothingAlpha: 1.0), -5.0, accuracy: 0.001)
+        let qiblaSrc = try read("Core/V2/V2QiblaAndHijriView.swift")
+        for token in ["@Environment(\\.scenePhase)", "case .background:", "case .active:", ".spring(response: 0.25, dampingFraction: 0.92)", "V2QiblaAngleSmoother.unwrappedAngle"] {
+            XCTAssertTrue(qiblaSrc.contains(token), "Missing Qibla smoothness/resume token: \(token)")
         }
     }
 

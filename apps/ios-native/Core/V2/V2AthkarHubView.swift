@@ -88,6 +88,7 @@ public struct V2AthkarHubView: View {
             .padding(.top, 16)
             .padding(.bottom, V2TodaySpacing.tabBarBreathingInset)
         }
+        .safeAreaPadding(.bottom, 28)
         .background(palette.canvas.ignoresSafeArea())
         .environment(\.layoutDirection, language.layoutDirection)
         .sheet(item: $viewModel.activeSession) { _ in

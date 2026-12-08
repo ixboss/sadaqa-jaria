@@ -11,6 +11,7 @@
 // 5. Unified 123 / Arabic-Indic digit formatting in Athkar & Tasbih
 // ============================================================================
 
+import CoreGraphics
 import Foundation
 import XCTest
 @testable import SadaqaJaria
@@ -213,5 +214,35 @@ final class V2Slice18AthkarTests: XCTestCase {
         vm.startCollection(.morning)
         XCTAssertEqual(vm.formattedStep(useArabicIndic: false), "1 / 3")
         XCTAssertEqual(vm.formattedStep(useArabicIndic: true), "١ / ٣")
+    }
+
+    // MARK: - 6. Wave 2.9 Athkar Font-Fit Cache Determinism & Hub Bottom Clearance
+
+    func testWave29AthkarTextFitCacheDeterminismAndHubClearance() throws {
+        V2AthkarTextFitter.clearCache()
+        XCTAssertEqual(V2AthkarTextFitter.cacheCount, 0)
+
+        let sample = "أَصْبَحْنَا وَأَصْبَحَ الْمُلْكُ لِلَّهِ، وَالْحَمْدُ لِلَّهِ، لَا إِلَهَ إِلَّا اللَّهُ وَحْدَهُ لَا شَرِيكَ لَهُ"
+        let sizeA = CGSize(width: 342, height: 420)
+        let sizeSameBucket = CGSize(width: 343, height: 421)
+
+        let first = V2AthkarTextFitter.fitCached(thikrID: "morning-1", text: sample, isQuranic: false, availableSize: sizeA)
+        XCTAssertEqual(V2AthkarTextFitter.cacheCount, 1)
+
+        let hit = try XCTUnwrap(V2AthkarTextFitter.cachedFit(thikrID: "morning-1", isQuranic: false, availableSize: sizeSameBucket))
+        XCTAssertEqual(hit, first, "Same (thikrID, widthBucket, heightBucket) must return deterministic cached fit")
+        XCTAssertEqual(V2AthkarTextFitter.cacheCount, 1)
+
+        _ = V2AthkarTextFitter.fitCached(thikrID: "morning-2", text: sample, isQuranic: false, availableSize: sizeA)
+        XCTAssertEqual(V2AthkarTextFitter.cacheCount, 2)
+
+        let iosRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let readerSrc = try String(contentsOf: iosRoot.appendingPathComponent("Core/V2/V2AthkarReaderView.swift"), encoding: .utf8)
+        XCTAssertTrue(readerSrc.contains("V2AthkarTextFitter.fitCached("))
+        XCTAssertTrue(readerSrc.contains("V2AthkarTextFitter.prefetchAdjacent("))
+
+        let hubSrc = try String(contentsOf: iosRoot.appendingPathComponent("Core/V2/V2AthkarHubView.swift"), encoding: .utf8)
+        XCTAssertTrue(hubSrc.contains(".safeAreaPadding(.bottom, 28)"))
+        XCTAssertTrue(hubSrc.contains("V2TodaySpacing.tabBarBreathingInset"))
     }
 }

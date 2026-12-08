@@ -25,6 +25,66 @@ public struct V2AthkarTextFitResult: Equatable, Sendable {
     }
 }
 
+public struct V2AthkarTextFitCacheKey: Hashable, Sendable {
+    public let thikrID: String
+    public let widthBucket: Int
+    public let heightBucket: Int
+    public let isQuranic: Bool
+    public let axScaleBucket: Int
+
+    public init(
+        thikrID: String,
+        availableSize: CGSize,
+        isQuranic: Bool,
+        dynamicTypeSize: DynamicTypeSize = .large
+    ) {
+        self.thikrID = thikrID
+        self.widthBucket = Int((max(120.0, availableSize.width) / 8.0).rounded()) * 8
+        self.heightBucket = Int((max(80.0, availableSize.height) / 8.0).rounded()) * 8
+        self.isQuranic = isQuranic
+        self.axScaleBucket = Int((V2AthkarTextFitter.accessibilityScale(for: dynamicTypeSize) * 100.0).rounded())
+    }
+}
+
+private final class V2AthkarFitMemoStore: @unchecked Sendable {
+    private let lock = NSLock()
+    private var entries: [V2AthkarTextFitCacheKey: V2AthkarTextFitResult] = [:]
+    private var insertionOrder: [V2AthkarTextFitCacheKey] = []
+    private let maxEntries: Int = 256
+
+    func get(_ key: V2AthkarTextFitCacheKey) -> V2AthkarTextFitResult? {
+        lock.lock()
+        defer { lock.unlock() }
+        return entries[key]
+    }
+
+    func set(_ value: V2AthkarTextFitResult, for key: V2AthkarTextFitCacheKey) {
+        lock.lock()
+        defer { lock.unlock() }
+        if entries[key] == nil {
+            insertionOrder.append(key)
+            if insertionOrder.count > maxEntries, let evicted = insertionOrder.first {
+                insertionOrder.removeFirst()
+                entries.removeValue(forKey: evicted)
+            }
+        }
+        entries[key] = value
+    }
+
+    func clear() {
+        lock.lock()
+        defer { lock.unlock() }
+        entries.removeAll(keepingCapacity: false)
+        insertionOrder.removeAll(keepingCapacity: false)
+    }
+
+    var count: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return entries.count
+    }
+}
+
 public enum V2AthkarTextFitter {
     /// Strict legibility floor (22pt) so ~95% of Athkar fit without scrolling
     /// and only genuine long-tail / AX items fall back to vertical scroll.
@@ -33,6 +93,96 @@ public enum V2AthkarTextFitter {
     public static let maxQuranicFontSize: CGFloat = 30.0
     /// Vertical headroom for Arabic tashkeel ascenders/descenders.
     private static let tashkeelVerticalBuffer: CGFloat = 10.0
+    private static let cache = V2AthkarFitMemoStore()
+
+    public static var cacheCount: Int { cache.count }
+
+    public static func clearCache() { cache.clear() }
+
+    public static func fitArea(
+        for containerSize: CGSize,
+        hasExpandedFooter: Bool,
+        horizontalPadding: CGFloat = 24
+    ) -> CGSize {
+        let footerReserve: CGFloat = hasExpandedFooter ? 148 : 88
+        return CGSize(
+            width: max(140, containerSize.width - horizontalPadding * 2),
+            height: max(120, containerSize.height - footerReserve)
+        )
+    }
+
+    public static func cachedFit(
+        thikrID: String,
+        isQuranic: Bool,
+        availableSize: CGSize,
+        dynamicTypeSize: DynamicTypeSize = .large
+    ) -> V2AthkarTextFitResult? {
+        let key = V2AthkarTextFitCacheKey(
+            thikrID: thikrID,
+            availableSize: availableSize,
+            isQuranic: isQuranic,
+            dynamicTypeSize: dynamicTypeSize
+        )
+        return cache.get(key)
+    }
+
+    /// Memoized CoreText fit keyed by `(thikrID, widthBucket, heightBucket, isQuranic, axScale)`
+    /// so 120fps swipe/counter frames never rerun synchronous binary-search layout on cache hits.
+    public static func fitCached(
+        thikrID: String,
+        text: String,
+        isQuranic: Bool,
+        availableSize: CGSize,
+        dynamicTypeSize: DynamicTypeSize = .large
+    ) -> V2AthkarTextFitResult {
+        let key = V2AthkarTextFitCacheKey(
+            thikrID: thikrID,
+            availableSize: availableSize,
+            isQuranic: isQuranic,
+            dynamicTypeSize: dynamicTypeSize
+        )
+        if let hit = cache.get(key) { return hit }
+        let bucketSize = CGSize(width: CGFloat(key.widthBucket), height: CGFloat(key.heightBucket))
+        let computed = fit(text: text, isQuranic: isQuranic, availableSize: bucketSize, dynamicTypeSize: dynamicTypeSize)
+        cache.set(computed, for: key)
+        return computed
+    }
+
+    /// Pre-warms adjacent `index +/- 1` Athkar font fits off the critical swipe frame.
+    public static func prefetchAdjacent(
+        items: [V2AthkarItem],
+        around index: Int,
+        containerSize: CGSize,
+        dynamicTypeSize: DynamicTypeSize = .large,
+        showTranslation: Bool = false,
+        showTransliteration: Bool = false
+    ) {
+        guard containerSize.width > 0, containerSize.height > 0 else { return }
+        let targets: [(id: String, text: String, isQuranic: Bool, area: CGSize)] = [index - 1, index + 1].compactMap { idx in
+            guard items.indices.contains(idx) else { return nil }
+            let item = items[idx]
+            let isQuranic = V2AthkarQuranFormatter.containsQuranicBlock(item.textAr)
+            let expanded = (showTranslation && !item.translationEn.isEmpty)
+                || (showTransliteration && !item.transliteration.isEmpty)
+            let area = fitArea(for: containerSize, hasExpandedFooter: expanded)
+            guard cachedFit(thikrID: item.id, isQuranic: isQuranic, availableSize: area, dynamicTypeSize: dynamicTypeSize) == nil else {
+                return nil
+            }
+            return (item.id, item.textAr, isQuranic, area)
+        }
+        guard !targets.isEmpty else { return }
+        Task.detached(priority: .utility) {
+            for target in targets {
+                _ = fitCached(
+                    thikrID: target.id,
+                    text: target.text,
+                    isQuranic: target.isQuranic,
+                    availableSize: target.area,
+                    dynamicTypeSize: dynamicTypeSize
+                )
+            }
+        }
+    }
 
     public static func snapHalfPoint(_ value: CGFloat) -> CGFloat {
         (value * 2.0).rounded() / 2.0

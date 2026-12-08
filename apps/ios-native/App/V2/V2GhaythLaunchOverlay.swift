@@ -1,14 +1,14 @@
 // ============================================================================
-// V2GhaythLaunchOverlay.swift — Wave 2.8 Unified Rub-el-Hizb V2MathabEmblem
-// + Organic 0.72s Curved KeyframeAnimator Cold-Launch Reveal:
-// - Interlocking 8-point Rub-el-Hizb geometry in warm muted gold (#D4B56A)
-//   with a calm emerald/mint luminous core (#A7E8B5) on #0C1813.
-// - Curved CubicKeyframe(_:duration:) convergence (0.60s) with synchronized
-//   scale, opacity, blur (10pt -> 2pt -> 0pt), and gentle rotation, followed
-//   by a 120ms critically-damped spring (.spring(response: 0.34, dampingFraction: 0.90))
-//   crossfade into the Today header.
-// - Respects @Environment(\.accessibilityReduceMotion): 0.18s opacity-only
-//   crossfade with zero translation, blur, or rotation.
+// V2GhaythLaunchOverlay.swift — Wave 2.9 Unified Rub-el-Hizb V2MathabEmblem
+// + Organic 0.95s Curved Launch-to-Header Glide Choreography:
+// - Fresh install (Onboarding active): skipped completely so Onboarding 1/4
+//   opens directly with zero center-pop jump.
+// - Returning cold launch (0.00s -> 0.42s): V2MathabEmblem + "مَثَاب" unblur
+//   (8pt -> 0pt) and breathe softly in center (scale 0.92 -> 1.0, opacity 0 -> 1).
+// - Header glide (0.42s -> 0.95s): "مَثَاب" glides along a gentle curved arc
+//   up-right toward Today's header slot (.spring(response: 0.48, dampingFraction: 0.90),
+//   scale 1.28 -> 1.0) while emblem + #0C1813 backdrop dissolve cleanly (1 -> 0).
+// - Respects @Environment(\.accessibilityReduceMotion): 0.18s opacity-only.
 // ============================================================================
 
 import SwiftUI
@@ -154,28 +154,55 @@ public extension EnvironmentValues {
 }
 
 private struct MathabLaunchKeyframeValues: Sendable {
-    var frameAX: CGFloat = -26
-    var frameAY: CGFloat = -20
-    var frameBX: CGFloat = 26
-    var frameBY: CGFloat = 20
-    var rotationA: Double = -24
-    var rotationB: Double = 24
-    var scale: CGFloat = 0.74
+    var frameAX: CGFloat = -14
+    var frameAY: CGFloat = -10
+    var frameBX: CGFloat = 14
+    var frameBY: CGFloat = 10
+    var rotationA: Double = -12
+    var rotationB: Double = 12
+    var scale: CGFloat = 0.92
     var opacity: Double = 0.0
-    var blur: CGFloat = 10.0
-    var coreScale: CGFloat = 0.45
+    var blur: CGFloat = 8.0
+    var coreScale: CGFloat = 0.80
     var coreOpacity: Double = 0.0
-    var wordmarkOpacity: Double = 0.0
-    var wordmarkOffset: CGFloat = 10.0
 }
 
-/// Cold-launch 0.72s organic curved KeyframeAnimator reveal mounted above V2AppRootView.
+private struct MathabWordmarkGlideModifier: ViewModifier, Animatable {
+    var progress: CGFloat
+    let targetOffset: CGSize
+    let arcLift: CGFloat
+
+    var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        let t = progress
+        let inv = 1.0 - t
+        let ctrlX = targetOffset.width * 0.32
+        let ctrlY = targetOffset.height * 0.72 - arcLift
+        let x = 2.0 * inv * t * ctrlX + t * t * targetOffset.width
+        let y = 2.0 * inv * t * ctrlY + t * t * targetOffset.height
+        let scale = 1.28 - (0.28 * t)
+        content
+            .scaleEffect(scale)
+            .offset(x: x, y: y)
+    }
+}
+
+/// Cold-launch 0.95s organic curved KeyframeAnimator + header-glide reveal mounted above V2AppRootView.
 public struct V2GhaythLaunchOverlay: View {
-    nonisolated public static let totalDuration: TimeInterval = 0.72
+    nonisolated public static let totalDuration: TimeInterval = 0.95
     nonisolated public static let reduceMotionDuration: TimeInterval = 0.18
-    nonisolated public static let emblemConvergeDuration: TimeInterval = 0.60
-    nonisolated public static let crossfadeDuration: TimeInterval = 0.12
+    nonisolated public static let emblemConvergeDuration: TimeInterval = 0.42
+    nonisolated public static let crossfadeDuration: TimeInterval = 0.53
     nonisolated public static let heroWordmarkID: String = "mathab.launch.wordmark"
+
+    /// Fresh installs skip the standalone launch overlay so Onboarding 1/4 opens directly.
+    nonisolated public static func shouldPresent(isOnboardingActive: Bool) -> Bool {
+        !isOnboardingActive
+    }
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -187,7 +214,9 @@ public struct V2GhaythLaunchOverlay: View {
 
     @State private var animationTrigger = false
     @State private var backdropOpacity: Double = 1
-    @State private var contentOpacity: Double = 1
+    @State private var emblemDissolveOpacity: Double = 1
+    @State private var wordmarkOpacity: Double = 1
+    @State private var glideProgress: CGFloat = 0
     @State private var isFadingOut = false
     @State private var isDismissed = false
 
@@ -204,41 +233,46 @@ public struct V2GhaythLaunchOverlay: View {
     }
 
     private var palette: AtharTheme.Palette { AtharTheme.palette(for: effectiveColorScheme) }
-
-    private var brandWordmark: String {
-        V2L10n.text(.brandName, language: V2AppLanguagePreference(rawValue: appLanguageCode) ?? .arabic)
-    }
+    private var language: V2AppLanguagePreference { V2AppLanguagePreference(rawValue: appLanguageCode) ?? .arabic }
+    private var brandWordmark: String { V2L10n.text(.brandName, language: language) }
+    private var backdropColor: Color { effectiveColorScheme == .dark ? AtharTheme.color(hex: "#0C1813") : palette.canvas }
 
     public var body: some View {
         if !isDismissed {
-            ZStack {
-                palette.canvas
-                    .ignoresSafeArea()
-                    .opacity(backdropOpacity)
+            GeometryReader { geo in
+                ZStack {
+                    backdropColor
+                        .ignoresSafeArea()
+                        .opacity(backdropOpacity)
 
-                if reduceMotion {
-                    VStack(spacing: 14) {
-                        V2MathabEmblem(isDark: effectiveColorScheme == .dark)
-                            .frame(width: 96, height: 96)
-                        Text(brandWordmark)
-                            .font(.system(size: 32, weight: .bold))
-                            .foregroundStyle(palette.primaryInk)
-                            .lineLimit(1)
+                    if reduceMotion {
+                        VStack(spacing: 14) {
+                            V2MathabEmblem(isDark: effectiveColorScheme == .dark)
+                                .frame(width: 96, height: 96)
+                            Text(brandWordmark)
+                                .font(.system(size: 28, weight: .bold))
+                                .foregroundStyle(palette.primaryInk)
+                                .lineLimit(1)
+                        }
+                        .opacity(wordmarkOpacity)
+                    } else {
+                        curvedRevealContent(in: geo)
                     }
-                    .opacity(contentOpacity)
-                } else {
-                    curvedRevealContent
-                        .opacity(contentOpacity)
                 }
+                .frame(width: geo.size.width, height: geo.size.height)
             }
             .allowsHitTesting(!isFadingOut)
             .task { await runLaunchSequence() }
         }
     }
 
-    private var curvedRevealContent: some View {
-        KeyframeAnimator(initialValue: MathabLaunchKeyframeValues(), trigger: animationTrigger) { values in
-            VStack(spacing: 14) {
+    private func curvedRevealContent(in geo: GeometryProxy) -> some View {
+        let isRTL = language == .arabic
+        let headerX = (isRTL ? 1.0 : -1.0) * max(40, geo.size.width * 0.5 - 64)
+        let headerY = -(max(120, geo.size.height * 0.5 - 82))
+
+        return KeyframeAnimator(initialValue: MathabLaunchKeyframeValues(), trigger: animationTrigger) { values in
+            ZStack {
                 V2MathabEmblem(
                     isDark: effectiveColorScheme == .dark,
                     frameAOffset: CGSize(width: values.frameAX, height: values.frameAY),
@@ -252,66 +286,67 @@ public struct V2GhaythLaunchOverlay: View {
                 )
                 .frame(width: 96, height: 96)
                 .blur(radius: values.blur)
+                .offset(y: -26)
+                .opacity(emblemDissolveOpacity)
 
                 Text(brandWordmark)
-                    .font(.system(size: 32, weight: .bold))
+                    .font(.system(size: 28, weight: .bold))
                     .foregroundStyle(palette.primaryInk)
                     .lineLimit(1)
-                    .offset(y: values.wordmarkOffset)
-                    .opacity(values.wordmarkOpacity)
+                    .scaleEffect(values.scale)
+                    .blur(radius: values.blur)
+                    .opacity(values.opacity * wordmarkOpacity)
+                    .offset(y: 44)
+                    .modifier(MathabWordmarkGlideModifier(
+                        progress: glideProgress,
+                        targetOffset: CGSize(width: headerX, height: headerY - 44),
+                        arcLift: 28
+                    ))
             }
         } keyframes: { _ in
             KeyframeTrack(\.frameAX) {
-                CubicKeyframe(-7, duration: 0.34)
-                CubicKeyframe(0, duration: 0.26)
+                CubicKeyframe(-4, duration: 0.24)
+                CubicKeyframe(0, duration: 0.18)
             }
             KeyframeTrack(\.frameAY) {
-                CubicKeyframe(6, duration: 0.34)
-                CubicKeyframe(0, duration: 0.26)
+                CubicKeyframe(3, duration: 0.24)
+                CubicKeyframe(0, duration: 0.18)
             }
             KeyframeTrack(\.frameBX) {
-                CubicKeyframe(7, duration: 0.34)
-                CubicKeyframe(0, duration: 0.26)
+                CubicKeyframe(4, duration: 0.24)
+                CubicKeyframe(0, duration: 0.18)
             }
             KeyframeTrack(\.frameBY) {
-                CubicKeyframe(-6, duration: 0.34)
-                CubicKeyframe(0, duration: 0.26)
+                CubicKeyframe(-3, duration: 0.24)
+                CubicKeyframe(0, duration: 0.18)
             }
             KeyframeTrack(\.rotationA) {
-                CubicKeyframe(-4, duration: 0.36)
-                CubicKeyframe(0, duration: 0.24)
+                CubicKeyframe(-2, duration: 0.24)
+                CubicKeyframe(0, duration: 0.18)
             }
             KeyframeTrack(\.rotationB) {
-                CubicKeyframe(4, duration: 0.36)
-                CubicKeyframe(0, duration: 0.24)
+                CubicKeyframe(2, duration: 0.24)
+                CubicKeyframe(0, duration: 0.18)
             }
             KeyframeTrack(\.scale) {
-                CubicKeyframe(1.04, duration: 0.38)
-                CubicKeyframe(1.0, duration: 0.22)
+                CubicKeyframe(0.98, duration: 0.24)
+                CubicKeyframe(1.0, duration: 0.18)
             }
             KeyframeTrack(\.opacity) {
-                CubicKeyframe(0.88, duration: 0.24)
-                CubicKeyframe(1.0, duration: 0.36)
+                CubicKeyframe(0.82, duration: 0.20)
+                CubicKeyframe(1.0, duration: 0.22)
             }
             KeyframeTrack(\.blur) {
-                CubicKeyframe(2.0, duration: 0.36)
-                CubicKeyframe(0.0, duration: 0.24)
+                CubicKeyframe(1.5, duration: 0.24)
+                CubicKeyframe(0.0, duration: 0.18)
             }
             KeyframeTrack(\.coreScale) {
-                CubicKeyframe(0.92, duration: 0.36)
-                CubicKeyframe(1.0, duration: 0.24)
+                CubicKeyframe(0.96, duration: 0.24)
+                CubicKeyframe(1.0, duration: 0.18)
             }
             KeyframeTrack(\.coreOpacity) {
-                CubicKeyframe(0.65, duration: 0.30)
-                CubicKeyframe(1.0, duration: 0.30)
-            }
-            KeyframeTrack(\.wordmarkOpacity) {
-                CubicKeyframe(0.0, duration: 0.22)
-                CubicKeyframe(1.0, duration: 0.38)
-            }
-            KeyframeTrack(\.wordmarkOffset) {
-                CubicKeyframe(3.0, duration: 0.28)
-                CubicKeyframe(0.0, duration: 0.32)
+                CubicKeyframe(0.75, duration: 0.20)
+                CubicKeyframe(1.0, duration: 0.22)
             }
         }
     }
@@ -323,23 +358,31 @@ public struct V2GhaythLaunchOverlay: View {
             withAnimation(.easeOut(duration: Self.reduceMotionDuration)) {
                 isWordmarkInOverlay = false
                 backdropOpacity = 0
-                contentOpacity = 0
+                wordmarkOpacity = 0
             }
             try? await Task.sleep(nanoseconds: UInt64(Self.reduceMotionDuration * 1_000_000_000))
             isDismissed = true
             return
         }
 
+        // Phase 1 (0.00s -> 0.42s): Unblur & breathe softly in center
         animationTrigger = true
         try? await Task.sleep(nanoseconds: UInt64(Self.emblemConvergeDuration * 1_000_000_000))
 
+        // Phase 2 (0.42s -> 0.95s): Glide title along curved arc up-right while emblem + backdrop dissolve
         isFadingOut = true
-        withAnimation(.spring(response: 0.34, dampingFraction: 0.90)) {
-            isWordmarkInOverlay = false
+        withAnimation(.spring(response: 0.48, dampingFraction: 0.90)) {
+            glideProgress = 1.0
+            emblemDissolveOpacity = 0
             backdropOpacity = 0
-            contentOpacity = 0
         }
-        try? await Task.sleep(nanoseconds: UInt64(Self.crossfadeDuration * 1_000_000_000))
+        try? await Task.sleep(nanoseconds: 360_000_000)
+
+        withAnimation(.easeOut(duration: 0.17)) {
+            isWordmarkInOverlay = false
+            wordmarkOpacity = 0
+        }
+        try? await Task.sleep(nanoseconds: 170_000_000)
         isDismissed = true
     }
 }

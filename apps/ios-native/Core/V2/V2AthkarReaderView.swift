@@ -216,18 +216,10 @@ public struct V2AthkarReaderView: View {
 
         return GeometryReader { geo in
             let horizontalPadding: CGFloat = 24
-            let footerReserve: CGFloat = (viewModel.showTranslation && !item.translationEn.isEmpty)
-                || (viewModel.showTransliteration && !item.transliteration.isEmpty) ? 148 : 88
-            let fitArea = CGSize(
-                width: max(140, geo.size.width - horizontalPadding * 2),
-                height: max(120, geo.size.height - footerReserve)
-            )
-            let fit = V2AthkarTextFitter.fit(
-                text: item.textAr,
-                isQuranic: isQuranic,
-                availableSize: fitArea,
-                dynamicTypeSize: dynamicTypeSize
-            )
+            let expandedFooter = (viewModel.showTranslation && !item.translationEn.isEmpty)
+                || (viewModel.showTransliteration && !item.transliteration.isEmpty)
+            let fitArea = V2AthkarTextFitter.fitArea(for: geo.size, hasExpandedFooter: expandedFooter, horizontalPadding: horizontalPadding)
+            let fit = V2AthkarTextFitter.fitCached(thikrID: item.id, text: item.textAr, isQuranic: isQuranic, availableSize: fitArea, dynamicTypeSize: dynamicTypeSize)
 
             Group {
                 if fit.requiresVerticalScroll {
@@ -260,13 +252,12 @@ public struct V2AthkarReaderView: View {
             .contentShape(Rectangle())
             .gesture(
                 SpatialTapGesture(coordinateSpace: .local).onEnded { value in
-                    guard V2AthkarTapZonePolicy.isCountTapAllowed(
-                        locationX: value.location.x,
-                        containerWidth: geo.size.width
-                    ) else { return }
+                    guard V2AthkarTapZonePolicy.isCountTapAllowed(locationX: value.location.x, containerWidth: geo.size.width) else { return }
                     handleCanvasOrRingTap()
                 }
             )
+            .onAppear { prefetchNeighbors(containerSize: geo.size) }
+            .onChange(of: viewModel.currentIndex) { _, _ in prefetchNeighbors(containerSize: geo.size) }
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(
@@ -435,6 +426,14 @@ public struct V2AthkarReaderView: View {
     private func dismissCleanly() {
         cancelAutoAdvanceHold()
         dismiss()
+    }
+
+    private func prefetchNeighbors(containerSize: CGSize) {
+        guard let session = effectiveSession else { return }
+        V2AthkarTextFitter.prefetchAdjacent(
+            items: session.items, around: viewModel.currentIndex, containerSize: containerSize,
+            dynamicTypeSize: dynamicTypeSize, showTranslation: viewModel.showTranslation, showTransliteration: viewModel.showTransliteration
+        )
     }
 
     private func navigateToIndex(_ target: Int, total: Int) {

@@ -27,7 +27,7 @@ public enum V2AppLanguagePreference: String, CaseIterable, Identifiable, Sendabl
 
 public enum V2StringKey: String, CaseIterable, Sendable {
     // Tabs & Header
-    case brandName, brandTagline
+    case brandName, brandTagline, onboardingSubtitle
     case tabToday, tabMushaf, tabAthkar, tabTools, tabSearch
     case favorites, reliabilityCenter, settings, done, cancel, reset, change, share
 
@@ -82,6 +82,8 @@ public final class V2L10n: ObservableObject {
     nonisolated public static let brandNameEn = "Mathab"
     nonisolated public static let brandTaglineAr = "مَثَابك اليومي — بلا إعلانات ولا إنترنت"
     nonisolated public static let brandTaglineEn = "Your offline daily sanctuary"
+    nonisolated public static let onboardingSubtitleAr = "القرآن، الصلاة، والأذكار في مساحة هادئة تحفظ وقتك"
+    nonisolated public static let onboardingSubtitleEn = "Quran, prayer, and athkar in one quiet space"
 
     private let defaults: UserDefaults
 
@@ -261,6 +263,7 @@ public final class V2L10n: ObservableObject {
         switch key {
         case .brandName: return ar ? brandNameAr : brandNameEn
         case .brandTagline: return ar ? brandTaglineAr : brandTaglineEn
+        case .onboardingSubtitle: return ar ? onboardingSubtitleAr : onboardingSubtitleEn
         case .tabToday: return ar ? "اليوم" : "Today"
         case .tabMushaf: return ar ? "المصحف" : "Mushaf"
         case .tabAthkar: return ar ? "الأذكار" : "Athkar"
