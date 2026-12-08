@@ -346,6 +346,8 @@ public struct V2OnboardingView: View {
                         .font(.headline.weight(.bold))
                         .foregroundStyle(store.isDhikrComplete ? palette.activePrayerInk : palette.goldAccent)
                         .atharMonospacedDigits()
+                        .contentTransition(.numericText())
+                        .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: store.dhikrTapCount)
                 }
             }
             .scaleEffect(dhikrPulse ? 0.96 : 1.0)
@@ -356,15 +358,11 @@ public struct V2OnboardingView: View {
                     Circle().fill(idx < store.dhikrTapCount ? palette.emeraldAccent : palette.border).frame(width: 10, height: 10)
                 }
             }
-            Text(
-                store.isDhikrComplete
-                    ? txt("ما شاء الله — جارٍ الانتقال...", "MashaAllah — moving ahead...")
-                    : DigitFormatter.format(
-                        txt("اضغط في أي مكان (\(V2OnboardingStore.dhikrTargetCount - store.dhikrTapCount))", "Tap anywhere (\(V2OnboardingStore.dhikrTargetCount - store.dhikrTapCount) left)"),
-                        useArabicIndic: store.useArabicIndicDigits
-                    )
-            )
-            .font(.footnote.weight(.medium)).foregroundStyle(palette.secondaryInk).atharMonospacedDigits()
+            Text(txt("ما شاء الله — جارٍ الانتقال...", "MashaAllah — moving ahead..."))
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(palette.secondaryInk)
+                .opacity(store.isDhikrComplete ? 1 : 0)
+                .accessibilityHidden(!store.isDhikrComplete)
         }
         .frame(maxWidth: .infinity)
     }

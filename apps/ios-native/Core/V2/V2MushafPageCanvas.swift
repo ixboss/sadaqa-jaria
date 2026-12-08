@@ -56,6 +56,14 @@ public struct V2MushafPageCanvas: View {
 
     // MARK: - 15-Line Full-Bleed Zero-Vertical-Scroll Madina Canvas & Ceremonial p1-2 Frame
 
+    nonisolated public static let surahBannerHeightRatio: CGFloat = 0.86
+
+    /// Strict 1/15th row-slot height bound (`<= slotHeight * 0.86`) for Surah header banners so
+    /// Line 14/15 banners (e.g. Page 76) never clip preceding Quran descenders or the page footer.
+    nonisolated public static func surahBannerHeight(forSlotHeight slotHeight: CGFloat) -> CGFloat {
+        max(0, (slotHeight * surahBannerHeightRatio).rounded(.down))
+    }
+
     /// Full-bleed Ayah-scale font sizing fitted to 10-12pt horizontal margins (zero kashida, 15 canonical lines).
     nonisolated public static func fullBleedFontSize(containerSize: CGSize, isCeremonial: Bool) -> CGFloat {
         let safeW = max(containerSize.width, 320)
@@ -118,7 +126,7 @@ public struct V2MushafPageCanvas: View {
                 } else {
                     VStack(spacing: 0) {
                         ForEach(pageData.lines) { line in
-                            lineRow(line, typesetPage: typesetPage)
+                            lineRow(line, typesetPage: typesetPage, slotHeight: lineHeight)
                                 .frame(maxWidth: .infinity)
                                 .frame(height: lineHeight)
                         }
@@ -152,7 +160,7 @@ public struct V2MushafPageCanvas: View {
             Spacer(minLength: 0)
             VStack(spacing: 4) {
                 ForEach(displayLines) { line in
-                    lineRow(line, typesetPage: typesetPage)
+                    lineRow(line, typesetPage: typesetPage, slotHeight: rowHeight)
                         .frame(maxWidth: .infinity)
                         .frame(height: rowHeight)
                 }
@@ -237,10 +245,10 @@ public struct V2MushafPageCanvas: View {
     }
 
     @ViewBuilder
-    private func lineRow(_ line: V2MushafLine, typesetPage: MushafTypesetPage) -> some View {
+    private func lineRow(_ line: V2MushafLine, typesetPage: MushafTypesetPage, slotHeight: CGFloat) -> some View {
         switch line.kind {
         case .surahHeader:
-            ornamentalSurahHeaderBanner(title: line.surahTitleAr ?? pageData.surahNameAr)
+            ornamentalSurahHeaderBanner(title: line.surahTitleAr ?? pageData.surahNameAr, slotHeight: slotHeight)
         case .bismillah:
             Text(line.textQPCHafs.isEmpty ? "بِسْمِ ٱللَّهِ ٱلرَّحْمَـٰنِ ٱلرَّحِيمِ" : line.textQPCHafs)
                 .font(V2MushafTypography.uthmaniFont(size: min(max(typesetPage.uniformFontSize * 0.96, 15), 25)))
@@ -255,22 +263,28 @@ public struct V2MushafPageCanvas: View {
         }
     }
 
-    private func ornamentalSurahHeaderBanner(title: String) -> some View {
-        let outerRadius: CGFloat = 12
-        let innerRadius = AtharTheme.concentricInnerRadius(outer: outerRadius, padding: 3)
+    private func ornamentalSurahHeaderBanner(title: String, slotHeight: CGFloat? = nil) -> some View {
+        let boundedHeight = slotHeight.map(Self.surahBannerHeight(forSlotHeight:))
+        let outerRadius: CGFloat = boundedHeight.map { min(11, $0 * 0.34) } ?? 12
+        let innerInset: CGFloat = boundedHeight.map { $0 < 26 ? 2.0 : 2.5 } ?? 3.0
+        let innerRadius = AtharTheme.concentricInnerRadius(outer: outerRadius, padding: innerInset)
+        let titleFontSize: CGFloat = boundedHeight.map { min(15, max(11, $0 * 0.46)) } ?? 16
+        let diamondSize: CGFloat = boundedHeight.map { $0 < 26 ? 5.5 : 6.5 } ?? 7.0
         return HStack(spacing: 10) {
-            Image(systemName: "diamond.fill").font(.system(size: 7)).foregroundStyle(palette.goldAccent)
+            Image(systemName: "diamond.fill").font(.system(size: diamondSize)).foregroundStyle(palette.goldAccent)
             Spacer(minLength: 4)
             Text(title)
-                .font(V2MushafTypography.uthmaniFont(size: 16).weight(.bold))
+                .font(V2MushafTypography.uthmaniFont(size: titleFontSize).weight(.bold))
                 .foregroundStyle(palette.goldAccent)
                 .lineLimit(1)
-                .minimumScaleFactor(0.75)
+                .minimumScaleFactor(0.7)
             Spacer(minLength: 4)
-            Image(systemName: "diamond.fill").font(.system(size: 7)).foregroundStyle(palette.goldAccent)
+            Image(systemName: "diamond.fill").font(.system(size: diamondSize)).foregroundStyle(palette.goldAccent)
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 3)
+        .padding(.vertical, boundedHeight == nil ? 3 : 1)
+        .frame(maxWidth: .infinity)
+        .frame(height: boundedHeight)
         .background(palette.surface, in: RoundedRectangle(cornerRadius: outerRadius, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: outerRadius, style: .continuous)
@@ -279,8 +293,9 @@ public struct V2MushafPageCanvas: View {
         .overlay(
             RoundedRectangle(cornerRadius: innerRadius, style: .continuous)
                 .strokeBorder(palette.goldAccent.opacity(0.24), lineWidth: 0.7)
-                .padding(3)
+                .padding(innerInset)
         )
+        .clipped()
     }
 
     private func ayahLineView(_ line: V2MushafLine, typesetPage: MushafTypesetPage) -> some View {

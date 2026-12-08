@@ -101,31 +101,37 @@ final class V2Wave26GhaythBrandTests: XCTestCase {
     func testGhaythBrandStringsAndLaunchTimingContract() {
         XCTAssertEqual(V2L10n.brandNameAr, "مَثَاب")
         XCTAssertEqual(V2L10n.brandNameEn, "Mathab")
-        XCTAssertEqual(V2L10n.brandTaglineAr, "مَثَابك اليومي — بلا إعلانات ولا إنترنت")
-        XCTAssertEqual(V2L10n.brandTaglineEn, "Your offline daily sanctuary")
+        XCTAssertEqual(V2L10n.brandTaglineAr, "القرآن، الصلاة، والأذكار في مساحة هادئة تحفظ وقتك")
+        XCTAssertEqual(V2L10n.brandTaglineEn, "Quran, prayer, and athkar in one quiet space")
         XCTAssertEqual(V2L10n.text(.brandName, language: .arabic), "مَثَاب")
         XCTAssertEqual(V2L10n.text(.brandName, language: .english), "Mathab")
-        XCTAssertEqual(V2L10n.text(.brandTagline, language: .arabic), "مَثَابك اليومي — بلا إعلانات ولا إنترنت")
-        XCTAssertEqual(V2L10n.text(.brandTagline, language: .english), "Your offline daily sanctuary")
+        XCTAssertEqual(V2L10n.text(.brandTagline, language: .arabic), V2L10n.onboardingSubtitleAr)
+        XCTAssertEqual(V2L10n.text(.brandTagline, language: .english), V2L10n.onboardingSubtitleEn)
 
         let (defaults, suite) = makeIsolatedDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
         let l10n = V2L10n(defaults: defaults)
         XCTAssertEqual(l10n.t(.brandName), "مَثَاب")
-        XCTAssertEqual(l10n.t(.brandTagline), "مَثَابك اليومي — بلا إعلانات ولا إنترنت")
+        XCTAssertEqual(l10n.t(.brandTagline), V2L10n.onboardingSubtitleAr)
         l10n.setLanguage(.english)
         XCTAssertEqual(l10n.t(.brandName), "Mathab")
-        XCTAssertEqual(l10n.t(.brandTagline), "Your offline daily sanctuary")
+        XCTAssertEqual(l10n.t(.brandTagline), V2L10n.onboardingSubtitleEn)
 
         XCTAssertEqual(V2L10n.onboardingSubtitleAr, "القرآن، الصلاة، والأذكار في مساحة هادئة تحفظ وقتك")
         XCTAssertEqual(V2L10n.onboardingSubtitleEn, "Quran, prayer, and athkar in one quiet space")
         XCTAssertEqual(V2L10n.text(.onboardingSubtitle, language: .arabic), V2L10n.onboardingSubtitleAr)
         XCTAssertEqual(V2L10n.text(.onboardingSubtitle, language: .english), V2L10n.onboardingSubtitleEn)
 
-        XCTAssertEqual(V2GhaythLaunchOverlay.totalDuration, 0.95, accuracy: 0.001)
+        XCTAssertEqual(V2GhaythLaunchOverlay.totalDuration, 0.78, accuracy: 0.001)
         XCTAssertEqual(V2GhaythLaunchOverlay.reduceMotionDuration, 0.18, accuracy: 0.001)
-        XCTAssertEqual(V2GhaythLaunchOverlay.emblemConvergeDuration, 0.42, accuracy: 0.001)
-        XCTAssertEqual(V2GhaythLaunchOverlay.crossfadeDuration, 0.53, accuracy: 0.001)
+        XCTAssertEqual(V2GhaythLaunchOverlay.settleDuration, 0.31, accuracy: 0.001)
+        XCTAssertEqual(V2GhaythLaunchOverlay.identityDissolveDuration, 0.20, accuracy: 0.001)
+        XCTAssertEqual(V2GhaythLaunchOverlay.veilClearDuration, 0.27, accuracy: 0.001)
+        XCTAssertEqual(
+            V2GhaythLaunchOverlay.settleDuration + V2GhaythLaunchOverlay.identityDissolveDuration + V2GhaythLaunchOverlay.veilClearDuration,
+            V2GhaythLaunchOverlay.totalDuration,
+            accuracy: 0.001
+        )
         XCTAssertEqual(V2GhaythLaunchOverlay.heroWordmarkID, "mathab.launch.wordmark")
         XCTAssertFalse(V2GhaythLaunchOverlay.shouldPresent(isOnboardingActive: true))
         XCTAssertTrue(V2GhaythLaunchOverlay.shouldPresent(isOnboardingActive: false))
@@ -153,21 +159,49 @@ final class V2Wave26GhaythBrandTests: XCTestCase {
         }
 
         let launchSrc = try read("App/V2/V2GhaythLaunchOverlay.swift")
-        for token in ["struct V2MathabEmblem", "#D4B56A", "#A7E8B5", "#0C1813", "KeyframeAnimator", "CubicKeyframe(", ".accessibilityReduceMotion", ".spring(response: 0.48, dampingFraction: 0.90)", "shouldPresent(isOnboardingActive:"] {
-            XCTAssertTrue(launchSrc.contains(token), "Missing launch contract token: \(token)")
+        for token in [
+            "struct V2MathabEmblem", "#D4B56A", "#A7E8B5", "#0C1813",
+            "KeyframeAnimator", "LinearKeyframe(", "CubicKeyframe(",
+            ".accessibilityReduceMotion", "shouldPresent(isOnboardingActive:",
+            "veilOpacity", "identityOpacity", "identityScale", "identityBlur", "identityOffsetY",
+            ".allowsHitTesting(!isVeilClearing)"
+        ] {
+            XCTAssertTrue(launchSrc.contains(token), "Missing Wave 2.10 launch contract token: \(token)")
         }
-        XCTAssertFalse(launchSrc.contains("matchedGeometryEffect"), "Rigid matchedGeometryEffect must be removed")
-        XCTAssertFalse(launchSrc.contains("TaperedRainStrokeShape"), "3-rain-stroke vector must be removed")
-        XCTAssertFalse(launchSrc.contains("timingCurve:"), "CubicKeyframe must strictly omit timingCurve:")
+        for forbidden in ["matchedGeometryEffect", "TaperedRainStrokeShape", "timingCurve:", "MathabWordmarkGlideModifier", "glideProgress", "arcLift", "headerX"] {
+            XCTAssertFalse(launchSrc.contains(forbidden), "Zero-Flight launch must not contain \(forbidden)")
+        }
 
         let rootSrc = try read("App/V2/V2AppRootView.swift")
         XCTAssertTrue(rootSrc.contains("V2GhaythLaunchOverlay.shouldPresent(isOnboardingActive:"), "Root view must skip launch overlay when onboarding is active")
 
         let onboardingSrc = try read("Core/V2/V2OnboardingView.swift")
-        for token in ["V2MathabEmblem(", ".safeAreaInset(edge: .bottom", "minHeight: 56", "width: isActive ? 24 : 7, height: 7", "case .welcome:", "case .location:", "case .dhikr:", "case .reminders:", ".contentShape(Rectangle())", "dhikrAutoAdvanceDelayNs", "dhikrAdvanceToken", "l10n.t(.onboardingSubtitle)"] {
+        for token in ["V2MathabEmblem(", ".safeAreaInset(edge: .bottom", "minHeight: 56", "width: isActive ? 24 : 7, height: 7", "case .welcome:", "case .location:", "case .dhikr:", "case .reminders:", ".contentShape(Rectangle())", "dhikrAutoAdvanceDelayNs", "dhikrAdvanceToken", "l10n.t(.onboardingSubtitle)", ".contentTransition(.numericText"] {
             XCTAssertTrue(onboardingSrc.contains(token), "Missing onboarding ergonomics token: \(token)")
         }
+        XCTAssertFalse(onboardingSrc.contains("اضغط في أي مكان ("), "Onboarding 3/4 tap-anywhere hint caption must be removed")
+        XCTAssertFalse(onboardingSrc.contains("Tap anywhere ("), "Onboarding 3/4 English tap-anywhere hint caption must be removed")
         XCTAssertEqual(V2OnboardingView.dhikrAutoAdvanceDelayNs, 350_000_000)
+
+        // Wave 2.10: Mushaf Surah-banner <= lineHeight * 0.86 row-slot invariant (Page 76 / Line-15 & all 604 pages)
+        XCTAssertEqual(V2MushafPageCanvas.surahBannerHeightRatio, 0.86, accuracy: 0.0001)
+        for slotHeight: CGFloat in [26, 30, 32, 36, 38, 42, 48] {
+            let bannerH = V2MushafPageCanvas.surahBannerHeight(forSlotHeight: slotHeight)
+            XCTAssertGreaterThan(bannerH, 0)
+            XCTAssertLessThanOrEqual(bannerH, slotHeight * 0.86, "Surah banner height \(bannerH) exceeds 0.86x slot \(slotHeight)")
+        }
+        let canvasSrc = try read("Core/V2/V2MushafPageCanvas.swift")
+        let snapshotSrc = try read("Core/V2/V2MushafPageSnapshotCache.swift")
+        XCTAssertTrue(canvasSrc.contains("Self.surahBannerHeight(forSlotHeight:)"))
+        XCTAssertTrue(canvasSrc.contains(".clipped()"))
+        XCTAssertTrue(snapshotSrc.contains("V2MushafPageCanvas.surahBannerHeight(forSlotHeight:"))
+
+        // Wave 2.10: App-wide smooth .contentTransition(.numericText()) on Tasbih counters & Settings subtitle sync
+        let tasbihSrc = try read("Core/V2/V2HapticTasbihView.swift")
+        XCTAssertTrue(tasbihSrc.contains(".contentTransition(.numericText"))
+        XCTAssertTrue(tasbihSrc.contains(".snappy(duration: 0.22)"))
+        let settingsSrc = try read("Core/V2/V2SettingsView.swift")
+        XCTAssertTrue(settingsSrc.contains("l10n.t(.brandTagline)"))
 
         // Wave 2.9: Qibla shortest-path continuous angle unwrapping across North + foreground resume
         XCTAssertEqual(V2QiblaAngleSmoother.shortestDelta(from: 355, to: 5), 10.0, accuracy: 0.001)

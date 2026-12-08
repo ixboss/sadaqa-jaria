@@ -197,9 +197,12 @@ public final class V2MushafPageSnapshotCache: @unchecked Sendable {
         switch line.kind {
         case .blank: return
         case .surahHeader:
-            let banner = rect.insetBy(dx: 0, dy: 2)
-            drawRect(banner, radius: 12, fill: cgColor(hex: spec.surfaceHex), stroke: cgColor(hex: spec.goldHex, alpha: 0.55), lineWidth: 1.2, ctx: ctx)
-            drawText(line.surahTitleAr ?? fallbackSurah, in: banner, fontSize: 15, bold: true, color: cgColor(hex: spec.goldHex), align: .center, ctx: ctx)
+            let bannerH = V2MushafPageCanvas.surahBannerHeight(forSlotHeight: rect.height)
+            let banner = CGRect(x: rect.minX, y: rect.midY - (bannerH * 0.5), width: rect.width, height: bannerH)
+            let radius = min(11.0, bannerH * 0.34)
+            let titleFontSize = min(15.0, max(11.0, bannerH * 0.46))
+            drawRect(banner, radius: radius, fill: cgColor(hex: spec.surfaceHex), stroke: cgColor(hex: spec.goldHex, alpha: 0.55), lineWidth: 1.2, ctx: ctx)
+            drawText(line.surahTitleAr ?? fallbackSurah, in: banner, fontSize: titleFontSize, bold: true, color: cgColor(hex: spec.goldHex), align: .center, ctx: ctx)
         case .bismillah:
             let text = line.textQPCHafs.isEmpty ? "بِسْمِ ٱللَّهِ ٱلرَّحْمَـٰنِ ٱلرَّحِيمِ" : line.textQPCHafs
             drawText(text, in: rect, fontSize: min(max(typeset.uniformFontSize * 0.96, 15), 25), bold: false, color: cgColor(hex: spec.inkHex), align: .center, ctx: ctx)

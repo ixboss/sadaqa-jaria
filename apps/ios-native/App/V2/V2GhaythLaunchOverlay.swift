@@ -1,13 +1,16 @@
 // ============================================================================
-// V2GhaythLaunchOverlay.swift — Wave 2.9 Unified Rub-el-Hizb V2MathabEmblem
-// + Organic 0.95s Curved Launch-to-Header Glide Choreography:
+// V2GhaythLaunchOverlay.swift — Wave 2.10 Unified Rub-el-Hizb V2MathabEmblem
+// + Zero-Flight 0.78s Phase-Locked Atmospheric Cold-Launch Reveal:
 // - Fresh install (Onboarding active): skipped completely so Onboarding 1/4
 //   opens directly with zero center-pop jump.
-// - Returning cold launch (0.00s -> 0.42s): V2MathabEmblem + "مَثَاب" unblur
-//   (8pt -> 0pt) and breathe softly in center (scale 0.92 -> 1.0, opacity 0 -> 1).
-// - Header glide (0.42s -> 0.95s): "مَثَاب" glides along a gentle curved arc
-//   up-right toward Today's header slot (.spring(response: 0.48, dampingFraction: 0.90),
-//   scale 1.28 -> 1.0) while emblem + #0C1813 backdrop dissolve cleanly (1 -> 0).
+// - Opaque #0C1813 veil renders BEHIND V2MathabEmblem + "مَثَاب" inside a
+//   ZStack (never .overlay() on top) so Today's mint card never ghosts through.
+// - 0% -> 40% (0.31s): veil holds 1.0; identity settles in place
+//   (scale 1.02 -> 1.00, blur 2 -> 0, opacity 1.0, y = 0).
+// - 40% -> 65% (0.20s): identity dissolves cleanly in place
+//   (opacity 1.0 -> 0.0, y 0 -> -8pt, scale 1.00 -> 0.99) while veil 1.0 -> 0.85.
+// - 65% -> 100% (0.27s): veil clears (0.85 -> 0.0, allowsHitTesting(false))
+//   revealing Today smoothly beneath it, then removes overlay from hierarchy.
 // - Respects @Environment(\.accessibilityReduceMotion): 0.18s opacity-only.
 // ============================================================================
 
@@ -154,49 +157,20 @@ public extension EnvironmentValues {
 }
 
 private struct MathabLaunchKeyframeValues: Sendable {
-    var frameAX: CGFloat = -14
-    var frameAY: CGFloat = -10
-    var frameBX: CGFloat = 14
-    var frameBY: CGFloat = 10
-    var rotationA: Double = -12
-    var rotationB: Double = 12
-    var scale: CGFloat = 0.92
-    var opacity: Double = 0.0
-    var blur: CGFloat = 8.0
-    var coreScale: CGFloat = 0.80
-    var coreOpacity: Double = 0.0
+    var veilOpacity: Double = 1.0
+    var identityOpacity: Double = 1.0
+    var identityScale: CGFloat = 1.02
+    var identityBlur: CGFloat = 2.0
+    var identityOffsetY: CGFloat = 0.0
 }
 
-private struct MathabWordmarkGlideModifier: ViewModifier, Animatable {
-    var progress: CGFloat
-    let targetOffset: CGSize
-    let arcLift: CGFloat
-
-    var animatableData: CGFloat {
-        get { progress }
-        set { progress = newValue }
-    }
-
-    func body(content: Content) -> some View {
-        let t = progress
-        let inv = 1.0 - t
-        let ctrlX = targetOffset.width * 0.32
-        let ctrlY = targetOffset.height * 0.72 - arcLift
-        let x = 2.0 * inv * t * ctrlX + t * t * targetOffset.width
-        let y = 2.0 * inv * t * ctrlY + t * t * targetOffset.height
-        let scale = 1.28 - (0.28 * t)
-        content
-            .scaleEffect(scale)
-            .offset(x: x, y: y)
-    }
-}
-
-/// Cold-launch 0.95s organic curved KeyframeAnimator + header-glide reveal mounted above V2AppRootView.
+/// Cold-launch 0.78s Zero-Flight phase-locked KeyframeAnimator reveal mounted above V2AppRootView.
 public struct V2GhaythLaunchOverlay: View {
-    nonisolated public static let totalDuration: TimeInterval = 0.95
+    nonisolated public static let totalDuration: TimeInterval = 0.78
     nonisolated public static let reduceMotionDuration: TimeInterval = 0.18
-    nonisolated public static let emblemConvergeDuration: TimeInterval = 0.42
-    nonisolated public static let crossfadeDuration: TimeInterval = 0.53
+    nonisolated public static let settleDuration: TimeInterval = 0.31
+    nonisolated public static let identityDissolveDuration: TimeInterval = 0.20
+    nonisolated public static let veilClearDuration: TimeInterval = 0.27
     nonisolated public static let heroWordmarkID: String = "mathab.launch.wordmark"
 
     /// Fresh installs skip the standalone launch overlay so Onboarding 1/4 opens directly.
@@ -213,11 +187,8 @@ public struct V2GhaythLaunchOverlay: View {
     @Binding private var isWordmarkInOverlay: Bool
 
     @State private var animationTrigger = false
-    @State private var backdropOpacity: Double = 1
-    @State private var emblemDissolveOpacity: Double = 1
-    @State private var wordmarkOpacity: Double = 1
-    @State private var glideProgress: CGFloat = 0
-    @State private var isFadingOut = false
+    @State private var reduceMotionOpacity: Double = 1.0
+    @State private var isVeilClearing = false
     @State private var isDismissed = false
 
     public init(
@@ -239,114 +210,72 @@ public struct V2GhaythLaunchOverlay: View {
 
     public var body: some View {
         if !isDismissed {
-            GeometryReader { geo in
-                ZStack {
-                    backdropColor
-                        .ignoresSafeArea()
-                        .opacity(backdropOpacity)
-
-                    if reduceMotion {
-                        VStack(spacing: 14) {
-                            V2MathabEmblem(isDark: effectiveColorScheme == .dark)
-                                .frame(width: 96, height: 96)
-                            Text(brandWordmark)
-                                .font(.system(size: 28, weight: .bold))
-                                .foregroundStyle(palette.primaryInk)
-                                .lineLimit(1)
-                        }
-                        .opacity(wordmarkOpacity)
-                    } else {
-                        curvedRevealContent(in: geo)
+            Group {
+                if reduceMotion {
+                    ZStack {
+                        backdropColor.ignoresSafeArea()
+                        identityStack
                     }
+                    .opacity(reduceMotionOpacity)
+                } else {
+                    zeroFlightRevealContent
                 }
-                .frame(width: geo.size.width, height: geo.size.height)
             }
-            .allowsHitTesting(!isFadingOut)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .allowsHitTesting(!isVeilClearing)
             .task { await runLaunchSequence() }
         }
     }
 
-    private func curvedRevealContent(in geo: GeometryProxy) -> some View {
-        let isRTL = language == .arabic
-        let headerX = (isRTL ? 1.0 : -1.0) * max(40, geo.size.width * 0.5 - 64)
-        let headerY = -(max(120, geo.size.height * 0.5 - 82))
-
-        return KeyframeAnimator(initialValue: MathabLaunchKeyframeValues(), trigger: animationTrigger) { values in
-            ZStack {
-                V2MathabEmblem(
-                    isDark: effectiveColorScheme == .dark,
-                    frameAOffset: CGSize(width: values.frameAX, height: values.frameAY),
-                    frameBOffset: CGSize(width: values.frameBX, height: values.frameBY),
-                    frameARotation: values.rotationA,
-                    frameBRotation: values.rotationB,
-                    frameScale: values.scale,
-                    frameOpacity: values.opacity,
-                    coreScale: values.coreScale,
-                    coreOpacity: values.coreOpacity
-                )
+    private var identityStack: some View {
+        VStack(spacing: 14) {
+            V2MathabEmblem(isDark: effectiveColorScheme == .dark)
                 .frame(width: 96, height: 96)
-                .blur(radius: values.blur)
-                .offset(y: -26)
-                .opacity(emblemDissolveOpacity)
+            Text(brandWordmark)
+                .font(.system(size: 28, weight: .bold))
+                .foregroundStyle(palette.primaryInk)
+                .lineLimit(1)
+        }
+    }
 
-                Text(brandWordmark)
-                    .font(.system(size: 28, weight: .bold))
-                    .foregroundStyle(palette.primaryInk)
-                    .lineLimit(1)
-                    .scaleEffect(values.scale)
-                    .blur(radius: values.blur)
-                    .opacity(values.opacity * wordmarkOpacity)
-                    .offset(y: 44)
-                    .modifier(MathabWordmarkGlideModifier(
-                        progress: glideProgress,
-                        targetOffset: CGSize(width: headerX, height: headerY - 44),
-                        arcLift: 28
-                    ))
+    private var zeroFlightRevealContent: some View {
+        KeyframeAnimator(initialValue: MathabLaunchKeyframeValues(), trigger: animationTrigger) { values in
+            ZStack {
+                backdropColor
+                    .ignoresSafeArea()
+                    .opacity(values.veilOpacity)
+
+                identityStack
+                    .scaleEffect(values.identityScale)
+                    .blur(radius: values.identityBlur)
+                    .offset(y: values.identityOffsetY)
+                    .opacity(values.identityOpacity)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         } keyframes: { _ in
-            KeyframeTrack(\.frameAX) {
-                CubicKeyframe(-4, duration: 0.24)
-                CubicKeyframe(0, duration: 0.18)
+            KeyframeTrack(\.veilOpacity) {
+                LinearKeyframe(1.0, duration: Self.settleDuration)
+                CubicKeyframe(0.85, duration: Self.identityDissolveDuration)
+                CubicKeyframe(0.0, duration: Self.veilClearDuration)
             }
-            KeyframeTrack(\.frameAY) {
-                CubicKeyframe(3, duration: 0.24)
-                CubicKeyframe(0, duration: 0.18)
+            KeyframeTrack(\.identityOpacity) {
+                LinearKeyframe(1.0, duration: Self.settleDuration)
+                CubicKeyframe(0.0, duration: Self.identityDissolveDuration)
+                LinearKeyframe(0.0, duration: Self.veilClearDuration)
             }
-            KeyframeTrack(\.frameBX) {
-                CubicKeyframe(4, duration: 0.24)
-                CubicKeyframe(0, duration: 0.18)
+            KeyframeTrack(\.identityScale) {
+                CubicKeyframe(1.00, duration: Self.settleDuration)
+                CubicKeyframe(0.99, duration: Self.identityDissolveDuration)
+                LinearKeyframe(0.99, duration: Self.veilClearDuration)
             }
-            KeyframeTrack(\.frameBY) {
-                CubicKeyframe(-3, duration: 0.24)
-                CubicKeyframe(0, duration: 0.18)
+            KeyframeTrack(\.identityBlur) {
+                CubicKeyframe(0.0, duration: Self.settleDuration)
+                LinearKeyframe(0.0, duration: Self.identityDissolveDuration + Self.veilClearDuration)
             }
-            KeyframeTrack(\.rotationA) {
-                CubicKeyframe(-2, duration: 0.24)
-                CubicKeyframe(0, duration: 0.18)
-            }
-            KeyframeTrack(\.rotationB) {
-                CubicKeyframe(2, duration: 0.24)
-                CubicKeyframe(0, duration: 0.18)
-            }
-            KeyframeTrack(\.scale) {
-                CubicKeyframe(0.98, duration: 0.24)
-                CubicKeyframe(1.0, duration: 0.18)
-            }
-            KeyframeTrack(\.opacity) {
-                CubicKeyframe(0.82, duration: 0.20)
-                CubicKeyframe(1.0, duration: 0.22)
-            }
-            KeyframeTrack(\.blur) {
-                CubicKeyframe(1.5, duration: 0.24)
-                CubicKeyframe(0.0, duration: 0.18)
-            }
-            KeyframeTrack(\.coreScale) {
-                CubicKeyframe(0.96, duration: 0.24)
-                CubicKeyframe(1.0, duration: 0.18)
-            }
-            KeyframeTrack(\.coreOpacity) {
-                CubicKeyframe(0.75, duration: 0.20)
-                CubicKeyframe(1.0, duration: 0.22)
+            KeyframeTrack(\.identityOffsetY) {
+                LinearKeyframe(0.0, duration: Self.settleDuration)
+                CubicKeyframe(-8.0, duration: Self.identityDissolveDuration)
+                LinearKeyframe(-8.0, duration: Self.veilClearDuration)
             }
         }
     }
@@ -354,35 +283,25 @@ public struct V2GhaythLaunchOverlay: View {
     @MainActor
     private func runLaunchSequence() async {
         if reduceMotion {
-            isFadingOut = true
+            isVeilClearing = true
             withAnimation(.easeOut(duration: Self.reduceMotionDuration)) {
                 isWordmarkInOverlay = false
-                backdropOpacity = 0
-                wordmarkOpacity = 0
+                reduceMotionOpacity = 0.0
             }
             try? await Task.sleep(nanoseconds: UInt64(Self.reduceMotionDuration * 1_000_000_000))
             isDismissed = true
             return
         }
 
-        // Phase 1 (0.00s -> 0.42s): Unblur & breathe softly in center
+        // Phase 1 & 2 (0.00s -> 0.51s): Identity settles in place, then dissolves while veil holds >= 0.85.
         animationTrigger = true
-        try? await Task.sleep(nanoseconds: UInt64(Self.emblemConvergeDuration * 1_000_000_000))
+        let identityDoneSeconds = Self.settleDuration + Self.identityDissolveDuration
+        try? await Task.sleep(nanoseconds: UInt64(identityDoneSeconds * 1_000_000_000))
 
-        // Phase 2 (0.42s -> 0.95s): Glide title along curved arc up-right while emblem + backdrop dissolve
-        isFadingOut = true
-        withAnimation(.spring(response: 0.48, dampingFraction: 0.90)) {
-            glideProgress = 1.0
-            emblemDissolveOpacity = 0
-            backdropOpacity = 0
-        }
-        try? await Task.sleep(nanoseconds: 360_000_000)
-
-        withAnimation(.easeOut(duration: 0.17)) {
-            isWordmarkInOverlay = false
-            wordmarkOpacity = 0
-        }
-        try? await Task.sleep(nanoseconds: 170_000_000)
+        // Phase 3 (0.51s -> 0.78s): Veil clears smoothly with hit-testing disabled, revealing Today beneath.
+        isWordmarkInOverlay = false
+        isVeilClearing = true
+        try? await Task.sleep(nanoseconds: UInt64(Self.veilClearDuration * 1_000_000_000))
         isDismissed = true
     }
 }

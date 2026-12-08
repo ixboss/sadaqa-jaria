@@ -80,8 +80,8 @@ public final class V2L10n: ObservableObject {
     public static let defaultLanguageCode = V2AppLanguagePreference.arabic.rawValue
     nonisolated public static let brandNameAr = "مَثَاب"
     nonisolated public static let brandNameEn = "Mathab"
-    nonisolated public static let brandTaglineAr = "مَثَابك اليومي — بلا إعلانات ولا إنترنت"
-    nonisolated public static let brandTaglineEn = "Your offline daily sanctuary"
+    nonisolated public static let brandTaglineAr = "القرآن، الصلاة، والأذكار في مساحة هادئة تحفظ وقتك"
+    nonisolated public static let brandTaglineEn = "Quran, prayer, and athkar in one quiet space"
     nonisolated public static let onboardingSubtitleAr = "القرآن، الصلاة، والأذكار في مساحة هادئة تحفظ وقتك"
     nonisolated public static let onboardingSubtitleEn = "Quran, prayer, and athkar in one quiet space"
 

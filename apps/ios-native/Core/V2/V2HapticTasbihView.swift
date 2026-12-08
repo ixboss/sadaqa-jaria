@@ -20,6 +20,7 @@ public struct V2HapticTasbihView: View {
     @AppStorage(V2AppLanguagePreference.storageKey) private var appLanguageCode: String = V2L10n.defaultLanguageCode
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var showResetDialog: Bool = false
     @State private var showCustomEditor: Bool = false
@@ -149,25 +150,30 @@ public struct V2HapticTasbihView: View {
         HStack(spacing: 10) {
             statBadge(
                 label: label("الدورات", "Cycles"),
-                value: store.formatted(store.completedCycles, useArabicIndic: useArabicIndicDigits)
+                value: store.formatted(store.completedCycles, useArabicIndic: useArabicIndicDigits),
+                numericValue: store.completedCycles
             )
             statBadge(
                 label: label("اليوم", "Today"),
-                value: store.formatted(store.todayTotal, useArabicIndic: useArabicIndicDigits)
+                value: store.formatted(store.todayTotal, useArabicIndic: useArabicIndicDigits),
+                numericValue: store.todayTotal
             )
             statBadge(
                 label: label("الإجمالي", "Lifetime"),
-                value: store.formatted(store.lifetimeTotal, useArabicIndic: useArabicIndicDigits)
+                value: store.formatted(store.lifetimeTotal, useArabicIndic: useArabicIndicDigits),
+                numericValue: store.lifetimeTotal
             )
         }
     }
 
-    private func statBadge(label: String, value: String) -> some View {
+    private func statBadge(label: String, value: String, numericValue: Int) -> some View {
         VStack(spacing: 3) {
             Text(value)
                 .font(.headline.weight(.bold))
                 .atharMonospacedDigits()
                 .foregroundStyle(palette.primaryInk)
+                .contentTransition(.numericText())
+                .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: numericValue)
             Text(label)
                 .font(.caption2.weight(.medium))
                 .foregroundStyle(palette.secondaryInk)
@@ -210,16 +216,21 @@ public struct V2HapticTasbihView: View {
                             style: StrokeStyle(lineWidth: 10, lineCap: .round)
                         )
                         .rotationEffect(.degrees(-90))
+                        .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: store.cycleProgress)
 
                     VStack(spacing: 4) {
                         Text(store.formatted(store.sessionCount, useArabicIndic: useArabicIndicDigits))
                             .font(.system(size: 52, weight: .bold, design: .rounded))
                             .atharMonospacedDigits()
                             .foregroundStyle(palette.primaryInk)
+                            .contentTransition(.numericText())
+                            .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: store.sessionCount)
                         Text(label("الهدف ", "Target ") + store.formatted(store.activeTarget, useArabicIndic: useArabicIndicDigits))
                             .font(.caption.weight(.semibold))
                             .atharMonospacedDigits()
                             .foregroundStyle(palette.secondaryInk)
+                            .contentTransition(.numericText())
+                            .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: store.activeTarget)
                     }
                 }
                 .frame(width: 210, height: 210)

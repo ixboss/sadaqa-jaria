@@ -190,6 +190,8 @@ public struct V2AthkarReaderView: View {
                     .font(.caption.weight(.bold))
                     .atharMonospacedDigits()
                     .foregroundStyle(palette.goldAccent)
+                    .contentTransition(.numericText())
+                    .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: viewModel.currentIndex)
                     .frame(minWidth: 44, alignment: .trailing)
             }
             .padding(.horizontal, 12)
