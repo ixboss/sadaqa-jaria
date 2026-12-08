@@ -1,36 +1,52 @@
 // ============================================================================
 // V2QPC1FontCache.swift — Lazy 604-page QPC1 CoreText font cache.
-// - Loads page fonts via CGDataProvider -> CGFont -> CTFontCreateWithGraphicsFont
-//   with zero global font-manager registration so LRU eviction reclaims RAM.
-// - Strict LRU capacity (default 6 pages) + deterministic +/-2 prefetch window
-//   clamped to 1...604.
-// - Injectable font-URL resolver + graceful Uthmani/Arabic system fallback when
-//   QPC1 per-page .ttf assets are not bundled yet.
+// - Loads page fonts lazily from Bundle.main QPC1Fonts/ via
+//   CGDataProvider(url:) -> CGFont(provider) -> CTFontCreateWithGraphicsFont
+//   with ZERO global font-manager registration so LRU eviction reclaims RAM.
+// - Thread-safe strict LRU capacity (default 6 pages) + background
+//   (.userInitiated) +/-2 prefetch window clamped to 1...604.
+// - Automatically evicts all cached fonts on UIApplication memory warning.
 // ============================================================================
 
 import CoreGraphics
 import CoreText
 import Foundation
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
 
 /// Result of resolving a Mushaf page font for a given page number and point size.
 public struct V2QPC1ResolvedFont: @unchecked Sendable {
     public let page: Int
     public let size: CGFloat
     public let ctFont: CTFont
+    /// Backing `CGFont` when loaded from a per-page QPC1 `.ttf` file (nil for fallback).
+    public let cgFont: CGFont?
     /// `true` when backed by a page-specific QPC1 `.ttf` file loaded via CGDataProvider -> CGFont.
     /// `false` when using the graceful Uthmani / Arabic system fallback font.
     public let isQPC1GlyphFont: Bool
 
-    public init(page: Int, size: CGFloat, ctFont: CTFont, isQPC1GlyphFont: Bool) {
+    public init(page: Int, size: CGFloat, ctFont: CTFont, cgFont: CGFont? = nil, isQPC1GlyphFont: Bool) {
         self.page = page
         self.size = size
         self.ctFont = ctFont
+        self.cgFont = cgFont
         self.isQPC1GlyphFont = isQPC1GlyphFont
     }
 
     public var swiftUIFont: Font {
         Font(ctFont)
+    }
+
+    /// Creates a `CTFont` at `newSize` preserving the exact unregistered `CGFont` backing.
+    public func ctFont(atSize newSize: CGFloat) -> CTFont {
+        let clamped = max(10, newSize)
+        if abs(clamped - size) <= 0.01 { return ctFont }
+        if let cgFont {
+            return CTFontCreateWithGraphicsFont(cgFont, clamped, nil, nil)
+        }
+        return CTFontCreateCopyWithAttributes(ctFont, clamped, nil, nil)
     }
 }
 
@@ -42,6 +58,7 @@ public final class V2QPC1FontCache: @unchecked Sendable {
     public static let maxPage: Int = 604
     public static let defaultCapacity: Int = 6
     public static let defaultPrefetchRadius: Int = 2
+    public static let qpc1FontsFolderName: String = "QPC1Fonts"
 
     private struct CacheEntry {
         let cgFont: CGFont?
@@ -54,7 +71,10 @@ public final class V2QPC1FontCache: @unchecked Sendable {
     public let prefetchRadius: Int
 
     private let urlResolver: FontURLResolver
+    private let notificationCenter: NotificationCenter
     private let lock = NSLock()
+    private let prefetchQueue = DispatchQueue(label: "app.sadaqa.v2.qpc1.prefetch", qos: .userInitiated)
+    private var memoryWarningObserver: NSObjectProtocol?
 
     /// Stored page entries keyed by clamped page number (1...604).
     private var entries: [Int: CacheEntry] = [:]
@@ -67,11 +87,29 @@ public final class V2QPC1FontCache: @unchecked Sendable {
     public init(
         maxCapacity: Int = V2QPC1FontCache.defaultCapacity,
         prefetchRadius: Int = V2QPC1FontCache.defaultPrefetchRadius,
+        notificationCenter: NotificationCenter = .default,
         urlResolver: @escaping FontURLResolver = V2QPC1FontCache.defaultBundleFontURL(forPage:)
     ) {
         self.maxCapacity = max(1, maxCapacity)
         self.prefetchRadius = max(0, prefetchRadius)
+        self.notificationCenter = notificationCenter
         self.urlResolver = urlResolver
+
+        #if canImport(UIKit)
+        self.memoryWarningObserver = notificationCenter.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            self?.clear()
+        }
+        #endif
+    }
+
+    deinit {
+        if let observer = memoryWarningObserver {
+            notificationCenter.removeObserver(observer)
+        }
     }
 
     // MARK: - Deterministic Page Clamping & Prefetch Window
@@ -91,7 +129,7 @@ public final class V2QPC1FontCache: @unchecked Sendable {
 
     // MARK: - Default Bundle Font URL Resolver (Zero Network)
 
-    public static func defaultBundleFontURL(forPage page: Int) -> URL? {
+    public static func defaultBundleFontURL(forPage page: Int, bundle: Bundle = .main) -> URL? {
         let p = clampedPage(page)
         let padded = String(format: "%03d", p)
         let candidates: [(name: String, ext: String)] = [
@@ -100,13 +138,14 @@ public final class V2QPC1FontCache: @unchecked Sendable {
             ("QPC1_P\(padded)", "ttf")
         ]
         let subdirs: [String?] = [
+            qpc1FontsFolderName,
+            "Resources/\(qpc1FontsFolderName)",
             "Resources/fonts/qpc1",
             "fonts/qpc1",
             "Resources/fonts",
             "fonts",
             nil
         ]
-        let bundle = Bundle.main
         for subdir in subdirs {
             for candidate in candidates {
                 if let url = bundle.url(forResource: candidate.name, withExtension: candidate.ext, subdirectory: subdir) {
@@ -143,6 +182,7 @@ public final class V2QPC1FontCache: @unchecked Sendable {
                     page: clamped,
                     size: targetSize,
                     ctFont: existing.ctFont,
+                    cgFont: existing.cgFont,
                     isQPC1GlyphFont: existing.isQPC1
                 )
             }
@@ -156,12 +196,13 @@ public final class V2QPC1FontCache: @unchecked Sendable {
                 page: clamped,
                 size: targetSize,
                 ctFont: loaded.ctFont,
+                cgFont: loaded.cgFont,
                 isQPC1GlyphFont: loaded.isQPC1
             )
         }
     }
 
-    /// Prefetches the +/-`prefetchRadius` window around `page`, keeping `page` itself
+    /// Synchronously prefetches the +/-`prefetchRadius` window around `page`, keeping `page`
     /// as the most-recently-used entry so it is never evicted before its neighbors.
     @discardableResult
     public func prefetch(around page: Int, size: CGFloat = 24) -> [Int] {
@@ -172,6 +213,15 @@ public final class V2QPC1FontCache: @unchecked Sendable {
         }
         _ = font(forPage: center, size: size)
         return window
+    }
+
+    /// Asynchronously prefetches `page +/- prefetchRadius` on a `.userInitiated` background queue
+    /// so main-thread 120fps paging never blocks on disk I/O.
+    public func prefetchAsync(around page: Int, size: CGFloat = 24) {
+        let center = Self.clampedPage(page)
+        prefetchQueue.async { [weak self] in
+            _ = self?.prefetch(around: center, size: size)
+        }
     }
 
     /// Returns cached page numbers ordered from least-recently-used (first) to most-recently-used (last).
@@ -213,7 +263,7 @@ public final class V2QPC1FontCache: @unchecked Sendable {
     }
 
     private static func makeFallbackCTFont(size: CGFloat) -> CTFont {
-        let preferredNames = ["KFGQPCUthmanicScriptHAFS", "UthmanicHafs1Ver18", "GeezaPro"]
+        let preferredNames = ["KFGQPCHAFSUthmanicScript-Regula", "KFGQPCUthmanicScriptHAFS", "UthmanicHafs1Ver18", "GeezaPro"]
         for name in preferredNames {
             let candidate = CTFontCreateWithName(name as CFString, size, nil)
             let postScript = CTFontCopyPostScriptName(candidate) as String

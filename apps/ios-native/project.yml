@@ -39,9 +39,13 @@ targets:
       - path: Widgets/WidgetSnapshotReader.swift
       - path: Support/PrivacyInfo.xcprivacy
         buildPhase: resources
-      - path: Resources
+      - path: Resources/content.db
         buildPhase: resources
-        type: folder-reference
+      - path: Resources/fonts/UthmanicHafs1Ver18.ttf
+        buildPhase: resources
+      - path: Resources/QPC1Fonts
+        buildPhase: resources
+        type: folder
       - path: Resources/Assets.xcassets
         buildPhase: resources
       - path: Resources/Sounds/makkah_adhan.caf

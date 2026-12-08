@@ -1,137 +1,14 @@
 // ============================================================================
-// V2MushafPageCanvas.swift — Ayah-grade 15-Line Madina Mushaf Renderer:
-// 1. `.qpc15Line`: ZERO vertical scroll — width+height fitted 15 lines with
-//    safe horizontal margins (zero edge clipping across all iPhone widths) and
-//    AAT-enclosed gold (#D4B56A) ornamental rosettes.
+// V2MushafPageCanvas.swift — 15-Line QPC1 Medina Mushaf Renderer:
+// 1. `.qpc15Line`: ZERO vertical scroll — per-page QPC1 CTFont (`QPC1Fonts/`)
+//    rendered via CoreText with explicit RTL direction and uniform per-page
+//    width+height scaling (zero edge clipping across all iPhone widths).
 // 2. Ceremonial opening pages (p. 1 Al-Fatihah & p. 2 Al-Baqarah 1-5):
-//    vertically centered text block inside a subtle geometric gold-hairline
-//    (#D4B56A) frame instead of top-aligning over empty void.
-// 3. `.reflowDynamicType`: ScrollView reserved strictly for Dynamic Type reflow.
+//    vertically centered text block inside a geometric gold-hairline frame.
+// 3. `.reflowDynamicType`: ScrollView reserved strictly for Unicode Dynamic Type.
 // ============================================================================
 
 import SwiftUI
-
-// MARK: - Mushaf Light/Dark High-Contrast Ink, Rosette & Reading Theme Tokens
-
-public extension AtharTheme.Hex {
-    /// Deep charcoal ink on Light `#F7F4EC` paper (>= 15:1 WCAG AAA).
-    static let lightMushafInk = "#1E1A14"
-    /// Warm off-white Quran ink on Dark `#0C1813` / OLED canvas to reduce halation.
-    static let darkMushafInk = "#F2EFE9"
-    /// OLED Pitch black canvas for night reading.
-    static let oledCanvas = "#000000"
-    static let oledSurface = "#0E1411"
-    static let oledBorder = "#1E2A24"
-    /// Warm Sepia parchment canvas.
-    static let sepiaCanvas = "#F4ECD8"
-    static let sepiaSurface = "#EAE0C8"
-    static let sepiaBorder = "#D4C6A8"
-    static let sepiaSecondaryInk = "#5B4D3D"
-}
-
-/// Reader-specific Mushaf themes selectable live from the Bottom Reading Settings sheet.
-public enum V2MushafReadingTheme: String, CaseIterable, Identifiable, Codable, Sendable {
-    case emeraldDark = "emerald_dark"
-    case oledPitch = "oled_pitch"
-    case warmPaper = "warm_paper"
-    case sepia = "sepia"
-
-    public static let storageKey = "sadaqa.v2.mushaf.readingTheme"
-
-    public var id: String { rawValue }
-
-    public var titleAr: String {
-        switch self {
-        case .emeraldDark: return "زمردي داكن"
-        case .oledPitch: return "أسود OLED"
-        case .warmPaper: return "ورق دافئ"
-        case .sepia: return "سيبيا"
-        }
-    }
-
-    public var titleEn: String {
-        switch self {
-        case .emeraldDark: return "Emerald Dark"
-        case .oledPitch: return "OLED Pitch"
-        case .warmPaper: return "Warm Paper"
-        case .sepia: return "Sepia"
-        }
-    }
-
-    public var swatchHex: String {
-        switch self {
-        case .emeraldDark: return AtharTheme.Hex.darkCanvas
-        case .oledPitch: return AtharTheme.Hex.oledCanvas
-        case .warmPaper: return AtharTheme.Hex.lightCanvas
-        case .sepia: return AtharTheme.Hex.sepiaCanvas
-        }
-    }
-
-    public var isDark: Bool {
-        self == .emeraldDark || self == .oledPitch
-    }
-
-    public var palette: AtharTheme.Palette {
-        switch self {
-        case .emeraldDark:
-            return AtharTheme.dark
-        case .oledPitch:
-            return AtharTheme.Palette(
-                canvasHex: AtharTheme.Hex.oledCanvas,
-                surfaceHex: AtharTheme.Hex.oledSurface,
-                activePrayerHeroHex: AtharTheme.Hex.darkActivePrayerHero,
-                activePrayerInkHex: AtharTheme.Hex.darkActivePrayerInk,
-                emeraldAccentHex: AtharTheme.Hex.darkActivePrayerHero,
-                goldAccentHex: AtharTheme.Hex.darkGoldAccent,
-                primaryInkHex: AtharTheme.Hex.darkPrimaryInk,
-                secondaryInkHex: AtharTheme.Hex.darkSecondaryInk,
-                borderHex: AtharTheme.Hex.oledBorder
-            )
-        case .warmPaper:
-            return AtharTheme.light
-        case .sepia:
-            return AtharTheme.Palette(
-                canvasHex: AtharTheme.Hex.sepiaCanvas,
-                surfaceHex: AtharTheme.Hex.sepiaSurface,
-                activePrayerHeroHex: AtharTheme.Hex.lightActivePrayerHero,
-                activePrayerInkHex: AtharTheme.Hex.lightActivePrayerInk,
-                emeraldAccentHex: AtharTheme.Hex.lightEmeraldAccent,
-                goldAccentHex: AtharTheme.Hex.lightGoldAccent,
-                primaryInkHex: AtharTheme.Hex.lightMushafInk,
-                secondaryInkHex: AtharTheme.Hex.sepiaSecondaryInk,
-                borderHex: AtharTheme.Hex.sepiaBorder
-            )
-        }
-    }
-
-    public static func resolved(rawValue: String, fallbackPalette: AtharTheme.Palette) -> V2MushafReadingTheme {
-        if let explicit = V2MushafReadingTheme(rawValue: rawValue) {
-            return explicit
-        }
-        return fallbackPalette.isLightPaper ? .warmPaper : .emeraldDark
-    }
-}
-
-public extension AtharTheme.Palette {
-    var isLightPaper: Bool {
-        canvasHex.caseInsensitiveCompare(AtharTheme.Hex.lightCanvas) == .orderedSame
-            || canvasHex.caseInsensitiveCompare(AtharTheme.Hex.sepiaCanvas) == .orderedSame
-    }
-
-    /// Quran script ink: `#1E1A14` in Light/Sepia Mode, warm off-white `#F2EFE9` in Dark/OLED Mode.
-    var mushafInkHex: String {
-        isLightPaper ? AtharTheme.Hex.lightMushafInk : AtharTheme.Hex.darkMushafInk
-    }
-
-    var mushafInk: Color { AtharTheme.color(hex: mushafInkHex) }
-
-    /// Verse rosette color: Dark Antique Gold `#85651E` (>=4.8:1) on Light/Sepia, `#D4B56A` on Dark/OLED.
-    var mushafRosetteHex: String {
-        isLightPaper ? AtharTheme.Hex.lightGoldAccent : AtharTheme.Hex.darkGoldAccent
-    }
-
-    var mushafRosette: Color { AtharTheme.color(hex: mushafRosetteHex) }
-}
 
 public struct V2MushafPageCanvas: View {
     @ObservedObject private var viewModel: V2MushafViewModel

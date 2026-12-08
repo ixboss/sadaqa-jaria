@@ -145,7 +145,7 @@ public final class V2MushafViewModel: ObservableObject {
         self.activePageData = firstData
         self.pageCache[startPage] = firstData
         self.bookmarks = (try? core.listBookmarks()) ?? []
-        _ = fontCache.prefetch(around: startPage)
+        fontCache.prefetchAsync(around: startPage)
     }
 
     // MARK: - RTL Page Navigation (1...604)
@@ -185,7 +185,7 @@ public final class V2MushafViewModel: ObservableObject {
         activePageData = data
         if changed { revealedHifzAyahs.removeAll() }
 
-        _ = fontCache.prefetch(around: clamped)
+        fontCache.prefetchAsync(around: clamped)
         if var sunnah = ephemeralSunnahSession {
             // Isolated ephemeral Sunnah slot: track Sunnah page locally, NEVER overwrite primary Khatmah Wird.
             sunnah.sunnahPage = clamped

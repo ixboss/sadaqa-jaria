@@ -1,15 +1,6 @@
 // ============================================================================
 // V2MushafTypography.swift — KFGQPC Uthmani Font Registration, AAT-Enclosed
-// Gold (#D4B56A) Ayah Rosettes, and Width-Safe 15-Line / Ceremonial p1-2 Metrics.
-//
-// Why `GeezaPro` is applied strictly to `\u{06DD}<digits>` rosette clusters:
-// `UthmanicHafs1Ver18.ttf` has zero GPOS rules and zero AAT `morx` enclosing
-// tables for `U+06DD` (`uni06DD`), and its single-digit `rlig` ligatures are
-// skipped by iOS CoreText on `Bidi_Class=AN` runs — causing bare digits on iOS.
-// Applying `GeezaPro` (native Apple AAT `morx` enclosing rosette) to each
-// `\u{06DD}<arabic-indic-digits>` cluster renders every ayah number centered
-// inside a gold (#D4B56A) ornamental rosette while keeping Quranic script in
-// authentic `KFGQPCHAFSUthmanicScript-Regula`.
+// Gold (#D4B56A) Ayah Rosettes, Mushaf Reading Themes, and Width-Safe Metrics.
 // ============================================================================
 
 import CoreGraphics
@@ -17,9 +8,129 @@ import CoreText
 import Foundation
 import SwiftUI
 
-#if canImport(UIKit)
-import UIKit
-#endif
+// MARK: - Mushaf Light/Dark High-Contrast Ink, Rosette & Reading Theme Tokens
+
+public extension AtharTheme.Hex {
+    /// Deep charcoal ink on Light `#F7F4EC` paper (>= 15:1 WCAG AAA).
+    static let lightMushafInk = "#1E1A14"
+    /// Warm off-white Quran ink on Dark `#0C1813` / OLED canvas to reduce halation.
+    static let darkMushafInk = "#F2EFE9"
+    /// OLED Pitch black canvas for night reading.
+    static let oledCanvas = "#000000"
+    static let oledSurface = "#0E1411"
+    static let oledBorder = "#1E2A24"
+    /// Warm Sepia parchment canvas.
+    static let sepiaCanvas = "#F4ECD8"
+    static let sepiaSurface = "#EAE0C8"
+    static let sepiaBorder = "#D4C6A8"
+    static let sepiaSecondaryInk = "#5B4D3D"
+}
+
+/// Reader-specific Mushaf themes selectable live from the Bottom Reading Settings sheet.
+public enum V2MushafReadingTheme: String, CaseIterable, Identifiable, Codable, Sendable {
+    case emeraldDark = "emerald_dark"
+    case oledPitch = "oled_pitch"
+    case warmPaper = "warm_paper"
+    case sepia = "sepia"
+
+    public static let storageKey = "sadaqa.v2.mushaf.readingTheme"
+
+    public var id: String { rawValue }
+
+    public var titleAr: String {
+        switch self {
+        case .emeraldDark: return "زمردي داكن"
+        case .oledPitch: return "أسود OLED"
+        case .warmPaper: return "ورق دافئ"
+        case .sepia: return "سيبيا"
+        }
+    }
+
+    public var titleEn: String {
+        switch self {
+        case .emeraldDark: return "Emerald Dark"
+        case .oledPitch: return "OLED Pitch"
+        case .warmPaper: return "Warm Paper"
+        case .sepia: return "Sepia"
+        }
+    }
+
+    public var swatchHex: String {
+        switch self {
+        case .emeraldDark: return AtharTheme.Hex.darkCanvas
+        case .oledPitch: return AtharTheme.Hex.oledCanvas
+        case .warmPaper: return AtharTheme.Hex.lightCanvas
+        case .sepia: return AtharTheme.Hex.sepiaCanvas
+        }
+    }
+
+    public var isDark: Bool {
+        self == .emeraldDark || self == .oledPitch
+    }
+
+    public var palette: AtharTheme.Palette {
+        switch self {
+        case .emeraldDark:
+            return AtharTheme.dark
+        case .oledPitch:
+            return AtharTheme.Palette(
+                canvasHex: AtharTheme.Hex.oledCanvas,
+                surfaceHex: AtharTheme.Hex.oledSurface,
+                activePrayerHeroHex: AtharTheme.Hex.darkActivePrayerHero,
+                activePrayerInkHex: AtharTheme.Hex.darkActivePrayerInk,
+                emeraldAccentHex: AtharTheme.Hex.darkActivePrayerHero,
+                goldAccentHex: AtharTheme.Hex.darkGoldAccent,
+                primaryInkHex: AtharTheme.Hex.darkPrimaryInk,
+                secondaryInkHex: AtharTheme.Hex.darkSecondaryInk,
+                borderHex: AtharTheme.Hex.oledBorder
+            )
+        case .warmPaper:
+            return AtharTheme.light
+        case .sepia:
+            return AtharTheme.Palette(
+                canvasHex: AtharTheme.Hex.sepiaCanvas,
+                surfaceHex: AtharTheme.Hex.sepiaSurface,
+                activePrayerHeroHex: AtharTheme.Hex.lightActivePrayerHero,
+                activePrayerInkHex: AtharTheme.Hex.lightActivePrayerInk,
+                emeraldAccentHex: AtharTheme.Hex.lightEmeraldAccent,
+                goldAccentHex: AtharTheme.Hex.lightGoldAccent,
+                primaryInkHex: AtharTheme.Hex.lightMushafInk,
+                secondaryInkHex: AtharTheme.Hex.sepiaSecondaryInk,
+                borderHex: AtharTheme.Hex.sepiaBorder
+            )
+        }
+    }
+
+    public static func resolved(rawValue: String, fallbackPalette: AtharTheme.Palette) -> V2MushafReadingTheme {
+        if let explicit = V2MushafReadingTheme(rawValue: rawValue) {
+            return explicit
+        }
+        return fallbackPalette.isLightPaper ? .warmPaper : .emeraldDark
+    }
+}
+
+public extension AtharTheme.Palette {
+    var isLightPaper: Bool {
+        canvasHex.caseInsensitiveCompare(AtharTheme.Hex.lightCanvas) == .orderedSame
+            || canvasHex.caseInsensitiveCompare(AtharTheme.Hex.sepiaCanvas) == .orderedSame
+    }
+
+    /// Quran script ink: `#1E1A14` in Light/Sepia Mode, warm off-white `#F2EFE9` in Dark/OLED Mode.
+    var mushafInkHex: String {
+        isLightPaper ? AtharTheme.Hex.lightMushafInk : AtharTheme.Hex.darkMushafInk
+    }
+
+    var mushafInk: Color { AtharTheme.color(hex: mushafInkHex) }
+
+    /// Verse rosette color: Dark Antique Gold `#85651E` (>=4.8:1) on Light/Sepia, `#D4B56A` on Dark/OLED.
+    var mushafRosetteHex: String {
+        isLightPaper ? AtharTheme.Hex.lightGoldAccent : AtharTheme.Hex.darkGoldAccent
+    }
+
+    var mushafRosette: Color { AtharTheme.color(hex: mushafRosetteHex) }
+}
+
+// MARK: - Layout Metrics & Uthmani Unicode Typography (Reflow / Share / Basmalah)
 
 public enum V2MushafLayoutMetrics {
     public static let ceremonialPages: Set<Int> = [1, 2]
@@ -66,12 +177,12 @@ public enum V2MushafTypography {
     private static var hasAttemptedRegistration = false
     private static let endOfAyahScalar = Unicode.Scalar(0x06DD)!
 
-    /// Ensures `UthmanicHafs1Ver18.ttf` is process-registered even when bundled under folder-reference `Resources/fonts/`.
+    /// Ensures `UthmanicHafs1Ver18.ttf` is process-registered regardless of bundle subpath.
     public static func ensureUthmaniFontRegistered(bundle: Bundle = .main) {
         registrationLock.withLock {
             guard !hasAttemptedRegistration else { return }
             hasAttemptedRegistration = true
-            let subdirs: [String?] = ["Resources/fonts", "fonts", "Resources", nil]
+            let subdirs: [String?] = [nil, "Resources/fonts", "fonts", "Resources"]
             for subdir in subdirs {
                 if let url = bundle.url(forResource: "UthmanicHafs1Ver18", withExtension: "ttf", subdirectory: subdir) {
                     CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
@@ -90,13 +201,10 @@ public enum V2MushafTypography {
         .custom(rosettePostScriptName, size: max(12, size * 0.96))
     }
 
-    /// Authentic Quranic ornamental end-of-ayah rosette (`\u{06DD}`) + Arabic-Indic digits (zero space).
     public static func ornamentalAyahMarker(number: UInt32) -> String {
         "\u{06DD}\(DigitFormatter.toArabicIndic("\(number)"))"
     }
 
-    /// Normalizes `﴿N﴾`, `\u{06DD} N`, and bare Arabic-Indic ayah numbers (` ١`, ` ١٦`) from `mushaf_lines`
-    /// into canonical `\u{06DD}<arabic-indic-digits>` rosette clusters (never bare floating digits).
     public static func formatOrnamentalLine(_ text: String, fallbackAyahNumber: UInt32? = nil) -> String {
         guard !text.isEmpty else { return text }
         var out = text
@@ -113,8 +221,6 @@ public enum V2MushafTypography {
         return out
     }
 
-    /// Builds ONE `AttributedString` with `UthmanicHafs1Ver18` for Quranic text and AAT-enclosed
-    /// `GeezaPro` gold (`#D4B56A`) ornamental rosettes for every `\u{06DD}<arabic-indic-digits>` cluster.
     public static func attributedAyahText(
         _ rawText: String,
         fallbackAyahNumber: UInt32? = nil,
@@ -150,7 +256,6 @@ public enum V2MushafTypography {
         return attributed
     }
 
-    /// Clean Arabic VoiceOver label (`الآية <n>`) avoiding raw `\u{06DD}` announcements.
     public static func ayahAccessibilityLabel(ayahNumbers: [UInt32], fallback: UInt32? = nil) -> String {
         let nums = ayahNumbers.isEmpty ? (fallback.map { [$0] } ?? []) : ayahNumbers
         guard let first = nums.first else { return "" }
@@ -171,7 +276,6 @@ public enum V2MushafTypography {
         scalar == " " || scalar == "\u{00A0}" || scalar == "\u{2009}" || scalar == "\u{202F}"
     }
 
-    /// Operates on `unicodeScalars` because `U+06DD` has `Grapheme_Cluster_Break = Prepend`.
     private static func compactOrnamentalMarkers(_ text: String) -> String {
         let scalars = text.unicodeScalars
         guard scalars.contains(endOfAyahScalar) else { return text }
@@ -206,7 +310,6 @@ public enum V2MushafTypography {
         return String(outScalars)
     }
 
-    /// Wraps bare Arabic-Indic ayah-end digit runs (e.g. `مُهْتَدِينَ ١٦` in `content.db`) in `\u{06DD}<digits>`.
     private static func wrapBareArabicIndicAyahDigits(_ text: String) -> String {
         let scalars = text.unicodeScalars
         var out = String.UnicodeScalarView()
@@ -244,409 +347,3 @@ public enum V2MushafTypography {
         return String(out)
     }
 }
-
-// MARK: - CoreText Uniform-Page 15-Line Mushaf Typesetter (NSCache + Zero Kashida)
-
-public struct MushafTypesetLine: @unchecked Sendable {
-    public let lineNumber: Int
-    public let ctLine: CTLine
-    public let naturalWidth: CGFloat
-    public let renderedWidth: CGFloat
-    public let fillRatio: CGFloat
-    public let isJustified: Bool
-    public let isCentered: Bool
-    public let fontSize: CGFloat
-    public let plainText: String
-
-    public init(
-        lineNumber: Int,
-        ctLine: CTLine,
-        naturalWidth: CGFloat,
-        renderedWidth: CGFloat,
-        fillRatio: CGFloat,
-        isJustified: Bool,
-        isCentered: Bool,
-        fontSize: CGFloat,
-        plainText: String
-    ) {
-        self.lineNumber = lineNumber
-        self.ctLine = ctLine
-        self.naturalWidth = naturalWidth
-        self.renderedWidth = renderedWidth
-        self.fillRatio = fillRatio
-        self.isJustified = isJustified
-        self.isCentered = isCentered
-        self.fontSize = fontSize
-        self.plainText = plainText
-    }
-}
-
-public final class MushafTypesetPage: NSObject, @unchecked Sendable {
-    public let pageNumber: Int
-    public let uniformFontSize: CGFloat
-    public let targetWidth: CGFloat
-    public let slotHeight: CGFloat
-    public let isCeremonial: Bool
-    public let lines: [Int: MushafTypesetLine]
-
-    public init(
-        pageNumber: Int,
-        uniformFontSize: CGFloat,
-        targetWidth: CGFloat,
-        slotHeight: CGFloat,
-        isCeremonial: Bool,
-        lines: [Int: MushafTypesetLine]
-    ) {
-        self.pageNumber = pageNumber
-        self.uniformFontSize = uniformFontSize
-        self.targetWidth = targetWidth
-        self.slotHeight = slotHeight
-        self.isCeremonial = isCeremonial
-        self.lines = lines
-    }
-}
-
-/// CoreText uniform-page 15-line Mushaf typesetter.
-/// Probes all body lines on a page and computes ONE uniform CTFont size per page
-/// (snapped to 0.5pt, clamped by both widest-line width and vertical `slotHeight * 0.62`
-/// so harakat never clip). Justifies full body lines via `CTLineCreateJustifiedLine`
-/// with space-only `kCTKernAttributeName` fallback and strictly ZERO U+0640 kashida.
-public final class MushafTypesetter: @unchecked Sendable {
-    public static let shared = MushafTypesetter()
-    public static let verticalHeightFactor: CGFloat = 0.62
-    public static let shortLineFillThreshold: CGFloat = 0.72
-    public static let minFontSize: CGFloat = 11.0
-    public static let maxFontSize: CGFloat = 30.0
-    public static let halfPointStep: CGFloat = 0.5
-
-    private let cache: NSCache<NSString, MushafTypesetPage>
-    private static let endOfAyahScalar = Unicode.Scalar(0x06DD)!
-
-    public init(cacheLimit: Int = 48) {
-        let c = NSCache<NSString, MushafTypesetPage>()
-        c.countLimit = max(4, cacheLimit)
-        self.cache = c
-    }
-
-    public func clearCache() {
-        cache.removeAllObjects()
-    }
-
-    /// Snaps down to the nearest 0.5pt increment so uniform sizing never overflows width or vertical bounds.
-    public static func snapHalfPoint(_ value: CGFloat) -> CGFloat {
-        (value * 2.0).rounded(.down) / 2.0
-    }
-
-    public func typesetPage(
-        _ pageData: V2MushafPageData,
-        targetWidth: CGFloat,
-        slotHeight: CGFloat,
-        inkHex: String,
-        rosetteHex: String,
-        resolvedQPCFont: V2QPC1ResolvedFont? = nil
-    ) -> MushafTypesetPage {
-        let safeWidth = max(targetWidth, 120.0)
-        let safeSlot = max(slotHeight, 20.0)
-        let isCeremonial = V2MushafLayoutMetrics.isCeremonialPage(pageData.pageNumber)
-        let useQPCGlyphs = (resolvedQPCFont?.isQPC1GlyphFont == true)
-            && pageData.lines.contains(where: { $0.kind == .ayahLine && !$0.codeV1Glyphs.isEmpty })
-
-        let cacheKey = "\(pageData.pageNumber)-\(Int(safeWidth.rounded()))x\(Int(safeSlot.rounded()))-\(isCeremonial ? 1 : 0)-\(inkHex)-\(rosetteHex)-\(useQPCGlyphs ? 1 : 0)" as NSString
-        if let cached = cache.object(forKey: cacheKey) {
-            return cached
-        }
-
-        V2MushafTypography.ensureUthmaniFontRegistered()
-
-        let maxVerticalSize = min(
-            max(Self.snapHalfPoint(safeSlot * Self.verticalHeightFactor), Self.minFontSize),
-            Self.maxFontSize
-        )
-        let bodyLines = pageData.lines.filter { $0.kind == .ayahLine }
-        let preparedTexts: [(line: V2MushafLine, text: String)] = bodyLines.map { line in
-            let raw = (useQPCGlyphs && !line.codeV1Glyphs.isEmpty)
-                ? line.codeV1Glyphs
-                : V2MushafTypography.formatOrnamentalLine(line.textQPCHafs)
-            return (line, raw)
-        }
-
-        let inkCG = Self.cgColor(hex: inkHex)
-        let rosetteCG = Self.cgColor(hex: rosetteHex)
-
-        // Pass 1: Probe all body lines at maxVerticalSize to find widest line width.
-        var maxNaturalAtProbe: CGFloat = 0
-        for entry in preparedTexts {
-            let attr = Self.makeAttributedString(
-                text: entry.text,
-                fontSize: maxVerticalSize,
-                inkColor: inkCG,
-                rosetteColor: rosetteCG,
-                qpcFont: useQPCGlyphs ? resolvedQPCFont?.ctFont : nil
-            )
-            let ct = CTLineCreateWithAttributedString(attr)
-            let w = CGFloat(CTLineGetTypographicBounds(ct, nil, nil, nil))
-            if w > maxNaturalAtProbe { maxNaturalAtProbe = w }
-        }
-
-        // Compute ONE uniform font size for the entire page, snapped to 0.5pt.
-        var uniformSize = maxVerticalSize
-        if maxNaturalAtProbe > safeWidth && maxNaturalAtProbe > 0 {
-            let scaled = Self.snapHalfPoint(maxVerticalSize * (safeWidth / maxNaturalAtProbe))
-            uniformSize = min(max(scaled, Self.minFontSize), maxVerticalSize)
-        }
-
-        // Verify zero width overflow across ALL body lines at uniformSize (handles non-linear hinting/shaping).
-        var guardIterations = 0
-        while uniformSize > Self.minFontSize && guardIterations < 20 {
-            guardIterations += 1
-            var overflows = false
-            for entry in preparedTexts {
-                let attr = Self.makeAttributedString(
-                    text: entry.text,
-                    fontSize: uniformSize,
-                    inkColor: inkCG,
-                    rosetteColor: rosetteCG,
-                    qpcFont: useQPCGlyphs ? resolvedQPCFont?.ctFont : nil
-                )
-                let ct = CTLineCreateWithAttributedString(attr)
-                let w = CGFloat(CTLineGetTypographicBounds(ct, nil, nil, nil))
-                if w > safeWidth + 0.5 {
-                    overflows = true
-                    break
-                }
-            }
-            if !overflows { break }
-            uniformSize = max(Self.minFontSize, Self.snapHalfPoint(uniformSize - Self.halfPointStep))
-        }
-
-        // Pass 2: Typeset every body line at the uniform page font size.
-        var typesetLines: [Int: MushafTypesetLine] = [:]
-        typesetLines.reserveCapacity(preparedTexts.count)
-
-        for entry in preparedTexts {
-            let attr = Self.makeAttributedString(
-                text: entry.text,
-                fontSize: uniformSize,
-                inkColor: inkCG,
-                rosetteColor: rosetteCG,
-                qpcFont: useQPCGlyphs ? resolvedQPCFont?.ctFont : nil
-            )
-            let baseLine = CTLineCreateWithAttributedString(attr)
-            let naturalWidth = CGFloat(CTLineGetTypographicBounds(baseLine, nil, nil, nil))
-            let fillRatio = safeWidth > 0 ? (naturalWidth / safeWidth) : 1.0
-            let shouldCenter = isCeremonial || fillRatio < Self.shortLineFillThreshold
-
-            var finalLine: CTLine = baseLine
-            var renderedWidth: CGFloat = naturalWidth
-            var isJustified = false
-
-            if !shouldCenter && naturalWidth < safeWidth - 0.5 {
-                if let justified = CTLineCreateJustifiedLine(baseLine, 1.0, Double(safeWidth)) {
-                    let jWidth = CGFloat(CTLineGetTypographicBounds(justified, nil, nil, nil))
-                    if jWidth <= safeWidth + 0.5 && jWidth >= naturalWidth {
-                        finalLine = justified
-                        renderedWidth = jWidth
-                        isJustified = true
-                    }
-                }
-                // Space-only kCTKernAttributeName fallback if CoreText justification left a noticeable gap (ZERO U+0640 kashida).
-                if !isJustified || renderedWidth < safeWidth - 1.5 {
-                    if let kerned = Self.spaceKernJustifiedLine(
-                        baseAttr: attr,
-                        plainText: entry.text,
-                        naturalWidth: naturalWidth,
-                        targetWidth: safeWidth
-                    ) {
-                        let kWidth = CGFloat(CTLineGetTypographicBounds(kerned, nil, nil, nil))
-                        if kWidth <= safeWidth + 0.5 && kWidth > renderedWidth {
-                            finalLine = kerned
-                            renderedWidth = kWidth
-                            isJustified = true
-                        }
-                    }
-                }
-            }
-
-            typesetLines[entry.line.lineNumber] = MushafTypesetLine(
-                lineNumber: entry.line.lineNumber,
-                ctLine: finalLine,
-                naturalWidth: naturalWidth,
-                renderedWidth: renderedWidth,
-                fillRatio: fillRatio,
-                isJustified: isJustified,
-                isCentered: !isJustified,
-                fontSize: uniformSize,
-                plainText: entry.text
-            )
-        }
-
-        let result = MushafTypesetPage(
-            pageNumber: pageData.pageNumber,
-            uniformFontSize: uniformSize,
-            targetWidth: safeWidth,
-            slotHeight: safeSlot,
-            isCeremonial: isCeremonial,
-            lines: typesetLines
-        )
-        cache.setObject(result, forKey: cacheKey)
-        return result
-    }
-
-    private static func makeAttributedString(
-        text: String,
-        fontSize: CGFloat,
-        inkColor: CGColor,
-        rosetteColor: CGColor,
-        qpcFont: CTFont?
-    ) -> NSMutableAttributedString {
-        let baseCTFont: CTFont
-        if let qpcFont {
-            baseCTFont = CTFontCreateCopyWithAttributes(qpcFont, fontSize, nil, nil)
-        } else {
-            baseCTFont = CTFontCreateWithName(V2MushafTypography.uthmaniPostScriptName as CFString, fontSize, nil)
-        }
-
-        var writingDirection = CTWritingDirection.rightToLeft
-        let paragraphStyle: CTParagraphStyle = withUnsafePointer(to: &writingDirection) { dirPtr in
-            var setting = CTParagraphStyleSetting(
-                spec: .baseWritingDirection,
-                valueSize: MemoryLayout<CTWritingDirection>.size,
-                value: dirPtr
-            )
-            return CTParagraphStyleCreate(&setting, 1)
-        }
-
-        let baseAttrs: [NSAttributedString.Key: Any] = [
-            NSAttributedString.Key(rawValue: kCTFontAttributeName as String): baseCTFont,
-            NSAttributedString.Key(rawValue: kCTForegroundColorAttributeName as String): inkColor,
-            NSAttributedString.Key(rawValue: kCTParagraphStyleAttributeName as String): paragraphStyle
-        ]
-        let mutable = NSMutableAttributedString(string: text, attributes: baseAttrs)
-
-        // Apply AAT GeezaPro gold rosettes strictly to \u{06DD}<arabic-indic-digits> clusters when not using QPC1 glyphs.
-        if qpcFont == nil {
-            let rosetteCTFont = CTFontCreateWithName(
-                V2MushafTypography.rosettePostScriptName as CFString,
-                max(11.0, fontSize * 0.96),
-                nil
-            )
-            let nsString = text as NSString
-            let scalars = text.unicodeScalars
-            var cursor = scalars.startIndex
-            while cursor < scalars.endIndex {
-                if scalars[cursor] == endOfAyahScalar {
-                    let start = cursor
-                    var end = scalars.index(after: cursor)
-                    while end < scalars.endIndex, V2MushafTypography.isArabicIndicDigit(scalars[end]) {
-                        end = scalars.index(after: end)
-                    }
-                    let nsRange = NSRange(start..<end, in: text)
-                    if nsRange.location != NSNotFound && NSMaxRange(nsRange) <= nsString.length {
-                        mutable.addAttributes([
-                            NSAttributedString.Key(rawValue: kCTFontAttributeName as String): rosetteCTFont,
-                            NSAttributedString.Key(rawValue: kCTForegroundColorAttributeName as String): rosetteColor
-                        ], range: nsRange)
-                    }
-                    cursor = end
-                } else {
-                    cursor = scalars.index(after: cursor)
-                }
-            }
-        }
-        return mutable
-    }
-
-    /// Distributes remaining horizontal slack strictly across inter-word ASCII space characters via `kCTKernAttributeName`.
-    /// Strictly ZERO U+0640 synthetic kashida characters are ever inserted.
-    private static func spaceKernJustifiedLine(
-        baseAttr: NSMutableAttributedString,
-        plainText: String,
-        naturalWidth: CGFloat,
-        targetWidth: CGFloat
-    ) -> CTLine? {
-        let delta = targetWidth - naturalWidth
-        guard delta > 0.5 else { return nil }
-        let nsText = plainText as NSString
-        var spaceLocations: [Int] = []
-        let length = nsText.length
-        for idx in 1..<max(1, length - 1) {
-            if nsText.character(at: idx) == 0x0020 {
-                spaceLocations.append(idx)
-            }
-        }
-        guard !spaceLocations.isEmpty else { return nil }
-        let extraPerSpace = delta / CGFloat(spaceLocations.count)
-        let copy = NSMutableAttributedString(attributedString: baseAttr)
-        let kernKey = NSAttributedString.Key(rawValue: kCTKernAttributeName as String)
-        let kernValue = NSNumber(value: Double(extraPerSpace))
-        for loc in spaceLocations {
-            copy.addAttribute(kernKey, value: kernValue, range: NSRange(location: loc, length: 1))
-        }
-        return CTLineCreateWithAttributedString(copy)
-    }
-
-    private static func cgColor(hex: String) -> CGColor {
-        guard let rgb = AtharTheme.rgbComponents(hex: hex) else {
-            return CGColor(srgbRed: 0.95, green: 0.94, blue: 0.91, alpha: 1.0)
-        }
-        return CGColor(srgbRed: rgb.r, green: rgb.g, blue: rgb.b, alpha: 1.0)
-    }
-}
-
-// MARK: - CoreText Line Canvas View (Zero .minimumScaleFactor, 120fps)
-
-#if canImport(UIKit)
-public final class MushafCTLineUIView: UIView {
-    public var typesetLine: MushafTypesetLine? {
-        didSet { setNeedsDisplay() }
-    }
-
-    public override init(frame: CGRect) {
-        super.init(frame: frame)
-        backgroundColor = .clear
-        isOpaque = false
-        contentMode = .redraw
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    public override func draw(_ rect: CGRect) {
-        guard let line = typesetLine, let ctx = UIGraphicsGetCurrentContext() else { return }
-        ctx.saveGState()
-        ctx.textMatrix = .identity
-        ctx.translateBy(x: 0, y: rect.height)
-        ctx.scaleBy(x: 1.0, y: -1.0)
-
-        var ascent: CGFloat = 0
-        var descent: CGFloat = 0
-        var leading: CGFloat = 0
-        let width = CGFloat(CTLineGetTypographicBounds(line.ctLine, &ascent, &descent, &leading))
-        let xOffset = max(0, (rect.width - width) * 0.5)
-        let baselineY = (rect.height - (ascent - descent)) * 0.5
-        ctx.textPosition = CGPoint(x: xOffset, y: baselineY)
-        CTLineDraw(line.ctLine, ctx)
-        ctx.restoreGState()
-    }
-}
-
-public struct MushafCTLineView: UIViewRepresentable {
-    public let typesetLine: MushafTypesetLine
-
-    public init(typesetLine: MushafTypesetLine) {
-        self.typesetLine = typesetLine
-    }
-
-    public func makeUIView(context: Context) -> MushafCTLineUIView {
-        let view = MushafCTLineUIView(frame: .zero)
-        view.typesetLine = typesetLine
-        return view
-    }
-
-    public func updateUIView(_ uiView: MushafCTLineUIView, context: Context) {
-        uiView.typesetLine = typesetLine
-    }
-}
-#endif
