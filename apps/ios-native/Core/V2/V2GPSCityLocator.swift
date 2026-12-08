@@ -53,8 +53,9 @@ extension V2OfflineCity {
 
 @MainActor
 public final class V2GPSCityLocator: NSObject, ObservableObject, CLLocationManagerDelegate {
-    public static let freshFixMaxAgeSeconds: TimeInterval = 15 * 60
-    public static let fixTimeoutSeconds: TimeInterval = 5
+    // `nonisolated` computed: referenced from nonisolated default arguments / `isFresh`.
+    nonisolated public static var freshFixMaxAgeSeconds: TimeInterval { 15 * 60 }
+    nonisolated public static var fixTimeoutSeconds: TimeInterval { 5 }
 
     @Published public private(set) var isLocating = false
     @Published public var statusNote: String?

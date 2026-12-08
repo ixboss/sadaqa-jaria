@@ -154,7 +154,7 @@ final class V2Wave25QPC1MushafTests: XCTestCase {
         XCTAssertEqual(cache.evictionCount, 6)
 
         #if canImport(UIKit)
-        nc.post(name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
+        nc.post(name: V2QPC1FontCache.memoryWarningNotificationName, object: nil)
         XCTAssertEqual(cache.cachedCount, 0, "QPC1FontCache must clear on memory warning")
         XCTAssertTrue(cache.cachedPagesLRUOrder.isEmpty)
         #endif

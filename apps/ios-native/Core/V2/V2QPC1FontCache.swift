@@ -59,6 +59,9 @@ public final class V2QPC1FontCache: @unchecked Sendable {
     public static let defaultCapacity: Int = 6
     public static let defaultPrefetchRadius: Int = 2
     public static let qpc1FontsFolderName: String = "QPC1Fonts"
+    /// Raw name of `UIApplication.didReceiveMemoryWarningNotification`; avoids touching the
+    /// `@MainActor` UIApplication static from this nonisolated cache (and from sync XCTest methods).
+    public static let memoryWarningNotificationName = Notification.Name("UIApplicationDidReceiveMemoryWarningNotification")
 
     private struct CacheEntry {
         let cgFont: CGFont?
@@ -97,7 +100,7 @@ public final class V2QPC1FontCache: @unchecked Sendable {
 
         #if canImport(UIKit)
         self.memoryWarningObserver = notificationCenter.addObserver(
-            forName: UIApplication.didReceiveMemoryWarningNotification,
+            forName: V2QPC1FontCache.memoryWarningNotificationName,
             object: nil,
             queue: nil
         ) { [weak self] _ in
@@ -129,7 +132,13 @@ public final class V2QPC1FontCache: @unchecked Sendable {
 
     // MARK: - Default Bundle Font URL Resolver (Zero Network)
 
-    public static func defaultBundleFontURL(forPage page: Int, bundle: Bundle = .main) -> URL? {
+    /// Single-label resolver; matches `FontURLResolver` (`(Int) -> URL?`) for use as a function reference.
+    /// (A defaulted `bundle:` parameter would change the unapplied name to `defaultBundleFontURL(forPage:bundle:)`.)
+    public static func defaultBundleFontURL(forPage page: Int) -> URL? {
+        defaultBundleFontURL(forPage: page, bundle: .main)
+    }
+
+    public static func defaultBundleFontURL(forPage page: Int, bundle: Bundle) -> URL? {
         let p = clampedPage(page)
         let padded = String(format: "%03d", p)
         let candidates: [(name: String, ext: String)] = [
