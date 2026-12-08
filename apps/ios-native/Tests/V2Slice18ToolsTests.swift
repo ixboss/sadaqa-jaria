@@ -204,7 +204,8 @@ final class V2Slice18ToolsTests: XCTestCase {
         let validZip = V2SadaqaBackupService.packageBackupAsZip(validJSON, entryName: "backup.json")
         let decodedZip = try V2SadaqaBackupService.validate(validZip)
         XCTAssertEqual(decodedZip.schemaVersion, 1)
-        XCTAssertEqual(decodedZip.payload.bookmarks.first?.uuid, "bm-hardening-1")
+        XCTAssertTrue(decodedZip.payload.bookmarks.contains(where: { $0.uuid == "bm-hardening-1" && $0.page == 18 }))
+        XCTAssertTrue(decodedZip.payload.salahLog.contains(where: { $0.uuid == "salah-hardening-1" }))
 
         // 2. Reject path traversal (../) in ZIP archive entry
         let traversalZip = V2SadaqaBackupService.packageBackupAsZip(validJSON, entryName: "../evil.json")
@@ -273,7 +274,7 @@ final class V2Slice18ToolsTests: XCTestCase {
             XCTAssertEqual(err as? V2SadaqaBackupError, .checksumMismatch)
         }
 
-        // 8. Transactional rollback also restores salahLog on failure
+        // 8. Transactional rollback also restores bookmarks & salahLog on failure
         let rollbackCore = MockCoreAPI()
         enum SyntheticRollbackErr: Error { case forced }
         XCTAssertThrowsError(
@@ -283,6 +284,9 @@ final class V2Slice18ToolsTests: XCTestCase {
         )
         let activeSalahAfterRollback = try rollbackCore.getSalahLog(forDay: "2026-03-15").filter { !$0.deleted }
         XCTAssertTrue(activeSalahAfterRollback.isEmpty)
+        let activeBookmarksAfterRollback = try rollbackCore.listBookmarks()
+        XCTAssertFalse(activeBookmarksAfterRollback.contains(where: { $0.uuid == "bm-hardening-1" }))
+        XCTAssertTrue(activeBookmarksAfterRollback.contains(where: { $0.uuid == "mock-bm-01" }))
     }
 
     func testDiagnosticSnapshotContainsZeroPIIOrCoordinates() throws {
