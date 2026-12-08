@@ -13,6 +13,7 @@
 import CoreGraphics
 import CoreText
 import Foundation
+import SQLite3
 import XCTest
 #if canImport(UIKit)
 import UIKit
@@ -220,6 +221,146 @@ final class V2Wave25QPC1MushafTests: XCTestCase {
         nc.post(name: V2QPC1FontCache.memoryWarningNotificationName, object: nil)
         XCTAssertEqual(snapshotCache.cachedCount, 0, "Snapshot cache must clear on memory warning")
         XCTAssertTrue(snapshotCache.cachedPagesLRUOrder.isEmpty)
+        #endif
+    }
+
+    private func resolveContentDBURL() -> URL? {
+        if let bundleURL = Bundle.main.url(forResource: "content", withExtension: "db"),
+           FileManager.default.fileExists(atPath: bundleURL.path) {
+            return bundleURL
+        }
+        let testsFile = URL(fileURLWithPath: #filePath)
+        let iosRoot = testsFile.deletingLastPathComponent().deletingLastPathComponent()
+        let sourceDB = iosRoot.appendingPathComponent("Resources/content.db")
+        return FileManager.default.fileExists(atPath: sourceDB.path) ? sourceDB : nil
+    }
+
+    private func loadCanonicalPageFromSQLite(db: OpaquePointer, page: Int) -> V2MushafPageData {
+        let sql = """
+            SELECT l.line_number, l.kind, l.ayah_number,
+                   COALESCE(NULLIF(l.glyphs_qpc, ''),
+                       (SELECT GROUP_CONCAT(glyphs_qpc, ' ') FROM (
+                           SELECT w.glyphs_qpc FROM mushaf_words w
+                           WHERE w.page_number = l.page_number AND w.line_number = l.line_number
+                           ORDER BY w.line_position ASC)), ''),
+                   COALESCE(NULLIF(l.text_ar, ''), ''),
+                   COALESCE(s.name_ar, l.text_ar, '')
+            FROM mushaf_lines l
+            LEFT JOIN surahs s ON s.number = l.surah
+            WHERE l.page_number = ?1
+            ORDER BY l.line_number ASC;
+            """
+        var stmt: OpaquePointer?
+        var lines: [V2MushafLine] = []
+        if sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt {
+            defer { sqlite3_finalize(stmt) }
+            sqlite3_bind_int(stmt, 1, Int32(page))
+            while sqlite3_step(stmt) == SQLITE_ROW {
+                let lineNum = Int(sqlite3_column_int(stmt, 0))
+                let kindRaw = sqlite3_column_text(stmt, 1).map { String(cString: $0) } ?? "text"
+                let kind = V2MushafLineKind(rawValue: kindRaw) ?? .ayahLine
+                let ayahIds: [UInt32] = sqlite3_column_type(stmt, 2) == SQLITE_NULL ? [] : [UInt32(sqlite3_column_int(stmt, 2))]
+                let codeV1 = sqlite3_column_text(stmt, 3).map { String(cString: $0) } ?? ""
+                let textAr = sqlite3_column_text(stmt, 4).map { String(cString: $0) } ?? ""
+                let surahAr = sqlite3_column_text(stmt, 5).map { String(cString: $0) } ?? ""
+                lines.append(V2MushafLine(
+                    lineNumber: lineNum, kind: kind, ayahNumbers: ayahIds,
+                    codeV1Glyphs: codeV1, textQPCHafs: textAr,
+                    surahTitleAr: kind == .surahHeader ? surahAr : nil
+                ))
+            }
+        }
+        return V2MushafPageData(
+            pageNumber: page, juz: 1, hizb: 1, surahNumber: 1,
+            surahNameAr: "", surahNameEn: "", lines: lines, ayahs: []
+        )
+    }
+
+    // MARK: - 6. Page 76 & All 604-Page Line 14/15 Surah Banner Zero-Clipping Regression
+
+    func testPage76AndAllLine14And15SurahBannerPagesHaveZeroClippingAndClearance() throws {
+        let fontsDir = try XCTUnwrap(resolveQPC1FontsDirectory())
+        let dbURL = try XCTUnwrap(resolveContentDBURL(), "content.db missing from bundle and Resources/content.db")
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open_v2(dbURL.path, &db, SQLITE_OPEN_READONLY, nil), SQLITE_OK)
+        let openDB = try XCTUnwrap(db)
+        defer { sqlite3_close(openDB) }
+
+        // Discover every 604-page entry with a Surah header banner on Line 14 or Line 15.
+        var bannerEntries: [(page: Int, bannerLine: Int)] = []
+        var stmt: OpaquePointer?
+        let query = "SELECT page_number, line_number FROM mushaf_lines WHERE kind = 'surah_name' AND line_number IN (14, 15) ORDER BY page_number, line_number;"
+        XCTAssertEqual(sqlite3_prepare_v2(openDB, query, -1, &stmt, nil), SQLITE_OK)
+        if let stmt {
+            defer { sqlite3_finalize(stmt) }
+            while sqlite3_step(stmt) == SQLITE_ROW {
+                bannerEntries.append((Int(sqlite3_column_int(stmt, 0)), Int(sqlite3_column_int(stmt, 1))))
+            }
+        }
+        XCTAssertTrue(bannerEntries.contains(where: { $0.page == 76 && $0.bannerLine == 15 }), "Expected canonical Page 76 Line 15 Surah An-Nisa banner")
+        XCTAssertGreaterThanOrEqual(bannerEntries.count, 21, "Expected all 21 canonical Line-15 Surah banner pages")
+
+        let fontCache = makeBundleBackedCache(fontsDir: fontsDir)
+        let typesetter = MushafTypesetter(cacheLimit: 32)
+        let deviceSizes: [CGSize] = [
+            CGSize(width: 320, height: 480),
+            CGSize(width: 375, height: 600),
+            CGSize(width: 393, height: 710),
+            CGSize(width: 402, height: 740),
+            CGSize(width: 440, height: 810)
+        ]
+
+        for entry in bannerEntries {
+            let pageData = loadCanonicalPageFromSQLite(db: openDB, page: entry.page)
+            let prevLineNumber = entry.bannerLine - 1
+            XCTAssertTrue(
+                pageData.lines.contains(where: { $0.lineNumber == prevLineNumber && $0.kind == .ayahLine }),
+                "Expected Quran ayah line \(prevLineNumber) preceding Surah banner on page \(entry.page)"
+            )
+            let resolvedQPC = fontCache.font(forPage: entry.page, size: 24)
+            XCTAssertTrue(resolvedQPC.isQPC1GlyphFont, "Expected real QPC1 font for page \(entry.page)")
+
+            for size in deviceSizes {
+                let hMargin = V2MushafLayoutMetrics.horizontalSafeMargin(forWidth: size.width)
+                let targetWidth = max(160, size.width - (hMargin * 2))
+                let slotHeight = V2MushafPageCanvas.standardSlotHeight(forContainerHeight: size.height)
+                let bannerFrame = V2MushafPageCanvas.surahBannerVerticalFrame(lineNumber: entry.bannerLine, slotHeight: slotHeight)
+                let bannerH = bannerFrame.maxY - bannerFrame.minY
+                XCTAssertLessThanOrEqual(bannerH, slotHeight * V2MushafPageCanvas.surahBannerHeightRatio + 0.001)
+                XCTAssertLessThanOrEqual(bannerFrame.maxY, CGFloat(entry.bannerLine) * slotHeight + 0.001)
+                if entry.bannerLine == 15 {
+                    let topInset = bannerFrame.minY - CGFloat(entry.bannerLine - 1) * slotHeight
+                    let bottomInset = CGFloat(entry.bannerLine) * slotHeight - bannerFrame.maxY
+                    XCTAssertGreaterThan(topInset, bottomInset, "Line 15 banner should be slightly lower-centered on page \(entry.page)")
+                }
+
+                // Verify BOTH real QPC1 glyphs and Unicode fallback path.
+                for qpcFont: V2QPC1ResolvedFont? in [resolvedQPC, nil] {
+                    let typeset = typesetter.typesetPage(
+                        pageData, targetWidth: targetWidth, slotHeight: slotHeight,
+                        inkHex: AtharTheme.dark.mushafInkHex, rosetteHex: AtharTheme.dark.mushafRosetteHex,
+                        resolvedQPCFont: qpcFont
+                    )
+                    let prevLine = try XCTUnwrap(typeset.lines[prevLineNumber], "Missing typeset line \(prevLineNumber) on page \(entry.page)")
+                    let prevBounds = MushafTypesetter.verticalBoundsInSlot(slotHeight: slotHeight, ascent: prevLine.ascent, descent: prevLine.descent)
+                    XCTAssertLessThanOrEqual(prevLine.ascent + prevLine.descent, slotHeight + 0.05, "Page \(entry.page) L\(prevLineNumber) typographic height overflows slot")
+                    XCTAssertGreaterThanOrEqual(prevBounds.minYInSlot, -0.05, "Page \(entry.page) L\(prevLineNumber) ascenders clip top of slot")
+                    XCTAssertLessThanOrEqual(prevBounds.maxYInSlot, slotHeight + 0.05, "Page \(entry.page) L\(prevLineNumber) descenders clip bottom of slot")
+
+                    let prevLineMaxY = CGFloat(prevLineNumber - 1) * slotHeight + prevBounds.maxYInSlot
+                    let clearance = bannerFrame.minY - prevLineMaxY
+                    XCTAssertLessThan(prevLineMaxY, bannerFrame.minY, "Page \(entry.page) L\(prevLineNumber) overlaps Line \(entry.bannerLine) Surah banner")
+                    XCTAssertGreaterThanOrEqual(clearance, V2MushafPageCanvas.surahBannerMinimumClearancePt - 0.01, "Page \(entry.page) L\(prevLineNumber)->L\(entry.bannerLine) clearance \(clearance)pt < 4pt")
+                }
+            }
+        }
+
+        #if canImport(UIKit)
+        let page76 = loadCanonicalPageFromSQLite(db: openDB, page: 76)
+        let spec = V2MushafSnapshotSpec(size: CGSize(width: 393, height: 710), scale: 2.0, palette: AtharTheme.dark, useArabicIndicDigits: true)
+        let img = try XCTUnwrap(V2MushafPageSnapshotCache.renderImage(pageData: page76, spec: spec, fontCache: fontCache))
+        XCTAssertEqual(img.size.width, 393, accuracy: 1.0)
+        XCTAssertEqual(img.size.height, 710, accuracy: 1.0)
         #endif
     }
 }

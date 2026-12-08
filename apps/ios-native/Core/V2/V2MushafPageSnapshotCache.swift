@@ -148,7 +148,7 @@ public final class V2MushafPageSnapshotCache: @unchecked Sendable {
         let usableH = max(240, size.height - headerH - footerH - (outerPad * 2) - 8)
         let fittedFont = V2MushafPageCanvas.fullBleedFontSize(containerSize: size, isCeremonial: isCeremonial)
         let resolvedFont = fontCache.font(forPage: pageData.pageNumber, size: fittedFont)
-        let lineH = usableH / 15.0, stdWidth = max(160, size.width - (hMargin * 2))
+        let lineH = V2MushafPageCanvas.standardSlotHeight(forContainerHeight: size.height), stdWidth = max(160, size.width - (hMargin * 2))
         let cerNonBlank = pageData.lines.filter { $0.kind != .blank }
         let cerLines = cerNonBlank.isEmpty ? pageData.lines : cerNonBlank
         let cerRowH = min(max(usableH / CGFloat(max(cerLines.count + 2, 10)), 34), 48)
@@ -198,10 +198,13 @@ public final class V2MushafPageSnapshotCache: @unchecked Sendable {
         case .blank: return
         case .surahHeader:
             let bannerH = V2MushafPageCanvas.surahBannerHeight(forSlotHeight: rect.height)
-            let banner = CGRect(x: rect.minX, y: rect.midY - (bannerH * 0.5), width: rect.width, height: bannerH)
+            let topInset = V2MushafPageCanvas.surahBannerTopInset(forSlotHeight: rect.height, lineNumber: line.lineNumber)
+            let banner = CGRect(x: rect.minX, y: rect.maxY - topInset - bannerH, width: rect.width, height: bannerH)
             let radius = min(11.0, bannerH * 0.34)
-            let titleFontSize = min(15.0, max(11.0, bannerH * 0.46))
+            let innerInset: CGFloat = bannerH < 26 ? 2.0 : 2.5
+            let titleFontSize = min(14.5, max(10.5, bannerH * 0.45))
             drawRect(banner, radius: radius, fill: cgColor(hex: spec.surfaceHex), stroke: cgColor(hex: spec.goldHex, alpha: 0.55), lineWidth: 1.2, ctx: ctx)
+            drawRect(banner.insetBy(dx: innerInset, dy: innerInset), radius: max(2.0, radius - innerInset), fill: nil, stroke: cgColor(hex: spec.goldHex, alpha: 0.24), lineWidth: 0.7, ctx: ctx)
             drawText(line.surahTitleAr ?? fallbackSurah, in: banner, fontSize: titleFontSize, bold: true, color: cgColor(hex: spec.goldHex), align: .center, ctx: ctx)
         case .bismillah:
             let text = line.textQPCHafs.isEmpty ? "بِسْمِ ٱللَّهِ ٱلرَّحْمَـٰنِ ٱلرَّحِيمِ" : line.textQPCHafs
@@ -221,7 +224,8 @@ public final class V2MushafPageSnapshotCache: @unchecked Sendable {
         var ascent: CGFloat = 0, descent: CGFloat = 0, leading: CGFloat = 0
         let width = CGFloat(CTLineGetTypographicBounds(ctLine, &ascent, &descent, &leading))
         let x: CGFloat = align == .left ? rect.minX : (align == .right ? max(rect.minX, rect.maxX - width) : rect.minX + max(0, (rect.width - width) * 0.5))
-        ctx.textPosition = CGPoint(x: x, y: rect.minY + (rect.height - (ascent - descent)) * 0.5)
+        let vBounds = MushafTypesetter.verticalBoundsInSlot(slotHeight: rect.height, ascent: ascent, descent: descent)
+        ctx.textPosition = CGPoint(x: x, y: rect.minY + vBounds.baselineFromBottom)
         CTLineDraw(ctLine, ctx)
         ctx.restoreGState()
     }

@@ -23,23 +23,14 @@ public struct V2MushafPageCanvas: View {
     @ScaledMetric(relativeTo: .title3) private var reflowBodySize: CGFloat = 24
 
     public init(
-        viewModel: V2MushafViewModel,
-        pageData: V2MushafPageData,
-        palette: AtharTheme.Palette,
-        useArabicIndicDigits: Bool,
-        isActiveOrPrefetchWindow: Bool = true,
-        onToggleCleanMode: @escaping () -> Void,
-        onSelectAyah: @escaping (V2MushafAyah) -> Void,
+        viewModel: V2MushafViewModel, pageData: V2MushafPageData, palette: AtharTheme.Palette,
+        useArabicIndicDigits: Bool, isActiveOrPrefetchWindow: Bool = true,
+        onToggleCleanMode: @escaping () -> Void, onSelectAyah: @escaping (V2MushafAyah) -> Void,
         onLongPressSpine: @escaping () -> Void = {}
     ) {
-        self.viewModel = viewModel
-        self.pageData = pageData
-        self.palette = palette
-        self.useArabicIndicDigits = useArabicIndicDigits
-        self.isActiveOrPrefetchWindow = isActiveOrPrefetchWindow
-        self.onToggleCleanMode = onToggleCleanMode
-        self.onSelectAyah = onSelectAyah
-        self.onLongPressSpine = onLongPressSpine
+        self.viewModel = viewModel; self.pageData = pageData; self.palette = palette
+        self.useArabicIndicDigits = useArabicIndicDigits; self.isActiveOrPrefetchWindow = isActiveOrPrefetchWindow
+        self.onToggleCleanMode = onToggleCleanMode; self.onSelectAyah = onSelectAyah; self.onLongPressSpine = onLongPressSpine
     }
 
     public var body: some View {
@@ -56,12 +47,34 @@ public struct V2MushafPageCanvas: View {
 
     // MARK: - 15-Line Full-Bleed Zero-Vertical-Scroll Madina Canvas & Ceremonial p1-2 Frame
 
-    nonisolated public static let surahBannerHeightRatio: CGFloat = 0.86
+    nonisolated public static let surahBannerHeightRatio: CGFloat = 0.78
+    nonisolated public static let surahBannerMinimumClearancePt: CGFloat = 4.0
 
-    /// Strict 1/15th row-slot height bound (`<= slotHeight * 0.86`) for Surah header banners so
+    /// Canonical 1/15th row slot height for standard 15-line pages.
+    nonisolated public static func standardSlotHeight(forContainerHeight height: CGFloat) -> CGFloat {
+        max(240, height - 24 - 26 - 8 - 8) / 15.0
+    }
+
+    /// Strict 1/15th row-slot height bound (`<= slotHeight * 0.78`) for Surah header banners so
     /// Line 14/15 banners (e.g. Page 76) never clip preceding Quran descenders or the page footer.
     nonisolated public static func surahBannerHeight(forSlotHeight slotHeight: CGFloat) -> CGFloat {
         max(0, (slotHeight * surahBannerHeightRatio).rounded(.down))
+    }
+
+    /// Top-down inset inside the 1/15th slot: lower-centered on Line 15 and `>= 4pt` whenever
+    /// preceded by a Quran line (`lineNumber > 1`) for guaranteed descender clearance.
+    nonisolated public static func surahBannerTopInset(forSlotHeight slotHeight: CGFloat, lineNumber: Int) -> CGFloat {
+        let slack = max(0, slotHeight - surahBannerHeight(forSlotHeight: slotHeight))
+        if lineNumber == 15 { return min(slack, max(surahBannerMinimumClearancePt, slack * 0.68)) }
+        if lineNumber > 1 { return min(slack, max(surahBannerMinimumClearancePt, slack * 0.5)) }
+        return slack * 0.5
+    }
+
+    /// Top-down banner `(minY, maxY)` inside the 15-line body (`0 ... 15 * slotHeight`).
+    nonisolated public static func surahBannerVerticalFrame(lineNumber: Int, slotHeight: CGFloat) -> (minY: CGFloat, maxY: CGFloat) {
+        let clamped = max(1, lineNumber)
+        let top = CGFloat(clamped - 1) * slotHeight + surahBannerTopInset(forSlotHeight: slotHeight, lineNumber: clamped)
+        return (minY: top, maxY: top + surahBannerHeight(forSlotHeight: slotHeight))
     }
 
     /// Full-bleed Ayah-scale font sizing fitted to 10-12pt horizontal margins (zero kashida, 15 canonical lines).
@@ -97,7 +110,7 @@ public struct V2MushafPageCanvas: View {
             let resolvedFont: V2QPC1ResolvedFont? = isActiveOrPrefetchWindow
                 ? viewModel.fontCache.font(forPage: pageData.pageNumber, size: fittedFontSize)
                 : nil
-            let lineHeight = usableHeight / 15.0
+            let lineHeight = Self.standardSlotHeight(forContainerHeight: geo.size.height)
             let standardTargetWidth = max(160, geo.size.width - (safeHorizontalMargin * 2))
             let ceremonialNonBlank = pageData.lines.filter { $0.kind != .blank }
             let ceremonialDisplayLines = ceremonialNonBlank.isEmpty ? pageData.lines : ceremonialNonBlank
@@ -248,7 +261,7 @@ public struct V2MushafPageCanvas: View {
     private func lineRow(_ line: V2MushafLine, typesetPage: MushafTypesetPage, slotHeight: CGFloat) -> some View {
         switch line.kind {
         case .surahHeader:
-            ornamentalSurahHeaderBanner(title: line.surahTitleAr ?? pageData.surahNameAr, slotHeight: slotHeight)
+            ornamentalSurahHeaderBanner(title: line.surahTitleAr ?? pageData.surahNameAr, slotHeight: slotHeight, lineNumber: line.lineNumber)
         case .bismillah:
             Text(line.textQPCHafs.isEmpty ? "بِسْمِ ٱللَّهِ ٱلرَّحْمَـٰنِ ٱلرَّحِيمِ" : line.textQPCHafs)
                 .font(V2MushafTypography.uthmaniFont(size: min(max(typesetPage.uniformFontSize * 0.96, 15), 25)))
@@ -263,39 +276,37 @@ public struct V2MushafPageCanvas: View {
         }
     }
 
-    private func ornamentalSurahHeaderBanner(title: String, slotHeight: CGFloat? = nil) -> some View {
+    private func ornamentalSurahHeaderBanner(title: String, slotHeight: CGFloat? = nil, lineNumber: Int? = nil) -> some View {
         let boundedHeight = slotHeight.map(Self.surahBannerHeight(forSlotHeight:))
+        let topInset: CGFloat = slotHeight.map { Self.surahBannerTopInset(forSlotHeight: $0, lineNumber: lineNumber ?? 1) } ?? 0
         let outerRadius: CGFloat = boundedHeight.map { min(11, $0 * 0.34) } ?? 12
         let innerInset: CGFloat = boundedHeight.map { $0 < 26 ? 2.0 : 2.5 } ?? 3.0
         let innerRadius = AtharTheme.concentricInnerRadius(outer: outerRadius, padding: innerInset)
-        let titleFontSize: CGFloat = boundedHeight.map { min(15, max(11, $0 * 0.46)) } ?? 16
+        let titleFontSize: CGFloat = boundedHeight.map { min(14.5, max(10.5, $0 * 0.45)) } ?? 16
         let diamondSize: CGFloat = boundedHeight.map { $0 < 26 ? 5.5 : 6.5 } ?? 7.0
-        return HStack(spacing: 10) {
+        let banner = HStack(spacing: 10) {
             Image(systemName: "diamond.fill").font(.system(size: diamondSize)).foregroundStyle(palette.goldAccent)
             Spacer(minLength: 4)
             Text(title)
                 .font(V2MushafTypography.uthmaniFont(size: titleFontSize).weight(.bold))
                 .foregroundStyle(palette.goldAccent)
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
+                .lineLimit(1).minimumScaleFactor(0.7)
             Spacer(minLength: 4)
             Image(systemName: "diamond.fill").font(.system(size: diamondSize)).foregroundStyle(palette.goldAccent)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, boundedHeight == nil ? 3 : 1)
-        .frame(maxWidth: .infinity)
-        .frame(height: boundedHeight)
+        .padding(.horizontal, 14).padding(.vertical, boundedHeight == nil ? 3 : 1)
+        .frame(maxWidth: .infinity).frame(height: boundedHeight)
         .background(palette.surface, in: RoundedRectangle(cornerRadius: outerRadius, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: outerRadius, style: .continuous)
-                .strokeBorder(palette.goldAccent.opacity(0.55), lineWidth: 1.2)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: innerRadius, style: .continuous)
-                .strokeBorder(palette.goldAccent.opacity(0.24), lineWidth: 0.7)
-                .padding(innerInset)
-        )
+        .overlay(RoundedRectangle(cornerRadius: outerRadius, style: .continuous).strokeBorder(palette.goldAccent.opacity(0.55), lineWidth: 1.2))
+        .overlay(RoundedRectangle(cornerRadius: innerRadius, style: .continuous).strokeBorder(palette.goldAccent.opacity(0.24), lineWidth: 0.7).padding(innerInset))
         .clipped()
+        return Group {
+            if let slotHeight {
+                banner.padding(.top, topInset).frame(maxWidth: .infinity, height: slotHeight, alignment: .top)
+            } else {
+                banner
+            }
+        }
     }
 
     private func ayahLineView(_ line: V2MushafLine, typesetPage: MushafTypesetPage) -> some View {

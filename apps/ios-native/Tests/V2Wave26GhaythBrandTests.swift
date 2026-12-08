@@ -183,18 +183,27 @@ final class V2Wave26GhaythBrandTests: XCTestCase {
         XCTAssertFalse(onboardingSrc.contains("Tap anywhere ("), "Onboarding 3/4 English tap-anywhere hint caption must be removed")
         XCTAssertEqual(V2OnboardingView.dhikrAutoAdvanceDelayNs, 350_000_000)
 
-        // Wave 2.10: Mushaf Surah-banner <= lineHeight * 0.86 row-slot invariant (Page 76 / Line-15 & all 604 pages)
-        XCTAssertEqual(V2MushafPageCanvas.surahBannerHeightRatio, 0.86, accuracy: 0.0001)
+        // Wave 2.10: Mushaf Surah-banner <= lineHeight * 0.78 row-slot + >= 4pt descender clearance (Page 76 / Line-14/15 & all 604 pages)
+        XCTAssertEqual(V2MushafPageCanvas.surahBannerHeightRatio, 0.78, accuracy: 0.0001)
+        XCTAssertEqual(V2MushafPageCanvas.surahBannerMinimumClearancePt, 4.0, accuracy: 0.0001)
         for slotHeight: CGFloat in [26, 30, 32, 36, 38, 42, 48] {
             let bannerH = V2MushafPageCanvas.surahBannerHeight(forSlotHeight: slotHeight)
             XCTAssertGreaterThan(bannerH, 0)
-            XCTAssertLessThanOrEqual(bannerH, slotHeight * 0.86, "Surah banner height \(bannerH) exceeds 0.86x slot \(slotHeight)")
+            XCTAssertLessThanOrEqual(bannerH, slotHeight * 0.78, "Surah banner height \(bannerH) exceeds 0.78x slot \(slotHeight)")
+            let topInset15 = V2MushafPageCanvas.surahBannerTopInset(forSlotHeight: slotHeight, lineNumber: 15)
+            XCTAssertGreaterThanOrEqual(topInset15, 4.0, "Line 15 banner top inset must guarantee >= 4pt clearance")
+            XCTAssertLessThanOrEqual(topInset15 + bannerH, slotHeight + 0.001, "Line 15 banner must stay inside slot")
         }
         let canvasSrc = try read("Core/V2/V2MushafPageCanvas.swift")
         let snapshotSrc = try read("Core/V2/V2MushafPageSnapshotCache.swift")
+        let typesetterSrc = try read("Core/V2/V2MushafTypesetter.swift")
         XCTAssertTrue(canvasSrc.contains("Self.surahBannerHeight(forSlotHeight:)"))
+        XCTAssertTrue(canvasSrc.contains("Self.surahBannerTopInset(forSlotHeight:"))
         XCTAssertTrue(canvasSrc.contains(".clipped()"))
         XCTAssertTrue(snapshotSrc.contains("V2MushafPageCanvas.surahBannerHeight(forSlotHeight:"))
+        XCTAssertTrue(snapshotSrc.contains("V2MushafPageCanvas.surahBannerTopInset(forSlotHeight:"))
+        XCTAssertTrue(snapshotSrc.contains("MushafTypesetter.verticalBoundsInSlot("))
+        XCTAssertTrue(typesetterSrc.contains("MushafTypesetter.verticalBoundsInSlot("))
 
         // Wave 2.10: App-wide smooth .contentTransition(.numericText()) on Tasbih counters & Settings subtitle sync
         let tasbihSrc = try read("Core/V2/V2HapticTasbihView.swift")

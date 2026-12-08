@@ -18,6 +18,14 @@ import SwiftUI
 import UIKit
 #endif
 
+public struct MushafLineVerticalBounds: Equatable, Sendable {
+    public let baselineFromBottom: CGFloat
+    public let minYInSlot: CGFloat
+    public let maxYInSlot: CGFloat
+    public let ascent: CGFloat
+    public let descent: CGFloat
+}
+
 public struct MushafTypesetLine: @unchecked Sendable {
     public let lineNumber: Int
     public let ctLine: CTLine
@@ -28,29 +36,20 @@ public struct MushafTypesetLine: @unchecked Sendable {
     public let isCentered: Bool
     public let isQPC1Glyphs: Bool
     public let fontSize: CGFloat
+    public let ascent: CGFloat
+    public let descent: CGFloat
     public let plainText: String
 
     public init(
-        lineNumber: Int,
-        ctLine: CTLine,
-        naturalWidth: CGFloat,
-        renderedWidth: CGFloat,
-        fillRatio: CGFloat,
-        isJustified: Bool,
-        isCentered: Bool,
-        isQPC1Glyphs: Bool = false,
-        fontSize: CGFloat,
-        plainText: String
+        lineNumber: Int, ctLine: CTLine, naturalWidth: CGFloat, renderedWidth: CGFloat,
+        fillRatio: CGFloat, isJustified: Bool, isCentered: Bool, isQPC1Glyphs: Bool = false,
+        fontSize: CGFloat, ascent: CGFloat = 0, descent: CGFloat = 0, plainText: String
     ) {
-        self.lineNumber = lineNumber
-        self.ctLine = ctLine
-        self.naturalWidth = naturalWidth
-        self.renderedWidth = renderedWidth
-        self.fillRatio = fillRatio
-        self.isJustified = isJustified
-        self.isCentered = isCentered
-        self.isQPC1Glyphs = isQPC1Glyphs
-        self.fontSize = fontSize
+        self.lineNumber = lineNumber; self.ctLine = ctLine
+        self.naturalWidth = naturalWidth; self.renderedWidth = renderedWidth
+        self.fillRatio = fillRatio; self.isJustified = isJustified
+        self.isCentered = isCentered; self.isQPC1Glyphs = isQPC1Glyphs
+        self.fontSize = fontSize; self.ascent = ascent; self.descent = descent
         self.plainText = plainText
     }
 }
@@ -65,21 +64,12 @@ public final class MushafTypesetPage: NSObject, @unchecked Sendable {
     public let lines: [Int: MushafTypesetLine]
 
     public init(
-        pageNumber: Int,
-        uniformFontSize: CGFloat,
-        targetWidth: CGFloat,
-        slotHeight: CGFloat,
-        isCeremonial: Bool,
-        usesQPC1Glyphs: Bool = false,
-        lines: [Int: MushafTypesetLine]
+        pageNumber: Int, uniformFontSize: CGFloat, targetWidth: CGFloat, slotHeight: CGFloat,
+        isCeremonial: Bool, usesQPC1Glyphs: Bool = false, lines: [Int: MushafTypesetLine]
     ) {
-        self.pageNumber = pageNumber
-        self.uniformFontSize = uniformFontSize
-        self.targetWidth = targetWidth
-        self.slotHeight = slotHeight
-        self.isCeremonial = isCeremonial
-        self.usesQPC1Glyphs = usesQPC1Glyphs
-        self.lines = lines
+        self.pageNumber = pageNumber; self.uniformFontSize = uniformFontSize
+        self.targetWidth = targetWidth; self.slotHeight = slotHeight
+        self.isCeremonial = isCeremonial; self.usesQPC1Glyphs = usesQPC1Glyphs; self.lines = lines
     }
 }
 
@@ -112,6 +102,24 @@ public final class MushafTypesetter: @unchecked Sendable {
     /// Snaps down to the nearest 0.5pt increment so uniform sizing never overflows width or vertical bounds.
     public static func snapHalfPoint(_ value: CGFloat) -> CGFloat {
         (value * 2.0).rounded(.down) / 2.0
+    }
+
+    /// Optically centers a `CTLine` inside its 1/15th row slot using actual typographic `ascent` and `descent`
+    /// so descenders stay strictly inside `[0, slotHeight]` and never bleed into a Surah banner below.
+    public static func verticalBoundsInSlot(slotHeight: CGFloat, ascent: CGFloat, descent: CGFloat) -> MushafLineVerticalBounds {
+        let safeSlot = max(0, slotHeight), safeAsc = max(0, ascent), safeDesc = max(0, descent)
+        let centered = (safeSlot - (safeAsc - safeDesc)) * 0.5
+        let baseline = (safeAsc + safeDesc <= safeSlot)
+            ? min(max(centered, safeDesc), safeSlot - safeAsc)
+            : min(safeSlot, max(safeDesc, centered))
+        let baselineFromTop = safeSlot - baseline
+        return MushafLineVerticalBounds(
+            baselineFromBottom: baseline,
+            minYInSlot: baselineFromTop - safeAsc,
+            maxYInSlot: baselineFromTop + safeDesc,
+            ascent: safeAsc,
+            descent: safeDesc
+        )
     }
 
     public func typesetPage(
@@ -152,44 +160,45 @@ public final class MushafTypesetter: @unchecked Sendable {
         let inkCG = Self.cgColor(hex: inkHex)
         let rosetteCG = Self.cgColor(hex: rosetteHex)
 
-        // Pass 1: Probe all body lines at maxVerticalSize to find widest line width.
+        // Pass 1: Probe all body lines at maxVerticalSize for widest line AND tallest typographic ascent+descent.
         var maxNaturalAtProbe: CGFloat = 0
+        var maxTypoHeightAtProbe: CGFloat = 0
         for entry in preparedTexts {
             let attr = Self.makeAttributedString(
-                text: entry.text,
-                fontSize: maxVerticalSize,
-                inkColor: inkCG,
-                rosetteColor: rosetteCG,
-                resolvedQPCFont: entry.isQPC ? resolvedQPCFont : nil
+                text: entry.text, fontSize: maxVerticalSize, inkColor: inkCG,
+                rosetteColor: rosetteCG, resolvedQPCFont: entry.isQPC ? resolvedQPCFont : nil
             )
             let ct = CTLineCreateWithAttributedString(attr)
-            let w = CGFloat(CTLineGetTypographicBounds(ct, nil, nil, nil))
+            var asc: CGFloat = 0, desc: CGFloat = 0, lead: CGFloat = 0
+            let w = CGFloat(CTLineGetTypographicBounds(ct, &asc, &desc, &lead))
             if w > maxNaturalAtProbe { maxNaturalAtProbe = w }
+            let typoH = max(0, asc) + max(0, desc)
+            if typoH > maxTypoHeightAtProbe { maxTypoHeightAtProbe = typoH }
         }
 
-        // Compute ONE uniform font size for the entire page, snapped to 0.5pt.
+        // Compute ONE uniform font size for the entire page fitting both horizontal width and vertical slot.
+        let widthScale = (maxNaturalAtProbe > safeWidth && maxNaturalAtProbe > 0) ? (safeWidth / maxNaturalAtProbe) : 1.0
+        let heightScale = (maxTypoHeightAtProbe > safeSlot && maxTypoHeightAtProbe > 0) ? (safeSlot / maxTypoHeightAtProbe) : 1.0
+        let combinedScale = min(widthScale, heightScale)
         var uniformSize = maxVerticalSize
-        if maxNaturalAtProbe > safeWidth && maxNaturalAtProbe > 0 {
-            let scaled = Self.snapHalfPoint(maxVerticalSize * (safeWidth / maxNaturalAtProbe))
-            uniformSize = min(max(scaled, Self.minFontSize), maxVerticalSize)
+        if combinedScale < 1.0 {
+            uniformSize = min(max(Self.snapHalfPoint(maxVerticalSize * combinedScale), Self.minFontSize), maxVerticalSize)
         }
 
-        // Verify zero width overflow across ALL body lines at uniformSize.
+        // Verify zero horizontal AND vertical typographic overflow across ALL body lines at uniformSize.
         var guardIterations = 0
-        while uniformSize > Self.minFontSize && guardIterations < 20 {
+        while uniformSize > Self.minFontSize && guardIterations < 24 {
             guardIterations += 1
             var overflows = false
             for entry in preparedTexts {
                 let attr = Self.makeAttributedString(
-                    text: entry.text,
-                    fontSize: uniformSize,
-                    inkColor: inkCG,
-                    rosetteColor: rosetteCG,
-                    resolvedQPCFont: entry.isQPC ? resolvedQPCFont : nil
+                    text: entry.text, fontSize: uniformSize, inkColor: inkCG,
+                    rosetteColor: rosetteCG, resolvedQPCFont: entry.isQPC ? resolvedQPCFont : nil
                 )
                 let ct = CTLineCreateWithAttributedString(attr)
-                let w = CGFloat(CTLineGetTypographicBounds(ct, nil, nil, nil))
-                if w > safeWidth + 0.5 {
+                var asc: CGFloat = 0, desc: CGFloat = 0, lead: CGFloat = 0
+                let w = CGFloat(CTLineGetTypographicBounds(ct, &asc, &desc, &lead))
+                if w > safeWidth + 0.5 || (max(0, asc) + max(0, desc)) > safeSlot + 0.01 {
                     overflows = true
                     break
                 }
@@ -247,17 +256,14 @@ public final class MushafTypesetter: @unchecked Sendable {
                 }
             }
 
+            var finalAsc: CGFloat = 0, finalDesc: CGFloat = 0, finalLead: CGFloat = 0
+            _ = CTLineGetTypographicBounds(finalLine, &finalAsc, &finalDesc, &finalLead)
             typesetLines[entry.line.lineNumber] = MushafTypesetLine(
-                lineNumber: entry.line.lineNumber,
-                ctLine: finalLine,
-                naturalWidth: naturalWidth,
-                renderedWidth: renderedWidth,
-                fillRatio: fillRatio,
-                isJustified: isJustified,
-                isCentered: entry.isQPC ? shouldCenter : !isJustified,
-                isQPC1Glyphs: entry.isQPC,
-                fontSize: uniformSize,
-                plainText: entry.text
+                lineNumber: entry.line.lineNumber, ctLine: finalLine,
+                naturalWidth: naturalWidth, renderedWidth: renderedWidth, fillRatio: fillRatio,
+                isJustified: isJustified, isCentered: entry.isQPC ? shouldCenter : !isJustified,
+                isQPC1Glyphs: entry.isQPC, fontSize: uniformSize,
+                ascent: max(0, finalAsc), descent: max(0, finalDesc), plainText: entry.text
             )
         }
 
@@ -394,15 +400,11 @@ public final class MushafCTLineUIView: UIView {
 
     public override init(frame: CGRect) {
         super.init(frame: frame)
-        backgroundColor = .clear
-        isOpaque = false
-        contentMode = .redraw
+        backgroundColor = .clear; isOpaque = false; clipsToBounds = false; contentMode = .redraw
     }
 
     @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     public override func draw(_ rect: CGRect) {
         guard let line = typesetLine, let ctx = UIGraphicsGetCurrentContext() else { return }
@@ -410,14 +412,11 @@ public final class MushafCTLineUIView: UIView {
         ctx.textMatrix = .identity
         ctx.translateBy(x: 0, y: rect.height)
         ctx.scaleBy(x: 1.0, y: -1.0)
-
-        var ascent: CGFloat = 0
-        var descent: CGFloat = 0
-        var leading: CGFloat = 0
+        var ascent: CGFloat = 0, descent: CGFloat = 0, leading: CGFloat = 0
         let width = CGFloat(CTLineGetTypographicBounds(line.ctLine, &ascent, &descent, &leading))
         let xOffset = max(0, (rect.width - width) * 0.5)
-        let baselineY = (rect.height - (ascent - descent)) * 0.5
-        ctx.textPosition = CGPoint(x: xOffset, y: baselineY)
+        let vBounds = MushafTypesetter.verticalBoundsInSlot(slotHeight: rect.height, ascent: ascent, descent: descent)
+        ctx.textPosition = CGPoint(x: xOffset, y: vBounds.baselineFromBottom)
         CTLineDraw(line.ctLine, ctx)
         ctx.restoreGState()
     }
@@ -425,19 +424,10 @@ public final class MushafCTLineUIView: UIView {
 
 public struct MushafCTLineView: UIViewRepresentable {
     public let typesetLine: MushafTypesetLine
-
-    public init(typesetLine: MushafTypesetLine) {
-        self.typesetLine = typesetLine
-    }
-
+    public init(typesetLine: MushafTypesetLine) { self.typesetLine = typesetLine }
     public func makeUIView(context: Context) -> MushafCTLineUIView {
-        let view = MushafCTLineUIView(frame: .zero)
-        view.typesetLine = typesetLine
-        return view
+        let view = MushafCTLineUIView(frame: .zero); view.typesetLine = typesetLine; return view
     }
-
-    public func updateUIView(_ uiView: MushafCTLineUIView, context: Context) {
-        uiView.typesetLine = typesetLine
-    }
+    public func updateUIView(_ uiView: MushafCTLineUIView, context: Context) { uiView.typesetLine = typesetLine }
 }
 #endif
