@@ -2,12 +2,51 @@
 // V2AthkarReaderView.swift — Wave 2.3A Focused Athkar Reader:
 // - Unified auto-advance across ALL cards (including Quranic & scrollable)
 // - 400ms .symbolEffect(.bounce) checkmark beat + .sensoryFeedback(.success/.increase)
-// - Critically-damped RTL .transition(.push(from: .leading)) (crossfade on Reduce Motion)
+// - Critically-damped RTL .transition(.push(from: .trailing)) for Next and
+//   .push(from: .leading) for Previous (crossfade on Reduce Motion)
 // - Calm Peak-End completion view without premature nil-session dismiss flash
 // - Concentric corner radii & WCAG AA contrast in Light (#85651E) and Dark (#D4B56A)
 // ============================================================================
 
 import SwiftUI
+
+// MARK: - RTL Transition Direction Policy
+
+public enum V2AthkarNavigationDirection: Equatable, Sendable {
+    case next
+    case previous
+}
+
+public enum V2AthkarRTLTransitionPolicy {
+    /// Semantic push edge for Athkar card transitions:
+    /// - In Arabic RTL (`layoutDirection == .rightToLeft`):
+    ///   - `.next` -> `.trailing` (physical LEFT: new card slides in from physical left, pushing completed card out to physical right)
+    ///   - `.previous` -> `.leading` (physical RIGHT: previous card slides in from physical right, pushing current card out to physical left)
+    /// - In LTR (`layoutDirection == .leftToRight`):
+    ///   - `.next` -> `.trailing` (physical RIGHT -> LEFT)
+    ///   - `.previous` -> `.leading` (physical LEFT -> RIGHT)
+    public static func pushEdge(
+        for direction: V2AthkarNavigationDirection,
+        layoutDirection: LayoutDirection
+    ) -> Edge {
+        switch (layoutDirection, direction) {
+        case (.rightToLeft, .next): return .trailing
+        case (.rightToLeft, .previous): return .leading
+        case (.leftToRight, .next): return .trailing
+        case (.leftToRight, .previous): return .leading
+        @unknown default: return direction == .next ? .trailing : .leading
+        }
+    }
+
+    public static func cardTransition(
+        direction: V2AthkarNavigationDirection,
+        layoutDirection: LayoutDirection,
+        reduceMotion: Bool
+    ) -> AnyTransition {
+        guard !reduceMotion else { return .opacity }
+        return .push(from: pushEdge(for: direction, layoutDirection: layoutDirection))
+    }
+}
 
 // MARK: - Athkar Reader View
 
@@ -29,6 +68,7 @@ public struct V2AthkarReaderView: View {
     @State private var ringScale: CGFloat = 1.0
     @State private var pendingAdvanceTask: Task<Void, Never>?
     @State private var cachedSession: V2AthkarActiveSession?
+    @State private var navigationDirection: V2AthkarNavigationDirection = .next
 
     public init(viewModel: V2AthkarViewModel, palette: AtharTheme.Palette, useArabicIndicDigits: Bool) {
         self.viewModel = viewModel
@@ -46,7 +86,11 @@ public struct V2AthkarReaderView: View {
     }
 
     private var cardTransition: AnyTransition {
-        reduceMotion ? .opacity : .push(from: .leading)
+        V2AthkarRTLTransitionPolicy.cardTransition(
+            direction: navigationDirection,
+            layoutDirection: language.layoutDirection,
+            reduceMotion: reduceMotion
+        )
     }
 
     private var cardAdvanceAnimation: Animation {
@@ -131,6 +175,7 @@ public struct V2AthkarReaderView: View {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
                     pendingAdvanceTask?.cancel()
+                    navigationDirection = .previous
                     withAnimation(cardAdvanceAnimation) {
                         viewModel.resetActiveSession()
                     }
@@ -158,6 +203,7 @@ public struct V2AthkarReaderView: View {
         pendingAdvanceTask?.cancel()
         pendingAdvanceTask = nil
         viewModel.cancelPendingAutoAdvance()
+        navigationDirection = target > viewModel.currentIndex ? .next : .previous
         withAnimation(cardAdvanceAnimation) {
             viewModel.currentIndex = target
         }
@@ -478,6 +524,7 @@ public struct V2AthkarReaderView: View {
         pendingAdvanceTask = Task { @MainActor in
             try? await Task.sleep(nanoseconds: beatNanos)
             guard !Task.isCancelled else { return }
+            navigationDirection = .next
             withAnimation(cardAdvanceAnimation) {
                 _ = viewModel.commitPendingAutoAdvance()
             }

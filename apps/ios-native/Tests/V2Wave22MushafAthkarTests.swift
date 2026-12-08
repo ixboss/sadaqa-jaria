@@ -316,10 +316,10 @@ final class V2Wave22MushafAthkarTests: XCTestCase {
         XCTAssertEqual(pair604.leftPage, 604)
 
         // Light (#F7F4EC) WCAG contrast: Dark Antique Gold rosette #85651E (>=4.8:1), Quran ink #1E1A14
-        // Dark (#0C1813) halation softening: Quran ink #E6EDE7
+        // Dark (#0C1813) warm off-white Quran ink #F2EFE9
         XCTAssertEqual(AtharTheme.light.mushafInkHex, "#1E1A14")
         XCTAssertEqual(AtharTheme.light.mushafRosetteHex, "#85651E")
-        XCTAssertEqual(AtharTheme.dark.mushafInkHex, "#E6EDE7")
+        XCTAssertEqual(AtharTheme.dark.mushafInkHex, "#F2EFE9")
         XCTAssertEqual(AtharTheme.dark.mushafRosetteHex, "#D4B56A")
         XCTAssertGreaterThanOrEqual(
             AtharTheme.contrastRatio(foregroundHex: AtharTheme.light.mushafRosetteHex, backgroundHex: AtharTheme.Hex.lightCanvas),
@@ -417,5 +417,149 @@ final class V2Wave22MushafAthkarTests: XCTestCase {
         XCTAssertFalse(V2MushafScrubberMath.shouldFireJuzSelectionHaptic(previousPage: 20, newPage: 21))
         XCTAssertTrue(V2MushafScrubberMath.shouldFireJuzSelectionHaptic(previousPage: 21, newPage: 22))
         XCTAssertTrue(V2MushafScrubberMath.shouldFireJuzSelectionHaptic(previousPage: 22, newPage: 21))
+    }
+
+    // MARK: - 6. Wave 2.4A CoreText Uniform-Page Typesetter, Ruler Undo-Jump & Athkar RTL Transitions
+
+    func testWave24ACoreTextUniformPageTypesetter() {
+        let lines: [V2MushafLine] = [
+            V2MushafLine(lineNumber: 1, kind: .surahHeader, ayahNumbers: [], codeV1Glyphs: "", textQPCHafs: "", surahTitleAr: "سورة البقرة"),
+            V2MushafLine(lineNumber: 2, kind: .bismillah, ayahNumbers: [], codeV1Glyphs: "", textQPCHafs: "بِسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ"),
+            V2MushafLine(lineNumber: 3, kind: .ayahLine, ayahNumbers: [1], codeV1Glyphs: "", textQPCHafs: "ذَٰلِكَ ٱلْكِتَٰبُ لَا رَيْبَ فِيهِ هُدًى لِّلْمُتَّقِينَ ٱلَّذِينَ يُؤْمِنُونَ بِٱلْغَيْبِ وَيُقِيمُونَ ٱلصَّلَوٰةَ ٢"),
+            V2MushafLine(lineNumber: 4, kind: .ayahLine, ayahNumbers: [2], codeV1Glyphs: "", textQPCHafs: "وَمِمَّا رَزَقْنَٰهُمْ يُنفِقُونَ وَٱلَّذِينَ يُؤْمِنُونَ بِمَا أُنزِلَ إِلَيْكَ وَمَا أُنزِلَ مِن قَبْلِكَ ٣"),
+            V2MushafLine(lineNumber: 5, kind: .ayahLine, ayahNumbers: [3], codeV1Glyphs: "", textQPCHafs: "وَبِٱلْـَٔاخِرَةِ هُمْ يُوقِنُونَ ٤".replacingOccurrences(of: "\u{0640}", with: ""))
+        ]
+        let pageData = V2MushafPageData(
+            pageNumber: 3,
+            juz: 1,
+            hizb: 1,
+            surahNumber: 2,
+            surahNameAr: "سورة البقرة",
+            surahNameEn: "Al-Baqara",
+            lines: lines,
+            ayahs: []
+        )
+
+        let typesetter = MushafTypesetter(cacheLimit: 16)
+        let targetWidth: CGFloat = 369
+        let slotHeight: CGFloat = 46
+        let firstPass = typesetter.typesetPage(
+            pageData,
+            targetWidth: targetWidth,
+            slotHeight: slotHeight,
+            inkHex: AtharTheme.dark.mushafInkHex,
+            rosetteHex: AtharTheme.dark.mushafRosetteHex
+        )
+
+        // Uniform 0.5pt-snapped font size clamped by vertical slotHeight * 0.62
+        XCTAssertEqual((firstPass.uniformFontSize * 2.0).rounded(), firstPass.uniformFontSize * 2.0, accuracy: 0.001)
+        XCTAssertLessThanOrEqual(firstPass.uniformFontSize, MushafTypesetter.snapHalfPoint(slotHeight * 0.62))
+        XCTAssertGreaterThanOrEqual(firstPass.uniformFontSize, MushafTypesetter.minFontSize)
+
+        // Every body line shares the exact ONE uniform font size, has zero width overflow, and zero U+0640 kashida
+        XCTAssertEqual(firstPass.lines.count, 3)
+        for (_, line) in firstPass.lines {
+            XCTAssertEqual(line.fontSize, firstPass.uniformFontSize, accuracy: 0.001)
+            XCTAssertLessThanOrEqual(line.renderedWidth, targetWidth + 0.5)
+            XCTAssertFalse(line.plainText.contains("\u{0640}"), "Synthetic U+0640 kashida is strictly forbidden")
+        }
+
+        // Short line (<0.72 fill ratio) remains optically centered (not justified)
+        if let shortLine = firstPass.lines[5], shortLine.fillRatio < MushafTypesetter.shortLineFillThreshold {
+            XCTAssertTrue(shortLine.isCentered)
+            XCTAssertFalse(shortLine.isJustified)
+        }
+
+        // NSCache hit returns the identical cached MushafTypesetPage instance
+        let cachedPass = typesetter.typesetPage(
+            pageData,
+            targetWidth: targetWidth,
+            slotHeight: slotHeight,
+            inkHex: AtharTheme.dark.mushafInkHex,
+            rosetteHex: AtharTheme.dark.mushafRosetteHex
+        )
+        XCTAssertTrue(firstPass === cachedPass)
+
+        // Ceremonial page 1 keeps all body lines optically centered
+        let ceremonialData = V2MushafPageData(
+            pageNumber: 1,
+            juz: 1,
+            hizb: 1,
+            surahNumber: 1,
+            surahNameAr: "سورة الفاتحة",
+            surahNameEn: "Al-Fatihah",
+            lines: [
+                V2MushafLine(lineNumber: 3, kind: .ayahLine, ayahNumbers: [1], codeV1Glyphs: "", textQPCHafs: "ٱلْحَمْدُ لِلَّهِ رَبِّ ٱلْعَـٰلَمِينَ ٢")
+            ],
+            ayahs: []
+        )
+        let ceremonialPass = typesetter.typesetPage(
+            ceremonialData,
+            targetWidth: 330,
+            slotHeight: 44,
+            inkHex: AtharTheme.light.mushafInkHex,
+            rosetteHex: AtharTheme.light.mushafRosetteHex
+        )
+        XCTAssertTrue(ceremonialPass.isCeremonial)
+        XCTAssertEqual(ceremonialPass.lines[3]?.isCentered, true)
+        XCTAssertEqual(ceremonialPass.lines[3]?.isJustified, false)
+    }
+
+    @MainActor
+    func testWave24ARulerScrubberUndoJumpAndDualGearHaptics() {
+        // RTL Ruler Scrubber: Page 1 far RIGHT (> centerX), Page 604 far LEFT (< centerX), 7pt/page pitch
+        XCTAssertEqual(V2MushafScrubberMath.rulerPitchPointsPerPage, 7.0, accuracy: 0.001)
+        let centerX: CGFloat = 180
+        XCTAssertGreaterThan(V2MushafScrubberMath.rulerTickX(forPage: 1, centerPage: 10, centerX: centerX), centerX)
+        XCTAssertLessThan(V2MushafScrubberMath.rulerTickX(forPage: 604, centerPage: 10, centerX: centerX), centerX)
+        XCTAssertEqual(V2MushafScrubberMath.rulerTickX(forPage: 10, centerPage: 10, centerX: centerX), centerX, accuracy: 0.001)
+        XCTAssertEqual(V2MushafScrubberMath.rulerTickX(forPage: 11, centerPage: 10, centerX: centerX), centerX - 7.0, accuracy: 0.001)
+
+        // Dual-gear haptics: 0.35 on page tick, 0.85 on Juz tick, .none when unchanged
+        XCTAssertEqual(V2MushafScrubberMath.rulerHapticGear(previousPage: 5, newPage: 5), .none)
+        XCTAssertEqual(V2MushafScrubberMath.rulerHapticGear(previousPage: 1, newPage: 2), .pageTick(intensity: 0.35))
+        XCTAssertEqual(V2MushafScrubberMath.rulerHapticGear(previousPage: 21, newPage: 22), .juzTick(intensity: 0.85))
+
+        // Undo-jump anchor records & restores previous page when jumping >2 pages
+        let vm = V2MushafViewModel(core: MockCoreAPI(), initialPage: 10)
+        XCTAssertNil(vm.undoJumpAnchorPage)
+
+        // Small adjacent turns (<=2 pages) do NOT trigger undo-jump anchor
+        vm.goToPage(11)
+        XCTAssertNil(vm.undoJumpAnchorPage)
+        vm.goToPage(13)
+        XCTAssertNil(vm.undoJumpAnchorPage)
+
+        // Scrubbing/jumping >2 pages records reading anchor (13) and 1-tap undoJump() restores it
+        vm.goToPage(293)
+        XCTAssertEqual(vm.currentPage, 293)
+        XCTAssertEqual(vm.undoJumpAnchorPage, 13)
+
+        XCTAssertTrue(vm.undoJump())
+        XCTAssertEqual(vm.currentPage, 13)
+        XCTAssertNil(vm.undoJumpAnchorPage)
+        XCTAssertFalse(vm.undoJump())
+    }
+
+    func testWave24AAthkarRTLTransitionDirectionMapping() {
+        // Arabic RTL: Next slides in from physical LEFT (.trailing in RTL), Previous from physical RIGHT (.leading in RTL)
+        XCTAssertEqual(
+            V2AthkarRTLTransitionPolicy.pushEdge(for: .next, layoutDirection: .rightToLeft),
+            .trailing
+        )
+        XCTAssertEqual(
+            V2AthkarRTLTransitionPolicy.pushEdge(for: .previous, layoutDirection: .rightToLeft),
+            .leading
+        )
+
+        // LTR: Next slides in from physical RIGHT (.trailing in LTR), Previous from physical LEFT (.leading in LTR)
+        XCTAssertEqual(
+            V2AthkarRTLTransitionPolicy.pushEdge(for: .next, layoutDirection: .leftToRight),
+            .trailing
+        )
+        XCTAssertEqual(
+            V2AthkarRTLTransitionPolicy.pushEdge(for: .previous, layoutDirection: .leftToRight),
+            .leading
+        )
     }
 }

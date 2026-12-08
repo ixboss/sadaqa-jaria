@@ -215,7 +215,7 @@ public struct V2MushafUIKitPagerRepresentable: UIViewControllerRepresentable {
         }
 
         private var isDarkMode: Bool {
-            parent.palette.canvasHex.caseInsensitiveCompare(AtharTheme.Hex.darkCanvas) == .orderedSame
+            !parent.palette.isLightPaper
         }
 
         private var curlBackfaceUIColor: UIColor {
@@ -313,13 +313,15 @@ public struct V2MushafUIKitPagerRepresentable: UIViewControllerRepresentable {
 }
 #endif
 
-// MARK: - Mushaf Reader Settings Sheet (3 Turn Modes + Reading Mode + Hifz)
+// MARK: - Live Compact Mushaf Reading Settings Sheet (.height(310))
 
 public struct V2MushafSettingsSheet: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject var viewModel: V2MushafViewModel
     @ObservedObject var l10n: V2L10n
     @Binding var preferredTurnModeRaw: String
+    @Binding var readingThemeRaw: String
+    @Binding var keepScreenAwake: Bool
     let isReduceMotionEnabled: Bool
     let palette: AtharTheme.Palette
 
@@ -327,82 +329,128 @@ public struct V2MushafSettingsSheet: View {
         V2MushafPageTurnMode(rawValue: preferredTurnModeRaw) ?? .horizontalSlide
     }
 
+    private var activeTheme: V2MushafReadingTheme {
+        V2MushafReadingTheme.resolved(rawValue: readingThemeRaw, fallbackPalette: palette)
+    }
+
     public var body: some View {
-        NavigationStack {
-            List {
-                Section(l10n.t(.mushafPageTurnSection)) {
-                    ForEach(V2MushafPageTurnMode.allCases) { mode in
-                        Button {
-                            preferredTurnModeRaw = mode.rawValue
-                        } label: {
-                            HStack(spacing: 12) {
-                                Image(systemName: mode.systemImage)
-                                    .foregroundStyle(palette.goldAccent)
-                                    .frame(width: 24)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(l10n.isArabic ? mode.titleAr : mode.titleEn)
-                                        .font(.subheadline.weight(.semibold))
-                                        .foregroundStyle(palette.primaryInk)
-                                    Text(l10n.isArabic ? mode.subtitleAr : mode.subtitleEn)
-                                        .font(.caption)
-                                        .foregroundStyle(palette.secondaryInk)
-                                }
-                                Spacer()
-                                if preferredMode == mode {
-                                    Image(systemName: "checkmark.circle.fill")
-                                        .foregroundStyle(palette.emeraldAccent)
-                                }
-                            }
-                        }
-                        .listRowBackground(palette.surface)
-                    }
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text(l10n.isArabic ? "إعدادات القراءة" : "Reading Settings")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(palette.primaryInk)
+                Spacer()
+                Button(l10n.t(.done)) { dismiss() }
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(palette.goldAccent)
+            }
 
-                    if isReduceMotionEnabled {
-                        Label(
-                            l10n.t(.mushafReduceMotionNotice),
-                            systemImage: "figure.walk.motion"
+            // 1. Live Reader Themes: Emerald Dark / OLED Pitch / Warm Paper / Sepia
+            HStack(spacing: 8) {
+                ForEach(V2MushafReadingTheme.allCases) { theme in
+                    let isSelected = (activeTheme == theme)
+                    Button {
+                        readingThemeRaw = theme.rawValue
+                    } label: {
+                        VStack(spacing: 5) {
+                            Circle()
+                                .fill(AtharTheme.color(hex: theme.swatchHex))
+                                .frame(width: 28, height: 28)
+                                .overlay(
+                                    Circle().strokeBorder(
+                                        isSelected ? palette.goldAccent : palette.border,
+                                        lineWidth: isSelected ? 2.2 : 1
+                                    )
+                                )
+                            Text(l10n.isArabic ? theme.titleAr : theme.titleEn)
+                                .font(.caption2.weight(isSelected ? .bold : .medium))
+                                .foregroundStyle(isSelected ? palette.goldAccent : palette.secondaryInk)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                        .background(
+                            isSelected ? palette.surface : palette.canvas.opacity(0.6),
+                            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
                         )
-                        .font(.caption)
-                        .foregroundStyle(palette.goldAccent)
-                        .listRowBackground(palette.surface)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .strokeBorder(isSelected ? palette.goldAccent.opacity(0.75) : palette.border, lineWidth: 1)
+                        )
                     }
+                    .buttonStyle(.plain)
                 }
+            }
 
-                Section(l10n.t(.mushafDisplaySection)) {
-                    Toggle(
-                        l10n.isArabic ? "وضع الحفظ (إخفاء الآيات)" : "Hifz Mode (Hide Ayahs)",
-                        isOn: Binding(get: { viewModel.isHifzMode }, set: { viewModel.setHifzMode($0) })
+            // 2. Clean 15-Line vs Dynamic Reflow Mode
+            HStack(spacing: 8) {
+                Text(l10n.isArabic ? "نمط العرض" : "Layout")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(palette.secondaryInk)
+                Spacer()
+                Picker(
+                    l10n.isArabic ? "نمط العرض" : "Layout",
+                    selection: Binding(
+                        get: { viewModel.readingMode },
+                        set: { viewModel.setReadingMode($0) }
                     )
-                    .tint(palette.emeraldAccent)
-                    .listRowBackground(palette.surface)
+                ) {
+                    Text(l10n.isArabic ? "مصحف ١٥ سطراً" : "15-Line").tag(V2MushafReadingMode.qpc15Line)
+                    Text(l10n.isArabic ? "نص متجاوب" : "Reflow").tag(V2MushafReadingMode.reflowDynamicType)
+                }
+                .pickerStyle(.segmented)
+                .frame(maxWidth: 210)
+            }
 
-                    Button { viewModel.toggleReadingMode() } label: {
-                        HStack {
-                            Label(l10n.isArabic ? "نمط العرض" : "Reading Layout", systemImage: viewModel.readingMode.systemImage)
-                                .foregroundStyle(palette.primaryInk)
-                            Spacer()
-                            Text(viewModel.readingMode == .qpc15Line
-                                ? (l10n.isArabic ? "مصحف ١٥ سطراً" : "15-Line Mushaf")
-                                : (l10n.isArabic ? "نص متجاوب" : "Dynamic Reflow"))
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(palette.goldAccent)
-                        }
+            // 3. Page Turn Mode
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 8) {
+                    Text(l10n.isArabic ? "تقليب الصفحات" : "Page Turn")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(palette.secondaryInk)
+                    Spacer()
+                    Picker(
+                        l10n.isArabic ? "تقليب الصفحات" : "Page Turn",
+                        selection: Binding(
+                            get: { preferredMode },
+                            set: { preferredTurnModeRaw = $0.rawValue }
+                        )
+                    ) {
+                        Text(l10n.isArabic ? "أفقي" : "Slide").tag(V2MushafPageTurnMode.horizontalSlide)
+                        Text(l10n.isArabic ? "ورقي" : "Curl").tag(V2MushafPageTurnMode.pageCurl)
+                        Text(l10n.isArabic ? "تلاشي" : "Fade").tag(V2MushafPageTurnMode.fastFade)
                     }
-                    .listRowBackground(palette.surface)
+                    .pickerStyle(.segmented)
+                    .frame(maxWidth: 210)
                 }
-            }
-            .scrollContentBackground(.hidden)
-            .background(palette.canvas.ignoresSafeArea())
-            .navigationTitle(l10n.t(.mushafSettingsTitle))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button(l10n.t(.done)) { dismiss() }
+                if isReduceMotionEnabled {
+                    Text(l10n.t(.mushafReduceMotionNotice))
+                        .font(.caption2)
                         .foregroundStyle(palette.goldAccent)
+                        .lineLimit(1)
                 }
             }
+
+            // 4. Keep Screen Awake
+            Toggle(isOn: $keepScreenAwake) {
+                Label(
+                    l10n.isArabic ? "إبقاء الشاشة مضاءة" : "Keep Screen Awake",
+                    systemImage: "sun.max.fill"
+                )
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(palette.primaryInk)
+            }
+            .tint(palette.emeraldAccent)
         }
+        .padding(.horizontal, 18)
+        .padding(.top, 16)
+        .padding(.bottom, 12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(palette.canvas.ignoresSafeArea())
         .environment(\.layoutDirection, l10n.layoutDirection)
-        .presentationDetents([.medium])
+        .presentationDetents([.height(310)])
+        .presentationDragIndicator(.visible)
+        .presentationBackgroundInteraction(.enabled(upThrough: .height(310)))
     }
 }

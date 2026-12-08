@@ -119,8 +119,10 @@ public final class V2MushafViewModel: ObservableObject {
     @Published public var selectedAyahForSheet: V2MushafAyah?
     @Published public private(set) var activePageData: V2MushafPageData
     @Published public private(set) var ephemeralSunnahSession: V2EphemeralSunnahSession?
+    @Published public private(set) var undoJumpAnchorPage: Int?
 
     private var pageCache: [Int: V2MushafPageData] = [:]
+    private var undoJumpTracker = V2MushafUndoJumpTracker()
 
     public init(
         core: any CoreAPI,
@@ -169,9 +171,14 @@ public final class V2MushafViewModel: ObservableObject {
         }
     }
 
-    public func goToPage(_ page: Int, persistProgress: Bool = true) {
+    public func goToPage(_ page: Int, persistProgress: Bool = true, recordUndoAnchor: Bool = true) {
+        let previousPage = currentPage
         let clamped = V2QPC1FontCache.clampedPage(page)
-        let changed = clamped != currentPage
+        let changed = clamped != previousPage
+        if recordUndoAnchor && changed {
+            undoJumpTracker.recordJump(from: previousPage, to: clamped)
+            undoJumpAnchorPage = undoJumpTracker.anchorPage
+        }
         currentPage = clamped
 
         let data = pageData(for: clamped)
@@ -186,6 +193,44 @@ public final class V2MushafViewModel: ObservableObject {
             return
         }
         if persistProgress { syncReadingProgress(for: data) }
+    }
+
+    /// 1-tap Green Undo-Jump Back: returns to the recorded reading anchor prior to a >2 page jump.
+    @discardableResult
+    public func undoJump() -> Bool {
+        guard let anchor = undoJumpTracker.consumeUndoJump() else { return false }
+        undoJumpAnchorPage = nil
+        goToPage(anchor, persistProgress: true, recordUndoAnchor: false)
+        return true
+    }
+
+    public func clearUndoJumpAnchor() {
+        undoJumpTracker.clear()
+        undoJumpAnchorPage = nil
+    }
+
+    /// Set of currently bookmarked page numbers (used by the RTL Ruler Tick Scrubber for gold diamonds).
+    public var bookmarkedPages: Set<Int> {
+        Set(bookmarks.filter { !$0.deleted }.map { Int($0.page) })
+    }
+
+    /// Offline FTS5 Quran ayah search via local CoreAPI (zero network).
+    public func searchAyahs(query: String, limit: UInt32 = 30) -> [CoreAyahSearchHit] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        return (try? core.searchAyahs(query: trimmed, limit: limit)) ?? []
+    }
+
+    /// First 5-6 words of a page for the Floating Ayah Preview Bubble during scrubbing/browsing.
+    public func ayahPreviewSnippet(forPage page: Int, maxWords: Int = 6) -> String {
+        let data = pageData(for: page)
+        let raw = data.lines.first(where: { $0.kind == .ayahLine && !$0.textQPCHafs.isEmpty })?.textQPCHafs
+            ?? data.ayahs.first?.textQPCHafs
+            ?? ""
+        let words = raw.split(whereSeparator: { $0.isWhitespace })
+        guard !words.isEmpty else { return data.surahNameAr }
+        let prefixWords = words.prefix(max(1, maxWords)).joined(separator: " ")
+        return words.count > maxWords ? "\(prefixWords)…" : prefixWords
     }
 
     /// Opens a Sunnah reading (e.g. Friday Surah Al-Kahf p. 293) in an isolated ephemeral bookmark slot

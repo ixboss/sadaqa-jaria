@@ -9,8 +9,13 @@
 // ============================================================================
 
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
 
 public struct V2MushafPagerView: View {
+    public static let keepScreenAwakeStorageKey = "sadaqa.v2.mushaf.keepScreenAwake"
+
     @ObservedObject private var viewModel: V2MushafViewModel
     @ObservedObject private var l10n: V2L10n
     private let palette: AtharTheme.Palette
@@ -20,8 +25,16 @@ public struct V2MushafPagerView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @AppStorage(V2MushafPageTurnMode.storageKey) private var preferredTurnModeRaw: String = V2MushafPageTurnMode.horizontalSlide.rawValue
+    @AppStorage(V2MushafReadingTheme.storageKey) private var readingThemeRaw: String = ""
+    @AppStorage(V2MushafPagerView.keepScreenAwakeStorageKey) private var keepScreenAwake: Bool = false
     @State private var showSpineNavigator: Bool = false
     @State private var showMushafSettings: Bool = false
+    @State private var showOfflineSearch: Bool = false
+    @State private var scrubPreviewPage: Int? = nil
+
+    private var activePalette: AtharTheme.Palette {
+        readingThemeRaw.isEmpty ? palette : V2MushafReadingTheme.resolved(rawValue: readingThemeRaw, fallbackPalette: palette).palette
+    }
 
     @MainActor
     public init(
@@ -95,7 +108,7 @@ public struct V2MushafPagerView: View {
                         V2MushafSpineNavigator(
                             isPresented: $showSpineNavigator,
                             currentPage: viewModel.currentPage,
-                            palette: palette,
+                            palette: activePalette,
                             useArabicIndicDigits: useArabicIndicDigits
                         ) { targetPage in
                             viewModel.goToPage(targetPage)
@@ -103,25 +116,53 @@ public struct V2MushafPagerView: View {
                     }
                 }
         }
-        .background(palette.canvas.ignoresSafeArea())
+        .background(activePalette.canvas.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
         .toolbar(.hidden, for: .tabBar)
-        .onAppear { viewModel.setCleanMode(true) }
+        .onAppear {
+            viewModel.setCleanMode(true)
+            #if canImport(UIKit)
+            UIApplication.shared.isIdleTimerDisabled = keepScreenAwake
+            #endif
+        }
+        .onChange(of: keepScreenAwake) { _, newValue in
+            #if canImport(UIKit)
+            UIApplication.shared.isIdleTimerDisabled = newValue
+            #endif
+        }
+        .onDisappear {
+            #if canImport(UIKit)
+            UIApplication.shared.isIdleTimerDisabled = false
+            #endif
+        }
         .sheet(isPresented: $showMushafSettings) {
             V2MushafSettingsSheet(
                 viewModel: viewModel,
                 l10n: l10n,
                 preferredTurnModeRaw: $preferredTurnModeRaw,
+                readingThemeRaw: $readingThemeRaw,
+                keepScreenAwake: $keepScreenAwake,
                 isReduceMotionEnabled: reduceMotion,
-                palette: palette
+                palette: activePalette
             )
+        }
+        .sheet(isPresented: $showOfflineSearch) {
+            V2MushafOfflineSearchSheet(
+                viewModel: viewModel,
+                l10n: l10n,
+                palette: activePalette,
+                useArabicIndicDigits: useArabicIndicDigits
+            ) { page in
+                showOfflineSearch = false
+                viewModel.goToPage(page)
+            }
         }
         .sheet(item: $viewModel.selectedAyahForSheet) { ayah in
             V2MushafTafsirAndShareView(
                 ayah: ayah,
                 tafsir: viewModel.tafsirAndTranslation(for: ayah),
                 isBookmarked: viewModel.isBookmarked(page: ayah.page, ayahNumber: ayah.ayahNumber),
-                palette: palette,
+                palette: activePalette,
                 useArabicIndicDigits: useArabicIndicDigits,
                 onToggleBookmark: { viewModel.toggleBookmark(ayah: ayah) }
             )
@@ -137,7 +178,7 @@ public struct V2MushafPagerView: View {
             pagerContent
         case .singleCentered(let maxWidth):
             ZStack {
-                palette.canvas.ignoresSafeArea()
+                activePalette.canvas.ignoresSafeArea()
                 pagerContent
                     .frame(maxWidth: maxWidth, maxHeight: .infinity)
             }
@@ -155,7 +196,7 @@ public struct V2MushafPagerView: View {
             V2MushafPageCanvas(
                 viewModel: viewModel,
                 pageData: rightData,
-                palette: palette,
+                palette: activePalette,
                 useArabicIndicDigits: useArabicIndicDigits,
                 isActiveOrPrefetchWindow: true,
                 onToggleCleanMode: toggleHUD,
@@ -165,7 +206,7 @@ public struct V2MushafPagerView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             Rectangle()
-                .fill(palette.border.opacity(0.85))
+                .fill(activePalette.border.opacity(0.85))
                 .frame(width: 1)
                 .padding(.vertical, 12)
 
@@ -173,7 +214,7 @@ public struct V2MushafPagerView: View {
                 V2MushafPageCanvas(
                     viewModel: viewModel,
                     pageData: leftData,
-                    palette: palette,
+                    palette: activePalette,
                     useArabicIndicDigits: useArabicIndicDigits,
                     isActiveOrPrefetchWindow: true,
                     onToggleCleanMode: toggleHUD,
@@ -182,7 +223,7 @@ public struct V2MushafPagerView: View {
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                palette.canvas
+                activePalette.canvas
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
@@ -217,7 +258,7 @@ public struct V2MushafPagerView: View {
             V2MushafUIKitPagerRepresentable(
                 viewModel: viewModel,
                 mode: effectiveTurnMode,
-                palette: palette,
+                palette: activePalette,
                 useArabicIndicDigits: useArabicIndicDigits,
                 onToggleCleanMode: toggleHUD,
                 onSelectAyah: { ayah in viewModel.selectedAyahForSheet = ayah },
@@ -236,7 +277,7 @@ public struct V2MushafPagerView: View {
             V2MushafPageCanvas(
                 viewModel: viewModel,
                 pageData: viewModel.activePageData,
-                palette: palette,
+                palette: activePalette,
                 useArabicIndicDigits: useArabicIndicDigits,
                 isActiveOrPrefetchWindow: true,
                 onToggleCleanMode: toggleHUD,
@@ -304,21 +345,22 @@ public struct V2MushafPagerView: View {
         .environment(\.layoutDirection, l10n.layoutDirection)
     }
 
-    // MARK: - Top HUD Chrome (Surah Name | Juz, Hizb, Quarter)
+    // MARK: - Decluttered Top HUD Chrome (ONLY Back, Surah Title, Bookmark / Share)
 
     private var topHUDBar: some View {
         let surahTitle = viewModel.activePageData.surahNameAr.isEmpty
             ? V2MushafCatalog.surah(forPage: viewModel.currentPage).nameAr
             : viewModel.activePageData.surahNameAr
+        let marked = viewModel.isBookmarked(page: viewModel.currentPage)
 
-        return HStack(spacing: 4) {
+        return HStack(spacing: 8) {
             if let onClose {
                 Button(action: onClose) {
                     Image(systemName: l10n.isArabic ? "chevron.right" : "chevron.left")
                         .font(.subheadline.weight(.bold))
-                        .foregroundStyle(palette.goldAccent)
+                        .foregroundStyle(activePalette.goldAccent)
                         .frame(width: 34, height: 34)
-                        .background(palette.canvas, in: Circle())
+                        .background(activePalette.canvas, in: Circle())
                         .frame(minWidth: 44, minHeight: 44)
                         .contentShape(Rectangle())
                 }
@@ -326,151 +368,281 @@ public struct V2MushafPagerView: View {
                 .accessibilityLabel(l10n.isArabic ? "العودة للمصحف" : "Back to Hub")
             }
 
-            VStack(alignment: .leading, spacing: 2) {
-                Text(surahTitle)
-                    .font(.subheadline.weight(.bold))
-                    .foregroundStyle(palette.primaryInk)
-                    .lineLimit(1)
-                Text(hudLocationSubtitle)
-                    .font(.caption2)
-                    .foregroundStyle(palette.secondaryInk)
-                    .lineLimit(1)
-                    .atharMonospacedDigits()
-            }
+            Text(surahTitle)
+                .font(.subheadline.weight(.bold))
+                .foregroundStyle(activePalette.primaryInk)
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
 
-            Spacer(minLength: 4)
-
-            Button { showSpineNavigator = true } label: {
-                Image(systemName: "list.bullet.indent")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(palette.goldAccent)
-                    .frame(width: 34, height: 34)
-                    .background(palette.canvas, in: Circle())
-                    .frame(minWidth: 44, minHeight: 44)
-                    .contentShape(Rectangle())
+            if let firstAyah = viewModel.activePageData.ayahs.first {
+                Button { viewModel.selectedAyahForSheet = firstAyah } label: {
+                    Image(systemName: "square.and.arrow.up")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(activePalette.primaryInk)
+                        .frame(width: 34, height: 34)
+                        .background(activePalette.canvas, in: Circle())
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(l10n.isArabic ? "مشاركة وتفسير" : "Share & Tafsir")
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(l10n.isArabic ? "فهرس السور" : "Surah Spine")
-
-            Button { showMushafSettings = true } label: {
-                Image(systemName: "slider.horizontal.3")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(palette.primaryInk)
-                    .frame(width: 34, height: 34)
-                    .background(palette.canvas, in: Circle())
-                    .frame(minWidth: 44, minHeight: 44)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(l10n.t(.mushafSettingsTitle))
-
-            Button { viewModel.toggleHifzMode() } label: {
-                Image(systemName: viewModel.isHifzMode ? "eye.slash.fill" : "eye")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(viewModel.isHifzMode ? palette.activePrayerInk : palette.primaryInk)
-                    .frame(width: 34, height: 34)
-                    .background(viewModel.isHifzMode ? palette.activePrayerHero : palette.canvas, in: Circle())
-                    .frame(minWidth: 44, minHeight: 44)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Toggle Hifz Mode")
 
             Button { viewModel.toggleBookmark() } label: {
-                let marked = viewModel.isBookmarked(page: viewModel.currentPage)
                 Image(systemName: marked ? "bookmark.fill" : "bookmark")
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(marked ? palette.goldAccent : palette.primaryInk)
+                    .foregroundStyle(marked ? activePalette.goldAccent : activePalette.primaryInk)
                     .frame(width: 34, height: 34)
-                    .background(palette.canvas, in: Circle())
+                    .background(activePalette.canvas, in: Circle())
                     .frame(minWidth: 44, minHeight: 44)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Bookmark Page")
+            .accessibilityLabel(l10n.isArabic ? "علامة مرجعية" : "Bookmark Page")
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
-        .background(palette.surface.opacity(0.95), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(palette.border, lineWidth: 1))
+        .padding(.horizontal, 10)
+        .padding(.vertical, 4)
+        .background(activePalette.surface.opacity(0.95), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(activePalette.border, lineWidth: 1))
         .padding(.horizontal, 12)
         .padding(.top, 8)
     }
 
-    // MARK: - Bottom Floating RTL Scrubber HUD
+    // MARK: - Bottom Thumb-Zone Stack (12pt above bottom safe area, zero reflow)
 
     private func bottomHUDBar(isTwoPageSpread: Bool) -> some View {
-        let step = isTwoPageSpread ? 2 : 1
-        return VStack(spacing: 8) {
-            HStack(spacing: 6) {
-                Button {
-                    viewModel.goToPage(min(V2MushafViewModel.maxPage, viewModel.currentPage + step))
-                } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.subheadline.weight(.bold))
-                        .foregroundStyle(viewModel.currentPage < V2MushafViewModel.maxPage ? palette.emeraldAccent : palette.secondaryInk)
-                        .frame(minWidth: 44, minHeight: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .disabled(viewModel.currentPage >= V2MushafViewModel.maxPage)
+        let _ = isTwoPageSpread
+        let previewPage = scrubPreviewPage ?? viewModel.currentPage
+        let previewSurah = V2MushafScrubberMath.shortSurahName(forPage: previewPage, isArabic: l10n.isArabic)
+        let previewSnippet = viewModel.ayahPreviewSnippet(forPage: previewPage, maxWords: 6)
+        let marked = viewModel.isBookmarked(page: viewModel.currentPage)
 
+        return VStack(spacing: 8) {
+            // 1. Floating Ayah Preview Bubble + 1-tap Green Undo-Jump Back button
+            if scrubPreviewPage != nil || viewModel.undoJumpAnchorPage != nil {
+                HStack(spacing: 8) {
+                    if let anchor = viewModel.undoJumpAnchorPage {
+                        Button {
+                            viewModel.undoJump()
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: "arrow.uturn.backward")
+                                    .font(.caption.weight(.bold))
+                                Text(DigitFormatter.format(
+                                    l10n.isArabic ? "ص \(anchor)" : "p. \(anchor)",
+                                    useArabicIndic: useArabicIndicDigits
+                                ))
+                                .font(.caption.weight(.bold))
+                                .atharMonospacedDigits()
+                            }
+                            .foregroundStyle(activePalette.activePrayerInk)
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 8)
+                            .background(activePalette.activePrayerHero, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(l10n.isArabic ? "العودة للصفحة السابقة" : "Undo Jump Back")
+                    }
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(previewSnippet)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(activePalette.primaryInk)
+                            .lineLimit(1)
+                            .environment(\.layoutDirection, .rightToLeft)
+                        Text(DigitFormatter.format(
+                            l10n.isArabic ? "\(previewSurah) · ص \(previewPage)" : "\(previewSurah) · p. \(previewPage)",
+                            useArabicIndic: useArabicIndicDigits
+                        ))
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(activePalette.goldAccent)
+                        .atharMonospacedDigits()
+                        .lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background(activePalette.surface.opacity(0.96), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(activePalette.border, lineWidth: 1))
+                }
+                .environment(\.layoutDirection, l10n.layoutDirection)
+            }
+
+            // 2. 120fps RTL Canvas Ruler Tick Scrubber + Bottom Control Bar
+            VStack(spacing: 10) {
                 V2MushafScrubberView(
                     currentPage: viewModel.currentPage,
                     l10n: l10n,
-                    palette: palette,
-                    useArabicIndicDigits: useArabicIndicDigits
-                ) { targetPage in
-                    viewModel.goToPage(targetPage)
-                }
+                    palette: activePalette,
+                    useArabicIndicDigits: useArabicIndicDigits,
+                    bookmarkedPages: viewModel.bookmarkedPages,
+                    onPreviewPageChanged: { page in
+                        scrubPreviewPage = page
+                    },
+                    onCommitPage: { targetPage in
+                        scrubPreviewPage = nil
+                        viewModel.goToPage(targetPage)
+                    }
+                )
 
-                Button {
-                    viewModel.goToPage(max(V2MushafViewModel.minPage, viewModel.currentPage - step))
-                } label: {
-                    Image(systemName: "chevron.right")
-                        .font(.subheadline.weight(.bold))
-                        .foregroundStyle(viewModel.currentPage > V2MushafViewModel.minPage ? palette.emeraldAccent : palette.secondaryInk)
-                        .frame(minWidth: 44, minHeight: 44)
-                        .contentShape(Rectangle())
+                // 3. Bottom Control Bar: Reading Settings capsule + Offline FTS5 Search + Bookmark
+                HStack(spacing: 10) {
+                    Button { showMushafSettings = true } label: {
+                        Label(
+                            l10n.isArabic ? "إعدادات القراءة" : "Reading Settings",
+                            systemImage: "slider.horizontal.3"
+                        )
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(activePalette.primaryInk)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 9)
+                        .background(activePalette.canvas, in: Capsule())
+                        .overlay(Capsule().strokeBorder(activePalette.border, lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(l10n.t(.mushafSettingsTitle))
+
+                    Spacer(minLength: 4)
+
+                    Button { showOfflineSearch = true } label: {
+                        Image(systemName: "magnifyingglass")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(activePalette.primaryInk)
+                            .frame(width: 36, height: 36)
+                            .background(activePalette.canvas, in: Circle())
+                            .overlay(Circle().strokeBorder(activePalette.border, lineWidth: 1))
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(l10n.isArabic ? "بحث في القرآن" : "Offline Quran Search")
+
+                    Button { viewModel.toggleBookmark() } label: {
+                        Image(systemName: marked ? "bookmark.fill" : "bookmark")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(marked ? activePalette.goldAccent : activePalette.primaryInk)
+                            .frame(width: 36, height: 36)
+                            .background(activePalette.canvas, in: Circle())
+                            .overlay(Circle().strokeBorder(activePalette.border, lineWidth: 1))
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(l10n.isArabic ? "حفظ علامة" : "Toggle Bookmark")
                 }
-                .buttonStyle(.plain)
-                .disabled(viewModel.currentPage <= V2MushafViewModel.minPage)
+                .environment(\.layoutDirection, l10n.layoutDirection)
             }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(activePalette.surface.opacity(0.96), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(activePalette.border, lineWidth: 1))
+        }
+        .padding(.horizontal, 12)
+        .padding(.bottom, 12)
+    }
+}
 
-            HStack(spacing: 10) {
-                if let firstAyah = viewModel.activePageData.ayahs.first {
-                    Button { viewModel.selectedAyahForSheet = firstAyah } label: {
-                        Label(l10n.isArabic ? "تفسير ومشاركة" : "Tafsir & Share", systemImage: "text.book.closed.fill")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(palette.primaryInk)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .background(palette.canvas, in: Capsule())
-                    }
-                    .buttonStyle(.plain)
-                }
-                Spacer(minLength: 4)
-                if viewModel.isHifzMode {
-                    Button { viewModel.revealAllHifzAyahsOnCurrentPage() } label: {
-                        Text(l10n.isArabic ? "إظهار الكل" : "Reveal All")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(palette.goldAccent)
-                    }
-                    .buttonStyle(.plain)
-                }
-                Button(action: toggleHUD) {
-                    Label(l10n.isArabic ? "قراءة صافية" : "Clean", systemImage: "arrow.up.left.and.arrow.down.right")
-                        .font(.caption.weight(.semibold))
+// MARK: - Compact Offline FTS5 Quran Search Sheet
+
+private struct V2MushafOfflineSearchSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject var viewModel: V2MushafViewModel
+    @ObservedObject var l10n: V2L10n
+    let palette: AtharTheme.Palette
+    let useArabicIndicDigits: Bool
+    let onSelectPage: (Int) -> Void
+
+    @State private var query: String = ""
+    @State private var results: [CoreAyahSearchHit] = []
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 10) {
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass")
                         .foregroundStyle(palette.secondaryInk)
+                    TextField(
+                        l10n.isArabic ? "ابحث في آيات القرآن..." : "Search Quran offline...",
+                        text: $query
+                    )
+                    .foregroundStyle(palette.primaryInk)
+                    .submitLabel(.search)
+                    .onChange(of: query) { _, newValue in
+                        results = viewModel.searchAyahs(query: newValue, limit: 30)
+                    }
+                    if !query.isEmpty {
+                        Button {
+                            query = ""
+                            results = []
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundStyle(palette.secondaryInk)
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
-                .buttonStyle(.plain)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .background(palette.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(palette.border, lineWidth: 1))
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+
+                if results.isEmpty {
+                    Spacer()
+                    Text(query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                         ? (l10n.isArabic ? "بحث فوري غير متصل في جميع آيات المصحف" : "Instant offline search across all ayahs")
+                         : (l10n.isArabic ? "لا توجد نتائج مطابقة" : "No matching ayahs"))
+                        .font(.subheadline)
+                        .foregroundStyle(palette.secondaryInk)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 24)
+                    Spacer()
+                } else {
+                    List(results) { hit in
+                        let surah = V2MushafCatalog.surah(forPage: Int(hit.page))
+                        Button {
+                            onSelectPage(Int(hit.page))
+                        } label: {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(hit.textUthmani)
+                                    .font(V2MushafTypography.uthmaniFont(size: 18))
+                                    .foregroundStyle(palette.primaryInk)
+                                    .lineLimit(2)
+                                    .environment(\.layoutDirection, .rightToLeft)
+                                HStack {
+                                    Text(l10n.isArabic ? surah.nameAr : surah.nameEn)
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(palette.goldAccent)
+                                    Spacer()
+                                    Text(DigitFormatter.format(
+                                        l10n.isArabic ? "آية \(hit.numberInSurah) · ص \(hit.page)" : "Ayah \(hit.numberInSurah) · p. \(hit.page)",
+                                        useArabicIndic: useArabicIndicDigits
+                                    ))
+                                    .font(.caption2)
+                                    .foregroundStyle(palette.secondaryInk)
+                                    .atharMonospacedDigits()
+                                }
+                            }
+                            .padding(.vertical, 4)
+                        }
+                        .listRowBackground(palette.surface)
+                    }
+                    .listStyle(.plain)
+                    .scrollContentBackground(.hidden)
+                }
+            }
+            .background(palette.canvas.ignoresSafeArea())
+            .navigationTitle(l10n.isArabic ? "بحث في المصحف" : "Quran Search")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(l10n.t(.done)) { dismiss() }
+                        .foregroundStyle(palette.goldAccent)
+                }
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .background(palette.surface.opacity(0.95), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(palette.border, lineWidth: 1))
-        .padding(.horizontal, 12)
-        .padding(.bottom, 10)
+        .environment(\.layoutDirection, l10n.layoutDirection)
+        .presentationDetents([.medium, .large])
     }
 }

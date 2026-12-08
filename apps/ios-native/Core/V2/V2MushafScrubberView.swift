@@ -1,20 +1,69 @@
 // ============================================================================
-// V2MushafScrubberView.swift — Zero-Lag RTL Mushaf Page Scrubber (Pages 1...604)
-// - 3pt emerald rail + 14pt gold thumb inside 48pt hit target.
-// - Authentic Arabic RTL mapping: right endpoint = page 1, left = page 604.
-// - 40pt Fine Mode: lifting finger >=40pt above rail anchors current page/X
-//   and moves 1 page per 8pt horizontal travel; re-anchors cleanly on exit.
-// - Local `previewPage` only during drag (ZERO Mushaf canvas re-renders);
-//   commits ONCE in `.onEnded` with `.sensoryFeedback(.selection, trigger:)`.
+// V2MushafScrubberView.swift — 120fps RTL Canvas Ruler Tick Scrubber (1...604)
+// - Authentic Arabic RTL mapping: Page 1 far RIGHT -> Page 604 far LEFT.
+// - Fixed gold center needle, 7pt/page pitch, tall #A7E8B5 Juz ticks,
+//   #D4B56A bookmark diamonds, metadata row (Juz | Page & Surah | Hizb).
+// - Dual-gear haptics: light 0.35 page tick / 0.85 Juz tick.
+// - Local previewPage during drag (ZERO Mushaf canvas re-renders); commits ONCE
+//   on drag end + records undo-jump anchor when jumping >2 pages.
 // ============================================================================
 
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
+
+public struct V2MushafUndoJumpTracker: Equatable, Sendable {
+    public static let minJumpDeltaPages: Int = 2
+    public private(set) var anchorPage: Int?
+
+    public init(anchorPage: Int? = nil) {
+        self.anchorPage = anchorPage.map { V2MushafScrubberMath.clampedPage($0) }
+    }
+
+    public mutating func recordJump(from previousPage: Int, to targetPage: Int) {
+        let prev = V2MushafScrubberMath.clampedPage(previousPage)
+        let next = V2MushafScrubberMath.clampedPage(targetPage)
+        if let existing = anchorPage, existing == next {
+            anchorPage = nil
+            return
+        }
+        if abs(next - prev) > Self.minJumpDeltaPages {
+            if anchorPage == nil {
+                anchorPage = prev
+            }
+        }
+    }
+
+    @discardableResult
+    public mutating func consumeUndoJump() -> Int? {
+        guard let target = anchorPage else { return nil }
+        anchorPage = nil
+        return target
+    }
+
+    public mutating func clear() {
+        anchorPage = nil
+    }
+}
+
+public enum V2MushafRulerHapticGear: Equatable, Sendable {
+    case none
+    case pageTick(intensity: CGFloat)
+    case juzTick(intensity: CGFloat)
+}
 
 public enum V2MushafScrubberMath {
     public static let minPage: Int = 1
     public static let maxPage: Int = 604
     public static let fineModeLiftThreshold: CGFloat = 40.0
     public static let fineModePointsPerPage: CGFloat = 8.0
+    public static let rulerPitchPointsPerPage: CGFloat = 7.0
+    public static let pageTickHapticIntensity: CGFloat = 0.35
+    public static let juzTickHapticIntensity: CGFloat = 0.85
+    public static let juzTickHex: String = "#A7E8B5"
+    public static let bookmarkDiamondHex: String = "#D4B56A"
+    public static let juzStartPageSet: Set<Int> = Set(V2MushafCatalog.juzStartPages)
 
     public static func clampedPage(_ page: Int) -> Int {
         min(max(page, minPage), maxPage)
@@ -37,6 +86,36 @@ public enum V2MushafScrubberMath {
     public static func fineModePage(anchorPage: Int, anchorX: CGFloat, currentX: CGFloat) -> Int {
         let deltaPages = Int((Double(anchorX - currentX) / Double(fineModePointsPerPage)).rounded())
         return clampedPage(anchorPage + deltaPages)
+    }
+
+    /// 120fps RTL Ruler tick X position: Page 1 far RIGHT (`> centerX`), Page 604 far LEFT (`< centerX`).
+    public static func rulerTickX(
+        forPage page: Int,
+        centerPage: Double,
+        centerX: CGFloat,
+        pitch: CGFloat = rulerPitchPointsPerPage
+    ) -> CGFloat {
+        centerX - CGFloat(Double(page) - centerPage) * pitch
+    }
+
+    /// Maps RTL ruler drag translation to fractional page: dragging tape right (+dx) brings higher pages (left) under needle.
+    public static func rulerFractionalPage(
+        anchorPage: Double,
+        dragTranslationX: CGFloat,
+        pitch: CGFloat = rulerPitchPointsPerPage
+    ) -> Double {
+        guard pitch > 0 else { return anchorPage }
+        let raw = anchorPage + Double(dragTranslationX / pitch)
+        return min(max(raw, Double(minPage)), Double(maxPage))
+    }
+
+    /// Dual-gear haptics: light 0.35 on page tick crossing, 0.85 on Juz boundary crossing.
+    public static func rulerHapticGear(previousPage: Int?, newPage: Int) -> V2MushafRulerHapticGear {
+        guard let prev = previousPage, prev != newPage else { return .none }
+        if shouldFireJuzSelectionHaptic(previousPage: prev, newPage: newPage) {
+            return .juzTick(intensity: juzTickHapticIntensity)
+        }
+        return .pageTick(intensity: pageTickHapticIntensity)
     }
 
     public static func clampedBubbleCenterX(thumbX: CGFloat, railWidth: CGFloat, bubbleWidth: CGFloat) -> CGFloat {
@@ -67,20 +146,15 @@ public struct V2MushafScrubberView: View {
     @ObservedObject private var l10n: V2L10n
     private let palette: AtharTheme.Palette
     private let useArabicIndicDigits: Bool
+    private let bookmarkedPages: Set<Int>
+    private let onPreviewPageChanged: ((Int?) -> Void)?
     private let onCommitPage: (Int) -> Void
 
-    @State private var previewPage: Int? = nil
+    @State private var dragFractionalPage: Double? = nil
+    @State private var dragStartPage: Double = 1.0
+    @State private var lastHapticPage: Int? = nil
     @State private var isDragging: Bool = false
-    @State private var isFineMode: Bool = false
-    @State private var fineAnchorPage: Int = 1
-    @State private var fineAnchorX: CGFloat = 0
-    @State private var coarseOffsetX: CGFloat = 0
-    @State private var juzHapticTrigger: Int = 0
     @State private var commitTrigger: Int = 0
-
-    private let thumbDiameter: CGFloat = 14
-    private let railHeight: CGFloat = 3
-    private let estimatedBubbleWidth: CGFloat = 148
 
     @MainActor
     public init(
@@ -88,158 +162,186 @@ public struct V2MushafScrubberView: View {
         l10n: V2L10n,
         palette: AtharTheme.Palette,
         useArabicIndicDigits: Bool,
+        bookmarkedPages: Set<Int> = [],
+        onPreviewPageChanged: ((Int?) -> Void)? = nil,
         onCommitPage: @escaping (Int) -> Void
     ) {
         self.currentPage = V2MushafScrubberMath.clampedPage(currentPage)
         self.l10n = l10n
         self.palette = palette
         self.useArabicIndicDigits = useArabicIndicDigits
+        self.bookmarkedPages = bookmarkedPages
+        self.onPreviewPageChanged = onPreviewPageChanged
         self.onCommitPage = onCommitPage
     }
 
-    private var activeDisplayPage: Int {
-        previewPage ?? currentPage
+    private var activeFractionalPage: Double {
+        dragFractionalPage ?? Double(currentPage)
     }
 
-    private func previewCapsuleText(for page: Int) -> String {
-        let surahName = V2MushafScrubberMath.shortSurahName(forPage: page, isArabic: l10n.isArabic)
-        let pagePart = l10n.isArabic ? "ص \(page)" : "p. \(page)"
-        let base = "\(surahName) · \(pagePart)"
-        let formatted = DigitFormatter.format(base, useArabicIndic: useArabicIndicDigits)
-        if isFineMode {
-            return l10n.isArabic ? "دقيق · \(formatted)" : "Fine · \(formatted)"
+    private var activeDisplayPage: Int {
+        V2MushafScrubberMath.clampedPage(Int(activeFractionalPage.rounded()))
+    }
+
+    @MainActor
+    private func fireDualGearHaptic(for gear: V2MushafRulerHapticGear) {
+        #if canImport(UIKit)
+        switch gear {
+        case .none:
+            break
+        case .pageTick(let intensity):
+            let gen = UIImpactFeedbackGenerator(style: .light)
+            gen.impactOccurred(intensity: intensity)
+        case .juzTick(let intensity):
+            let gen = UIImpactFeedbackGenerator(style: .medium)
+            gen.impactOccurred(intensity: intensity)
         }
-        return formatted
+        #endif
     }
 
     public var body: some View {
-        GeometryReader { geo in
-            let width = max(geo.size.width, 1)
-            let railCenterY = geo.size.height * 0.5
-            let rawThumbX = V2MushafScrubberMath.rtlX(forPage: activeDisplayPage, width: width)
-            let halfThumb = thumbDiameter * 0.5
-            let thumbX = min(max(rawThumbX, halfThumb), max(halfThumb, width - halfThumb))
-            let activeFillWidth = max(0, width - thumbX)
-            let bubbleCenterX = V2MushafScrubberMath.clampedBubbleCenterX(
-                thumbX: thumbX,
-                railWidth: width,
-                bubbleWidth: estimatedBubbleWidth
-            )
+        let meta = V2MushafCatalog.hizbAndQuarter(forPage: activeDisplayPage)
+        let shortSurah = V2MushafScrubberMath.shortSurahName(forPage: activeDisplayPage, isArabic: l10n.isArabic)
+        let juzLabel = DigitFormatter.format(
+            l10n.isArabic ? "الجزء \(meta.juz)" : "Juz \(meta.juz)",
+            useArabicIndic: useArabicIndicDigits
+        )
+        let centerLabel = DigitFormatter.format(
+            l10n.isArabic ? "ص \(activeDisplayPage) · \(shortSurah)" : "p. \(activeDisplayPage) · \(shortSurah)",
+            useArabicIndic: useArabicIndicDigits
+        )
+        let hizbLabel = DigitFormatter.format(
+            l10n.isArabic ? "الحزب \(meta.hizb)" : "Hizb \(meta.hizb)",
+            useArabicIndic: useArabicIndicDigits
+        )
 
-            ZStack(alignment: .leading) {
-                // Full-width base rail (3pt)
-                Capsule()
-                    .fill(palette.border)
-                    .frame(width: width, height: railHeight)
-                    .position(x: width * 0.5, y: railCenterY)
+        VStack(spacing: 6) {
+            // 120fps RTL Canvas Ruler Tick Scrubber (Page 1 far RIGHT -> Page 604 far LEFT)
+            Canvas { ctx, size in
+                let centerX = size.width * 0.5
+                let baselineY = size.height - 6
+                let pitch = V2MushafScrubberMath.rulerPitchPointsPerPage
+                let centerPage = activeFractionalPage
+                let halfVisible = Int(ceil(size.width / (2.0 * pitch))) + 2
+                let centerInt = Int(centerPage.rounded())
+                let minVisible = max(V2MushafScrubberMath.minPage, centerInt - halfVisible)
+                let maxVisible = min(V2MushafScrubberMath.maxPage, centerInt + halfVisible)
 
-                // Emerald progress fill from physical RIGHT (page 1) leftward to thumb
-                Capsule()
-                    .fill(palette.emeraldAccent)
-                    .frame(width: activeFillWidth, height: railHeight)
-                    .position(x: thumbX + (activeFillWidth * 0.5), y: railCenterY)
+                let juzColor = AtharTheme.color(hex: V2MushafScrubberMath.juzTickHex)
+                let bookmarkColor = AtharTheme.color(hex: V2MushafScrubberMath.bookmarkDiamondHex)
+                let majorColor = palette.secondaryInk.opacity(0.65)
+                let minorColor = palette.secondaryInk.opacity(0.32)
+                let needleColor = palette.goldAccent
 
-                // 14pt gold thumb
-                Circle()
-                    .fill(palette.goldAccent)
-                    .frame(width: thumbDiameter, height: thumbDiameter)
-                    .overlay(
-                        Circle()
-                            .strokeBorder(AtharTheme.color(hex: AtharTheme.Hex.darkCanvas), lineWidth: 1.5)
+                for page in minVisible...maxVisible {
+                    let x = V2MushafScrubberMath.rulerTickX(forPage: page, centerPage: centerPage, centerX: centerX, pitch: pitch)
+                    guard x >= -4 && x <= size.width + 4 else { continue }
+
+                    let isJuz = V2MushafScrubberMath.juzStartPageSet.contains(page)
+                    let isMajor = (page % 5 == 0)
+                    let tickHeight: CGFloat = isJuz ? 24 : (isMajor ? 14 : 8)
+                    let tickWidth: CGFloat = isJuz ? 2.0 : (isMajor ? 1.25 : 1.0)
+                    let tickRect = CGRect(
+                        x: x - (tickWidth * 0.5),
+                        y: baselineY - tickHeight,
+                        width: tickWidth,
+                        height: tickHeight
                     )
-                    .position(x: thumbX, y: railCenterY)
+                    let tickPath = Path(roundedRect: tickRect, cornerRadius: tickWidth * 0.5)
+                    ctx.fill(tickPath, with: .color(isJuz ? juzColor : (isMajor ? majorColor : minorColor)))
 
-                // Floating #13241C preview capsule 10pt above thumb (zero animation, clamped)
-                if isDragging {
-                    Text(previewCapsuleText(for: activeDisplayPage))
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(AtharTheme.color(hex: AtharTheme.Hex.darkPrimaryInk))
-                        .atharMonospacedDigits()
-                        .lineLimit(1)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(
-                            AtharTheme.color(hex: AtharTheme.Hex.darkSurface),
-                            in: Capsule()
-                        )
-                        .overlay(
-                            Capsule()
-                                .strokeBorder(
-                                    isFineMode ? palette.emeraldAccent : palette.goldAccent.opacity(0.65),
-                                    lineWidth: 1
-                                )
-                        )
-                        .fixedSize()
-                        .position(x: bubbleCenterX, y: railCenterY - halfThumb - 10 - 15)
-                        .allowsHitTesting(false)
-                        .transaction { $0.animation = nil }
+                    if bookmarkedPages.contains(page) {
+                        let dSize: CGFloat = 5.0
+                        let dCenterY = baselineY - tickHeight - 5.5
+                        var diamond = Path()
+                        diamond.move(to: CGPoint(x: x, y: dCenterY - dSize * 0.5))
+                        diamond.addLine(to: CGPoint(x: x + dSize * 0.5, y: dCenterY))
+                        diamond.addLine(to: CGPoint(x: x, y: dCenterY + dSize * 0.5))
+                        diamond.addLine(to: CGPoint(x: x - dSize * 0.5, y: dCenterY))
+                        diamond.closeSubpath()
+                        ctx.fill(diamond, with: .color(bookmarkColor))
+                    }
                 }
+
+                // Fixed Gold Center Needle
+                let needleRect = CGRect(x: centerX - 1.25, y: 4, width: 2.5, height: size.height - 6)
+                ctx.fill(Path(roundedRect: needleRect, cornerRadius: 1.25), with: .color(needleColor))
+
+                // Needle top diamond indicator
+                var cap = Path()
+                cap.move(to: CGPoint(x: centerX, y: 1))
+                cap.addLine(to: CGPoint(x: centerX + 3.5, y: 5))
+                cap.addLine(to: CGPoint(x: centerX - 3.5, y: 5))
+                cap.closeSubpath()
+                ctx.fill(cap, with: .color(needleColor))
             }
-            .frame(width: width, height: geo.size.height)
+            .frame(height: 40)
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 0, coordinateSpace: .local)
                     .onChanged { value in
                         if !isDragging {
                             isDragging = true
-                            isFineMode = false
-                            coarseOffsetX = 0
+                            dragStartPage = Double(currentPage)
+                            lastHapticPage = currentPage
                         }
-                        let liftAboveRail = railCenterY - value.location.y
-                        if !isFineMode && liftAboveRail >= V2MushafScrubberMath.fineModeLiftThreshold {
-                            isFineMode = true
-                            fineAnchorPage = previewPage ?? currentPage
-                            fineAnchorX = value.location.x
-                        } else if isFineMode && liftAboveRail < V2MushafScrubberMath.fineModeLiftThreshold {
-                            isFineMode = false
-                            let anchoredPage = previewPage ?? currentPage
-                            coarseOffsetX = value.location.x - V2MushafScrubberMath.rtlX(forPage: anchoredPage, width: width)
+                        let fractional = V2MushafScrubberMath.rulerFractionalPage(
+                            anchorPage: dragStartPage,
+                            dragTranslationX: value.translation.width
+                        )
+                        dragFractionalPage = fractional
+                        let snapped = V2MushafScrubberMath.clampedPage(Int(fractional.rounded()))
+                        let gear = V2MushafScrubberMath.rulerHapticGear(previousPage: lastHapticPage, newPage: snapped)
+                        if gear != .none {
+                            fireDualGearHaptic(for: gear)
+                            lastHapticPage = snapped
                         }
-
-                        let previousPreview = previewPage ?? currentPage
-                        let nextPreview: Int
-                        if isFineMode {
-                            nextPreview = V2MushafScrubberMath.fineModePage(
-                                anchorPage: fineAnchorPage,
-                                anchorX: fineAnchorX,
-                                currentX: value.location.x
-                            )
-                        } else {
-                            nextPreview = V2MushafScrubberMath.rtlPage(
-                                forX: value.location.x - coarseOffsetX,
-                                width: width
-                            )
-                        }
-                        if V2MushafScrubberMath.shouldFireJuzSelectionHaptic(previousPage: previousPreview, newPage: nextPreview) {
-                            juzHapticTrigger += 1
-                        }
-                        previewPage = nextPreview
+                        onPreviewPageChanged?(snapped)
                     }
                     .onEnded { _ in
-                        let finalPage = previewPage ?? currentPage
+                        let finalPage = activeDisplayPage
                         isDragging = false
-                        isFineMode = false
-                        coarseOffsetX = 0
-                        previewPage = nil
+                        dragFractionalPage = nil
+                        lastHapticPage = nil
+                        onPreviewPageChanged?(nil)
                         if finalPage != currentPage {
                             commitTrigger += 1
                             onCommitPage(finalPage)
                         }
                     }
             )
+            .environment(\.layoutDirection, .leftToRight)
+
+            // Metadata Row: Juz | Page & Surah | Hizb
+            HStack(spacing: 6) {
+                Text(juzLabel)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(palette.emeraldAccent)
+                    .atharMonospacedDigits()
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Text(centerLabel)
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(palette.primaryInk)
+                    .atharMonospacedDigits()
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Text(hizbLabel)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(palette.secondaryInk)
+                    .atharMonospacedDigits()
+                    .lineLimit(1)
+            }
+            .environment(\.layoutDirection, l10n.layoutDirection)
         }
-        .frame(height: 48)
-        .contentShape(Rectangle())
-        .environment(\.layoutDirection, .leftToRight)
-        .sensoryFeedback(.selection, trigger: juzHapticTrigger)
         .sensoryFeedback(.selection, trigger: commitTrigger)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(l10n.isArabic ? "شريط تصفح صفحات المصحف" : "Mushaf Page Scrubber")
+        .accessibilityLabel(l10n.isArabic ? "مسطرة تصفح صفحات المصحف" : "Mushaf Page Ruler Scrubber")
         .accessibilityValue(
             DigitFormatter.format(
                 l10n.isArabic
-                    ? "\(V2MushafScrubberMath.shortSurahName(forPage: activeDisplayPage, isArabic: true))، صفحة \(activeDisplayPage) من 604"
-                    : "\(V2MushafScrubberMath.shortSurahName(forPage: activeDisplayPage, isArabic: false)), Page \(activeDisplayPage) of 604",
+                    ? "\(shortSurah)، صفحة \(activeDisplayPage) من 604، الجزء \(meta.juz)، الحزب \(meta.hizb)"
+                    : "\(shortSurah), Page \(activeDisplayPage) of 604, Juz \(meta.juz), Hizb \(meta.hizb)",
                 useArabicIndic: useArabicIndicDigits
             )
         )

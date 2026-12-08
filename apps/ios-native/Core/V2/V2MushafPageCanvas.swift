@@ -11,28 +11,121 @@
 
 import SwiftUI
 
-// MARK: - Mushaf Light/Dark High-Contrast Ink & Rosette Tokens
+// MARK: - Mushaf Light/Dark High-Contrast Ink, Rosette & Reading Theme Tokens
 
 public extension AtharTheme.Hex {
-    /// Warm ink on Light `#F7F4EC` paper (>= 15:1 WCAG AAA).
+    /// Deep charcoal ink on Light `#F7F4EC` paper (>= 15:1 WCAG AAA).
     static let lightMushafInk = "#1E1A14"
-    /// Softened off-white Quran ink on Dark `#0C1813` canvas to reduce OLED halation.
-    static let darkMushafInk = "#E6EDE7"
+    /// Warm off-white Quran ink on Dark `#0C1813` / OLED canvas to reduce halation.
+    static let darkMushafInk = "#F2EFE9"
+    /// OLED Pitch black canvas for night reading.
+    static let oledCanvas = "#000000"
+    static let oledSurface = "#0E1411"
+    static let oledBorder = "#1E2A24"
+    /// Warm Sepia parchment canvas.
+    static let sepiaCanvas = "#F4ECD8"
+    static let sepiaSurface = "#EAE0C8"
+    static let sepiaBorder = "#D4C6A8"
+    static let sepiaSecondaryInk = "#5B4D3D"
+}
+
+/// Reader-specific Mushaf themes selectable live from the Bottom Reading Settings sheet.
+public enum V2MushafReadingTheme: String, CaseIterable, Identifiable, Codable, Sendable {
+    case emeraldDark = "emerald_dark"
+    case oledPitch = "oled_pitch"
+    case warmPaper = "warm_paper"
+    case sepia = "sepia"
+
+    public static let storageKey = "sadaqa.v2.mushaf.readingTheme"
+
+    public var id: String { rawValue }
+
+    public var titleAr: String {
+        switch self {
+        case .emeraldDark: return "زمردي داكن"
+        case .oledPitch: return "أسود OLED"
+        case .warmPaper: return "ورق دافئ"
+        case .sepia: return "سيبيا"
+        }
+    }
+
+    public var titleEn: String {
+        switch self {
+        case .emeraldDark: return "Emerald Dark"
+        case .oledPitch: return "OLED Pitch"
+        case .warmPaper: return "Warm Paper"
+        case .sepia: return "Sepia"
+        }
+    }
+
+    public var swatchHex: String {
+        switch self {
+        case .emeraldDark: return AtharTheme.Hex.darkCanvas
+        case .oledPitch: return AtharTheme.Hex.oledCanvas
+        case .warmPaper: return AtharTheme.Hex.lightCanvas
+        case .sepia: return AtharTheme.Hex.sepiaCanvas
+        }
+    }
+
+    public var isDark: Bool {
+        self == .emeraldDark || self == .oledPitch
+    }
+
+    public var palette: AtharTheme.Palette {
+        switch self {
+        case .emeraldDark:
+            return AtharTheme.dark
+        case .oledPitch:
+            return AtharTheme.Palette(
+                canvasHex: AtharTheme.Hex.oledCanvas,
+                surfaceHex: AtharTheme.Hex.oledSurface,
+                activePrayerHeroHex: AtharTheme.Hex.darkActivePrayerHero,
+                activePrayerInkHex: AtharTheme.Hex.darkActivePrayerInk,
+                emeraldAccentHex: AtharTheme.Hex.darkActivePrayerHero,
+                goldAccentHex: AtharTheme.Hex.darkGoldAccent,
+                primaryInkHex: AtharTheme.Hex.darkPrimaryInk,
+                secondaryInkHex: AtharTheme.Hex.darkSecondaryInk,
+                borderHex: AtharTheme.Hex.oledBorder
+            )
+        case .warmPaper:
+            return AtharTheme.light
+        case .sepia:
+            return AtharTheme.Palette(
+                canvasHex: AtharTheme.Hex.sepiaCanvas,
+                surfaceHex: AtharTheme.Hex.sepiaSurface,
+                activePrayerHeroHex: AtharTheme.Hex.lightActivePrayerHero,
+                activePrayerInkHex: AtharTheme.Hex.lightActivePrayerInk,
+                emeraldAccentHex: AtharTheme.Hex.lightEmeraldAccent,
+                goldAccentHex: AtharTheme.Hex.lightGoldAccent,
+                primaryInkHex: AtharTheme.Hex.lightMushafInk,
+                secondaryInkHex: AtharTheme.Hex.sepiaSecondaryInk,
+                borderHex: AtharTheme.Hex.sepiaBorder
+            )
+        }
+    }
+
+    public static func resolved(rawValue: String, fallbackPalette: AtharTheme.Palette) -> V2MushafReadingTheme {
+        if let explicit = V2MushafReadingTheme(rawValue: rawValue) {
+            return explicit
+        }
+        return fallbackPalette.isLightPaper ? .warmPaper : .emeraldDark
+    }
 }
 
 public extension AtharTheme.Palette {
     var isLightPaper: Bool {
         canvasHex.caseInsensitiveCompare(AtharTheme.Hex.lightCanvas) == .orderedSame
+            || canvasHex.caseInsensitiveCompare(AtharTheme.Hex.sepiaCanvas) == .orderedSame
     }
 
-    /// Quran script ink: `#1E1A14` in Light Mode, softened `#E6EDE7` in Dark Mode.
+    /// Quran script ink: `#1E1A14` in Light/Sepia Mode, warm off-white `#F2EFE9` in Dark/OLED Mode.
     var mushafInkHex: String {
         isLightPaper ? AtharTheme.Hex.lightMushafInk : AtharTheme.Hex.darkMushafInk
     }
 
     var mushafInk: Color { AtharTheme.color(hex: mushafInkHex) }
 
-    /// Verse rosette color: Dark Antique Gold `#85651E` (>=4.8:1) on Light `#F7F4EC`, `#D4B56A` on Dark.
+    /// Verse rosette color: Dark Antique Gold `#85651E` (>=4.8:1) on Light/Sepia, `#D4B56A` on Dark/OLED.
     var mushafRosetteHex: String {
         isLightPaper ? AtharTheme.Hex.lightGoldAccent : AtharTheme.Hex.darkGoldAccent
     }
@@ -119,6 +212,20 @@ public struct V2MushafPageCanvas: View {
             let resolvedFont: V2QPC1ResolvedFont? = isActiveOrPrefetchWindow
                 ? viewModel.fontCache.font(forPage: pageData.pageNumber, size: fittedFontSize)
                 : nil
+            let lineHeight = usableHeight / 15.0
+            let standardTargetWidth = max(160, geo.size.width - (safeHorizontalMargin * 2))
+            let ceremonialNonBlank = pageData.lines.filter { $0.kind != .blank }
+            let ceremonialDisplayLines = ceremonialNonBlank.isEmpty ? pageData.lines : ceremonialNonBlank
+            let ceremonialRowHeight = min(max(usableHeight / CGFloat(max(ceremonialDisplayLines.count + 2, 10)), 34), 48)
+            let ceremonialTargetWidth = max(160, geo.size.width - (safeHorizontalMargin * 2) - 32)
+            let typesetPage = MushafTypesetter.shared.typesetPage(
+                pageData,
+                targetWidth: isCeremonial ? ceremonialTargetWidth : standardTargetWidth,
+                slotHeight: isCeremonial ? ceremonialRowHeight : lineHeight,
+                inkHex: palette.mushafInkHex,
+                rosetteHex: palette.mushafRosetteHex,
+                resolvedQPCFont: resolvedFont
+            )
 
             VStack(spacing: 4) {
                 cleanTopHeaderChrome(horizontalMargin: safeHorizontalMargin)
@@ -126,16 +233,15 @@ public struct V2MushafPageCanvas: View {
 
                 if isCeremonial {
                     ceremonialOpeningPlate(
-                        usableHeight: usableHeight,
-                        resolvedFont: resolvedFont,
-                        fontSize: fittedFontSize,
+                        displayLines: ceremonialDisplayLines,
+                        rowHeight: ceremonialRowHeight,
+                        typesetPage: typesetPage,
                         safeHorizontalMargin: safeHorizontalMargin
                     )
                 } else {
-                    let lineHeight = usableHeight / 15.0
                     VStack(spacing: 0) {
                         ForEach(pageData.lines) { line in
-                            lineRow(line, resolvedFont: resolvedFont, fontSize: fittedFontSize)
+                            lineRow(line, typesetPage: typesetPage)
                                 .frame(maxWidth: .infinity)
                                 .frame(height: lineHeight)
                         }
@@ -155,14 +261,11 @@ public struct V2MushafPageCanvas: View {
     }
 
     private func ceremonialOpeningPlate(
-        usableHeight: CGFloat,
-        resolvedFont: V2QPC1ResolvedFont?,
-        fontSize: CGFloat,
+        displayLines: [V2MushafLine],
+        rowHeight: CGFloat,
+        typesetPage: MushafTypesetPage,
         safeHorizontalMargin: CGFloat
     ) -> some View {
-        let nonBlank = pageData.lines.filter { $0.kind != .blank }
-        let displayLines = nonBlank.isEmpty ? pageData.lines : nonBlank
-        let rowHeight = min(max(usableHeight / CGFloat(max(displayLines.count + 2, 10)), 34), 48)
         let goldHairline = palette.mushafRosette
         let outerRadius: CGFloat = 20
         let insetPadding: CGFloat = 5
@@ -172,7 +275,7 @@ public struct V2MushafPageCanvas: View {
             Spacer(minLength: 0)
             VStack(spacing: 4) {
                 ForEach(displayLines) { line in
-                    lineRow(line, resolvedFont: resolvedFont, fontSize: fontSize)
+                    lineRow(line, typesetPage: typesetPage)
                         .frame(maxWidth: .infinity)
                         .frame(height: rowHeight)
                 }
@@ -257,19 +360,19 @@ public struct V2MushafPageCanvas: View {
     }
 
     @ViewBuilder
-    private func lineRow(_ line: V2MushafLine, resolvedFont: V2QPC1ResolvedFont?, fontSize: CGFloat) -> some View {
+    private func lineRow(_ line: V2MushafLine, typesetPage: MushafTypesetPage) -> some View {
         switch line.kind {
         case .surahHeader:
             ornamentalSurahHeaderBanner(title: line.surahTitleAr ?? pageData.surahNameAr)
         case .bismillah:
             Text(line.textQPCHafs.isEmpty ? "بِسْمِ ٱللَّهِ ٱلرَّحْمَـٰنِ ٱلرَّحِيمِ" : line.textQPCHafs)
-                .font(V2MushafTypography.uthmaniFont(size: min(max(fontSize * 0.94, 15), 25)))
+                .font(V2MushafTypography.uthmaniFont(size: min(max(typesetPage.uniformFontSize * 0.96, 15), 25)))
                 .foregroundStyle(palette.mushafInk)
                 .multilineTextAlignment(.center)
                 .lineLimit(1)
-                .minimumScaleFactor(0.55)
+                .frame(maxWidth: .infinity, alignment: .center)
         case .ayahLine:
-            ayahLineView(line, resolvedFont: resolvedFont, fontSize: fontSize)
+            ayahLineView(line, typesetPage: typesetPage)
         case .blank:
             Color.clear
         }
@@ -303,32 +406,38 @@ public struct V2MushafPageCanvas: View {
         )
     }
 
-    private func ayahLineView(_ line: V2MushafLine, resolvedFont: V2QPC1ResolvedFont?, fontSize: CGFloat) -> some View {
+    private func ayahLineView(_ line: V2MushafLine, typesetPage: MushafTypesetPage) -> some View {
         let primaryAyahNum = line.ayahNumbers.first
         let isHidden = primaryAyahNum.map { viewModel.isAyahHiddenByHifz($0) } ?? false
-        let useQPCGlyphs = (resolvedFont?.isQPC1GlyphFont == true) && !line.codeV1Glyphs.isEmpty
         let a11yLabel = V2MushafTypography.ayahAccessibilityLabel(ayahNumbers: line.ayahNumbers)
 
         return ZStack {
             Group {
-                if useQPCGlyphs {
-                    Text(line.codeV1Glyphs)
-                        .font(resolvedFont?.swiftUIFont ?? V2MushafTypography.uthmaniFont(size: fontSize))
-                        .foregroundStyle(palette.mushafInk)
+                #if canImport(UIKit)
+                if let layoutLine = typesetPage.lines[line.lineNumber] {
+                    MushafCTLineView(typesetLine: layoutLine)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     Text(V2MushafTypography.attributedAyahText(
                         line.textQPCHafs,
-                        fontSize: fontSize,
+                        fontSize: typesetPage.uniformFontSize,
                         inkColor: palette.mushafInk,
                         rosetteColor: palette.mushafRosette
                     ))
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .center)
                 }
+                #else
+                Text(V2MushafTypography.attributedAyahText(
+                    line.textQPCHafs,
+                    fontSize: typesetPage.uniformFontSize,
+                    inkColor: palette.mushafInk,
+                    rosetteColor: palette.mushafRosette
+                ))
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .center)
+                #endif
             }
-            .multilineTextAlignment(.center)
-            .lineLimit(1)
-            .minimumScaleFactor(0.45)
-            .allowsTightening(true)
-            .frame(maxWidth: .infinity, alignment: .center)
             .opacity(isHidden ? 0.06 : 1.0)
             .accessibilityLabel(a11yLabel.isEmpty ? line.textQPCHafs : a11yLabel)
 
