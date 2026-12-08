@@ -1,9 +1,9 @@
 // ============================================================================
 // V2ZakatKhatmahAndBackupView.swift — Phase 1 Slice 1.8b AtharTheme views for:
 // - Zakat Calculator (85g gold / 595g silver nisab + 2.5%)
-// - Khatmah Planner (604 Mushaf pages, daily & per-prayer pace, Wird sync)
 // - `.sadaqa` v1 Transactional Backup Manager (Export / Validate / Restore)
 // - Sources & Licenses attribution screen
+// (Upgraded 3-Mode V2KhatmahPlannerView extracted to V2KhatmahPlannerView.swift)
 // ============================================================================
 
 import SwiftUI
@@ -115,130 +115,7 @@ public struct V2ZakatCalculatorView: View {
     }
 }
 
-// MARK: - 2. Khatmah Planner View (604 Pages + Wird Sync)
-
-public struct V2KhatmahPlannerView: View {
-    private let core: any CoreAPI
-    private let defaults: UserDefaults
-    @ObservedObject private var l10n: V2L10n
-    private let palette: AtharTheme.Palette
-    private let useArabicIndicDigits: Bool
-    private let onProgressSynced: (() -> Void)?
-
-    @State private var plan: V2KhatmahPlan
-
-    @MainActor
-    public init(
-        core: any CoreAPI,
-        defaults: UserDefaults = .standard,
-        l10n: V2L10n? = nil,
-        palette: AtharTheme.Palette,
-        useArabicIndicDigits: Bool,
-        onProgressSynced: (() -> Void)? = nil
-    ) {
-        self.core = core
-        self.defaults = defaults
-        self.l10n = l10n ?? V2L10n()
-        self.palette = palette
-        self.useArabicIndicDigits = useArabicIndicDigits
-        self.onProgressSynced = onProgressSynced
-        _plan = State(initialValue: V2KhatmahStorage.load(defaults: defaults, core: core))
-    }
-
-    private func txt(_ ar: String, _ en: String) -> String { l10n.isArabic ? ar : en }
-
-    public var body: some View {
-        ScrollView {
-            VStack(spacing: 16) { progressCard; targetDaysCard; paceBreakdownCard }.padding(16)
-        }
-        .background(palette.canvas.ignoresSafeArea())
-        .navigationTitle(l10n.t(.toolKhatmahTitle))
-        .navigationBarTitleDisplayMode(.inline)
-    }
-
-    private var progressCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text(txt("تقدم الختمة", "Mushaf Progress")).font(.headline.weight(.bold))
-                Spacer()
-                Text(DigitFormatter.format("\(plan.completedPages) / \(V2KhatmahPlan.totalMushafPages)", useArabicIndic: useArabicIndicDigits))
-                    .font(.subheadline.weight(.bold)).atharMonospacedDigits()
-            }
-            ProgressView(value: plan.progressFraction).tint(palette.activePrayerInk)
-            HStack {
-                Button(DigitFormatter.format(txt("+1 صفحة", "+1 Page"), useArabicIndic: useArabicIndicDigits)) {
-                    updatePlan(completedPages: min(V2KhatmahPlan.totalMushafPages, plan.completedPages + 1))
-                }
-                .font(.caption.weight(.bold)).padding(.horizontal, 12).padding(.vertical, 6)
-                .background(palette.activePrayerInk.opacity(0.14), in: Capsule())
-                Spacer()
-                Text(DigitFormatter.format(txt("المتبقي: \(plan.remainingPages) صفحة", "Remaining: \(plan.remainingPages) pages"), useArabicIndic: useArabicIndicDigits))
-                    .font(.caption.weight(.semibold)).atharMonospacedDigits()
-            }
-        }
-        .foregroundStyle(palette.activePrayerInk).padding(18).frame(maxWidth: .infinity, alignment: .leading)
-        .background(palette.activePrayerHero, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-    }
-
-    private var targetDaysCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(txt("المدة المستهدفة", "Target Duration")).font(.subheadline.weight(.bold)).foregroundStyle(palette.primaryInk)
-            HStack(spacing: 8) {
-                ForEach([15, 30, 60, 90], id: \.self) { days in
-                    Button(DigitFormatter.format(txt("\(days) يوم", "\(days)d"), useArabicIndic: useArabicIndicDigits)) {
-                        updatePlan(targetDays: days)
-                    }
-                    .font(.caption.weight(.bold)).padding(.horizontal, 12).padding(.vertical, 8)
-                    .background(plan.targetDays == days ? palette.emeraldAccent.opacity(0.2) : palette.canvas, in: Capsule())
-                    .foregroundStyle(plan.targetDays == days ? palette.emeraldAccent : palette.primaryInk)
-                }
-            }
-            Stepper(
-                DigitFormatter.format(txt("مخصص: \(plan.targetDays) يوم", "Custom: \(plan.targetDays) days"), useArabicIndic: useArabicIndicDigits),
-                value: Binding(get: { plan.targetDays }, set: { updatePlan(targetDays: $0) }),
-                in: 1...365
-            ).foregroundStyle(palette.primaryInk)
-        }
-        .padding(16)
-        .background(palette.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(palette.border, lineWidth: 1))
-    }
-
-    private var paceBreakdownCard: some View {
-        HStack(spacing: 12) {
-            paceBox(title: txt("صفحات يومية", "Daily Pages"), value: DigitFormatter.format(String(format: "%.1f", plan.dailyPagesExact), useArabicIndic: useArabicIndicDigits))
-            paceBox(title: txt("لكل صلاة (٥×)", "Per Prayer (5x)"), value: DigitFormatter.format(String(format: "%.1f", plan.pagesPerPrayerExact), useArabicIndic: useArabicIndicDigits))
-        }
-    }
-
-    private func paceBox(title: String, value: String) -> some View {
-        VStack(spacing: 4) {
-            Text(value)
-                .font(.title2.weight(.bold))
-                .atharMonospacedDigits()
-                .foregroundStyle(palette.goldAccent)
-            Text(title)
-                .font(.caption)
-                .foregroundStyle(palette.secondaryInk)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(14)
-        .background(palette.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(palette.border, lineWidth: 1))
-    }
-
-    private func updatePlan(targetDays: Int? = nil, completedPages: Int? = nil) {
-        let updated = V2KhatmahPlan(
-            targetDays: targetDays ?? plan.targetDays,
-            completedPages: completedPages ?? plan.completedPages
-        )
-        plan = updated
-        V2KhatmahStorage.save(updated, defaults: defaults, core: core)
-        onProgressSynced?()
-    }
-}
-
-// MARK: - 3. `.sadaqa` v1 Transactional Backup Manager View
+// MARK: - 2. `.sadaqa` v1 Transactional Backup Manager View
 
 public struct V2BackupManagerView: View {
     private let core: any CoreAPI

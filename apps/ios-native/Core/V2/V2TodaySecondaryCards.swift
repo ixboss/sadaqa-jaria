@@ -118,6 +118,12 @@ struct V2TodayReadingCardView: View {
     var body: some View {
         let page = viewModel.readingProgress?.page ?? 1
         let line = viewModel.readingProgress?.lineNumber ?? 1
+        let khatmahState = V2KhatmahPlannerStorage.load(fallbackCompletedPages: Int(page))
+        let khatmahSnap = V2KhatmahPlannerEngine.evaluate(khatmahState, now: viewModel.lastRefreshedAt, timeZone: viewModel.city.timeZone)
+        let khatmahSummary = V2KhatmahPlannerEngine.compactModeSummary(
+            state: khatmahState, snapshot: khatmahSnap,
+            isArabic: l10n.isArabic, useArabicIndic: viewModel.useArabicIndicDigits
+        )
         VStack(alignment: .leading, spacing: 10) {
             Button(action: onOpenMushaf) {
                 HStack(spacing: 14) {
@@ -130,7 +136,7 @@ struct V2TodayReadingCardView: View {
                         Text(l10n.t(.continueReadingWird))
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(palette.primaryInk)
-                        Text(DigitFormatter.format("\(l10n.t(.pageLabel)) \(page) • \(l10n.t(.lineLabel)) \(line) • \(l10n.t(.pagesPerDay))", useArabicIndic: viewModel.useArabicIndicDigits))
+                        Text(DigitFormatter.format("\(l10n.t(.pageLabel)) \(page) • \(l10n.t(.lineLabel)) \(line) • \(khatmahSummary)", useArabicIndic: viewModel.useArabicIndicDigits))
                             .font(.caption)
                             .foregroundStyle(palette.secondaryInk)
                             .atharMonospacedDigits()

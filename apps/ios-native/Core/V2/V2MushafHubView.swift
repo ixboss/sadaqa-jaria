@@ -27,7 +27,7 @@ public struct V2MushafHubView: View {
     @State private var segment: V2MushafHubSegment = .mushaf
     @State private var surahQuery: String = ""
     @State private var showKhatmahSheet: Bool = false
-    @State private var khatmahPlan: V2KhatmahPlan
+    @State private var khatmahState: V2KhatmahPlannerState
     @State private var visibleSurahNumbers: Set<Int> = [1]
 
     @MainActor
@@ -47,7 +47,12 @@ public struct V2MushafHubView: View {
         self.palette = palette
         self.useArabicIndicDigits = useArabicIndicDigits
         self.onOpenPage = onOpenPage
-        _khatmahPlan = State(initialValue: V2KhatmahStorage.load(defaults: defaults, core: core))
+        _khatmahState = State(initialValue: V2KhatmahPlannerStorage.load(defaults: defaults, core: core))
+    }
+
+    nonisolated public static func qiraatiSubtitle(surah: V2SurahMeta, juz: Int, isArabic: Bool, useArabicIndic: Bool) -> String {
+        let raw = isArabic ? "الجزء \(juz) · \(surah.nameAr)" : "Juz \(juz) · \(surah.nameEn)"
+        return DigitFormatter.format(raw, useArabicIndic: useArabicIndic)
     }
 
     private var filteredSurahs: [V2SurahMeta] {
@@ -80,7 +85,7 @@ public struct V2MushafHubView: View {
         }
         .background(palette.canvas.ignoresSafeArea())
         .onAppear {
-            khatmahPlan = V2KhatmahStorage.load(defaults: defaults, core: core)
+            khatmahState = V2KhatmahPlannerStorage.load(defaults: defaults, core: core)
         }
         .sheet(isPresented: $showKhatmahSheet) {
             NavigationStack {
@@ -88,7 +93,7 @@ public struct V2MushafHubView: View {
                     core: core, defaults: defaults, l10n: l10n,
                     palette: palette, useArabicIndicDigits: useArabicIndicDigits
                 ) {
-                    khatmahPlan = V2KhatmahStorage.load(defaults: defaults, core: core)
+                    khatmahState = V2KhatmahPlannerStorage.load(defaults: defaults, core: core)
                 }
                 .toolbar {
                     ToolbarItem(placement: .topBarTrailing) {
@@ -229,7 +234,12 @@ public struct V2MushafHubView: View {
     private var myReadsBody: some View {
         let currentSurah = V2MushafCatalog.surah(forPage: viewModel.currentPage)
         let currentJuz = V2MushafCatalog.juz(forPage: viewModel.currentPage)
-        let khatmah = khatmahPlan
+        let khatmah = khatmahState
+        let khatmahSnap = V2KhatmahPlannerEngine.evaluate(khatmah)
+        let modeSummary = V2KhatmahPlannerEngine.compactModeSummary(
+            state: khatmah, snapshot: khatmahSnap,
+            isArabic: l10n.isArabic, useArabicIndic: useArabicIndicDigits
+        )
 
         return ScrollView {
             VStack(spacing: 14) {
@@ -246,7 +256,7 @@ public struct V2MushafHubView: View {
                         }
                         Text(currentSurah.nameAr)
                             .font(.title2.weight(.heavy))
-                        Text(DigitFormatter.format(l10n.isArabic ? "الجزء \(currentJuz) • \(currentSurah.nameEn)" : "Juz \(currentJuz) • \(currentSurah.nameEn)", useArabicIndic: useArabicIndicDigits))
+                        Text(Self.qiraatiSubtitle(surah: currentSurah, juz: currentJuz, isArabic: l10n.isArabic, useArabicIndic: useArabicIndicDigits))
                             .font(.caption)
                             .opacity(0.85)
                     }
@@ -257,7 +267,7 @@ public struct V2MushafHubView: View {
                 }
                 .buttonStyle(.plain)
 
-                // Active Khatmah Progress Card (opens interactive Khatmah configurator sheet)
+                // Active Khatmah Progress Card (opens interactive 3-mode Khatmah configurator sheet)
                 Button { showKhatmahSheet = true } label: {
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
@@ -265,7 +275,7 @@ public struct V2MushafHubView: View {
                                 .font(.subheadline.weight(.bold))
                                 .foregroundStyle(palette.goldAccent)
                             Spacer()
-                            Text(DigitFormatter.format("\(khatmah.dailyPagesRoundedUp) \(l10n.t(.pageLabel))/\(l10n.t(.daysRemaining))", useArabicIndic: useArabicIndicDigits))
+                            Text(modeSummary)
                                 .font(.caption.weight(.bold))
                                 .foregroundStyle(palette.emeraldAccent)
                                 .atharMonospacedDigits()
@@ -286,11 +296,8 @@ public struct V2MushafHubView: View {
                                 useArabicIndic: useArabicIndicDigits
                             ))
                             Spacer()
-                            Text(DigitFormatter.format(
-                                l10n.isArabic ? "الهدف: \(khatmah.targetDays) يوم" : "Target: \(khatmah.targetDays)d",
-                                useArabicIndic: useArabicIndicDigits
-                            ))
-                            .foregroundStyle(palette.goldAccent)
+                            Text(khatmah.mode.label(isArabic: l10n.isArabic))
+                                .foregroundStyle(palette.goldAccent)
                         }
                         .font(.caption)
                         .foregroundStyle(palette.secondaryInk)

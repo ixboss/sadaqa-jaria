@@ -367,4 +367,76 @@ final class V2Slice18ToolsTests: XCTestCase {
         XCTAssertFalse(athkarResults.athkar.isEmpty)
         XCTAssertEqual(athkarResults.athkar.first?.categoryId, "morning")
     }
+
+    // MARK: - 7. Wave 2.7B 3-Mode Khatmah Planner, Auto-Rebalance & Arabic Qiraati
+
+    func testWave27BKhatmahThreeModesAndAutoRebalanceEdgeCases() throws {
+        let utc = TimeZone(secondsFromGMT: 0) ?? .current
+        let day0 = makeUTCDate(year: 2026, month: 3, day: 1, hour: 9)
+        let day10 = makeUTCDate(year: 2026, month: 3, day: 11, hour: 9)
+        let day29 = makeUTCDate(year: 2026, month: 3, day: 30, hour: 9)
+
+        // Mode 1 (By Duration): 30 days at page 0 -> 604/30 = 20.133 -> ceil 21 pages/day
+        let m1 = V2KhatmahPlannerState(mode: .byDuration, targetDays: 30, completedPages: 0, startDateEpochSec: day0.timeIntervalSince1970)
+        let s1 = V2KhatmahPlannerEngine.evaluate(m1, now: day0, timeZone: utc)
+        XCTAssertEqual(s1.adjustedDailyPages, 21)
+        XCTAssertEqual(s1.baseDailyPagesExact, 604.0 / 30.0, accuracy: 0.001)
+        XCTAssertEqual(s1.paceStatus, .onTrack)
+
+        // Mode 2 (By Daily Target): 1 juz/day -> 30 days + Hijri & Gregorian finish strings
+        let m2 = V2KhatmahPlannerState(mode: .byDailyTarget, targetUnit: .juz, targetAmount: 1, completedPages: 0, startDateEpochSec: day0.timeIntervalSince1970)
+        let s2 = V2KhatmahPlannerEngine.evaluate(m2, now: day0, timeZone: utc)
+        XCTAssertEqual(s2.remainingDays, 30)
+        XCTAssertFalse(s2.projectedFinishHijriAr.isEmpty)
+        XCTAssertFalse(s2.projectedFinishGregorianEn.isEmpty)
+
+        // Mode 3 (Per-Prayer Split): 20 pages/day -> [4, 4, 4, 4, 4] + per-date toggle persistence
+        let (defaults, suite) = makeIsolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var m3 = V2KhatmahPlannerState(mode: .perPrayer, perPrayerDailyPages: 20, completedPages: 0, startDateEpochSec: day0.timeIntervalSince1970)
+        let s3 = V2KhatmahPlannerEngine.evaluate(m3, now: day0, timeZone: utc)
+        XCTAssertEqual(s3.prayerSplit.map(\.pages), [4, 4, 4, 4, 4])
+        let key = V2KhatmahPlannerEngine.dayKey(for: day0, timeZone: utc)
+        m3.togglePrayer(.fajr, dayKey: key, slotPages: 4)
+        V2KhatmahPlannerStorage.save(m3, defaults: defaults, core: MockCoreAPI(initialProgress: nil))
+        let reloaded = V2KhatmahPlannerStorage.load(defaults: defaults, core: nil)
+        XCTAssertTrue(reloaded.completedSlots(forDayKey: key).contains(.fajr))
+        XCTAssertEqual(reloaded.completedPages, 4)
+
+        // Auto-Rebalance: behind schedule (day 10 of 30, 100p read -> 504p / 20d = 26p/day)
+        let behind = V2KhatmahPlannerState(mode: .byDuration, targetDays: 30, completedPages: 100, startDateEpochSec: day0.timeIntervalSince1970)
+        let sBehind = V2KhatmahPlannerEngine.evaluate(behind, now: day10, timeZone: utc)
+        XCTAssertEqual(sBehind.adjustedDailyPages, 26)
+        XCTAssertTrue(sBehind.isRebalanced)
+        if case .behind(let delta) = sBehind.paceStatus { XCTAssertGreaterThan(delta, 0) } else { XCTFail("Expected behind status") }
+
+        // Auto-Rebalance: ahead of schedule (day 10 of 30, 300p read -> 304p / 20d = 16p/day)
+        let ahead = V2KhatmahPlannerState(mode: .byDuration, targetDays: 30, completedPages: 300, startDateEpochSec: day0.timeIntervalSince1970)
+        let sAhead = V2KhatmahPlannerEngine.evaluate(ahead, now: day10, timeZone: utc)
+        XCTAssertEqual(sAhead.adjustedDailyPages, 16)
+        if case .ahead(let delta) = sAhead.paceStatus { XCTAssertGreaterThan(delta, 0) } else { XCTFail("Expected ahead status") }
+
+        // Edge cases: 1 day left & completed (page 604)
+        let oneDayLeft = V2KhatmahPlannerState(mode: .byDuration, targetDays: 30, completedPages: 554, startDateEpochSec: day0.timeIntervalSince1970)
+        let sOneDay = V2KhatmahPlannerEngine.evaluate(oneDayLeft, now: day29, timeZone: utc)
+        XCTAssertEqual(sOneDay.remainingDays, 1)
+        XCTAssertEqual(sOneDay.adjustedDailyPages, 50)
+
+        let done = V2KhatmahPlannerState(mode: .byDuration, targetDays: 30, completedPages: 604, startDateEpochSec: day0.timeIntervalSince1970)
+        let sDone = V2KhatmahPlannerEngine.evaluate(done, now: day10, timeZone: utc)
+        XCTAssertEqual(sDone.remainingPages, 0)
+        XCTAssertEqual(sDone.adjustedDailyPages, 0)
+        XCTAssertEqual(sDone.paceStatus, .completed)
+    }
+
+    func testWave27BArabicQiraatiSubtitleHasZeroLatinSurahNames() {
+        let baqarah = V2MushafCatalog.surah(forPage: 2)
+        let arSubtitle = V2MushafHubView.qiraatiSubtitle(surah: baqarah, juz: 1, isArabic: true, useArabicIndic: false)
+        XCTAssertTrue(arSubtitle.contains("الجزء 1"))
+        XCTAssertNil(arSubtitle.range(of: "[A-Za-z]", options: .regularExpression), "Arabic Qiraati subtitle leaked Latin text: \(arSubtitle)")
+
+        let enSubtitle = V2MushafHubView.qiraatiSubtitle(surah: baqarah, juz: 1, isArabic: false, useArabicIndic: false)
+        XCTAssertTrue(enSubtitle.hasPrefix("Juz 1"))
+        XCTAssertTrue(enSubtitle.contains(baqarah.nameEn))
+    }
 }
