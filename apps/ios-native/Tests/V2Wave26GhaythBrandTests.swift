@@ -6,8 +6,12 @@
 // 4. 1.0s Ghayth launch animation timing constants
 // ============================================================================
 
+import CoreGraphics
 import CoreLocation
 import Foundation
+#if canImport(UIKit)
+import UIKit
+#endif
 import XCTest
 @testable import SadaqaJaria
 
@@ -110,6 +114,9 @@ final class V2Wave26GhaythBrandTests: XCTestCase {
         XCTAssertEqual(V2GhaythLaunchOverlay.totalDuration, 1.0, accuracy: 0.001)
         XCTAssertEqual(V2GhaythLaunchOverlay.reduceMotionDuration, 0.25, accuracy: 0.001)
         XCTAssertEqual(V2GhaythLaunchOverlay.strokeStagger, 0.06, accuracy: 0.001)
+        XCTAssertEqual(V2GhaythLaunchOverlay.emblemSettleDuration, 0.55, accuracy: 0.001)
+        XCTAssertEqual(V2GhaythLaunchOverlay.heroMorphDuration, 0.45, accuracy: 0.001)
+        XCTAssertEqual(V2GhaythLaunchOverlay.heroWordmarkID, "ghayth.launch.wordmark")
     }
 
     // MARK: - 3. 4-Screen Onboarding Progression & Skip State Transitions
@@ -200,5 +207,43 @@ final class V2Wave26GhaythBrandTests: XCTestCase {
         XCTAssertTrue(store.isCompleted)
         XCTAssertNotNil(snapshot)
         XCTAssertTrue(defaults.bool(forKey: V2OnboardingStore.Keys.completed))
+    }
+
+    // MARK: - 4. Wave 2.7A Unified 1080x1350 Branded PNG Share Card Renderer
+
+    @MainActor
+    func testGhaythShareCardRendererProducesValid1080x1350PNGForAyahAndThikr() throws {
+        XCTAssertEqual(V2GhaythShareCardRenderer.cardSize, CGSize(width: 1080, height: 1350))
+
+        let ayahPayload = V2AyahShareCardPayload(
+            arabicTextUnicode: "ٱللَّهُ لَا إِلَـٰهَ إِلَّا هُوَ ٱلْحَيُّ ٱلْقَيُّومُ",
+            translationEn: "Allah — there is no deity except Him, the Ever-Living.",
+            attributionEn: "Al-Baqarah 2:255",
+            attributionAr: "سورة البقرة · الآية ٢٥٥",
+            surah: 2,
+            numberInSurah: 255
+        )
+        let ayahContent = V2GhaythShareCardContent.ayah(ayahPayload)
+        XCTAssertFalse(V2AyahShareCardPayload.containsPUACodepoints(ayahContent.arabicText))
+
+        let thikrItem = V2AthkarItem(
+            id: "morning-1", categoryId: "morning",
+            titleAr: "أذكار الصباح", titleEn: "Morning",
+            textAr: "أَصْبَحْنَا وَأَصْبَحَ الْمُلْكُ لِلَّهِ، وَالْحَمْدُ لِلَّهِ",
+            transliteration: "", translationEn: "",
+            sourceAr: "رواه مسلم", sourceEn: "Sahih Muslim", countTarget: 1
+        )
+        let thikrContent = V2GhaythShareCardContent.thikr(thikrItem)
+
+        #if canImport(UIKit)
+        for (label, content) in [("Ayah", ayahContent), ("Thikr", thikrContent)] {
+            let image = try XCTUnwrap(V2GhaythShareCardRenderer.renderUIImage(content: content), "Failed to render \(label) card")
+            XCTAssertEqual(Int(image.size.width.rounded()), 1080, "\(label) width must be 1080")
+            XCTAssertEqual(Int(image.size.height.rounded()), 1350, "\(label) height must be 1350")
+            let png = try XCTUnwrap(image.pngData(), "\(label) PNG data must be non-nil")
+            XCTAssertGreaterThan(png.count, 1024, "\(label) PNG must be non-empty")
+            XCTAssertEqual(Array(png.prefix(8)), [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A], "\(label) must have valid PNG header")
+        }
+        #endif
     }
 }

@@ -159,9 +159,9 @@ final class V2Wave22MushafAthkarTests: XCTestCase {
         XCTAssertTrue(V2AthkarQuranFormatter.isLongQuranicText(kursi))
         XCTAssertFalse(V2AthkarQuranFormatter.isLongQuranicText("بِاسْمِكَ اللَّهُمَّ أَمُوتُ وَأَحْيَا"))
 
-        // Wave 2.6B: Cancellable 650ms Mint hold & RTL auto-advance across ALL cards (including Quranic)
+        // Wave 2.7A: Snappy 200ms Mint hold & RTL auto-advance across ALL cards (including Quranic)
         // while preserving 450ms tap lockout and zero premature nil-session flash.
-        XCTAssertEqual(V2AthkarViewModel.completionBeatDuration, 0.65, accuracy: 0.001)
+        XCTAssertEqual(V2AthkarViewModel.completionBeatDuration, 0.20, accuracy: 0.001)
 
         let suite = "app.sadaqa.tests.wave26b.autoAdvance.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -185,7 +185,7 @@ final class V2Wave22MushafAthkarTests: XCTestCase {
         XCTAssertEqual(deferredFirst, .itemCompleted)
         XCTAssertEqual(vm.pendingAutoAdvanceItemId, "cat-29-2")
         XCTAssertTrue(vm.hasPendingAutoAdvance)
-        XCTAssertEqual(vm.currentIndex, 0, "650ms Mint hold preserves currentIndex until committed or cancelled")
+        XCTAssertEqual(vm.currentIndex, 0, "200ms Mint hold preserves currentIndex until committed or skipped")
         XCTAssertTrue(vm.commitPendingAutoAdvance())
         XCTAssertEqual(vm.currentIndex, 1)
         XCTAssertFalse(vm.hasPendingAutoAdvance)
@@ -396,36 +396,39 @@ final class V2Wave22MushafAthkarTests: XCTestCase {
 
     @MainActor
     func testWave26BCancellable650msAutoAdvanceStateTransitions() throws {
-        let suite = "app.sadaqa.tests.wave26b.cancelHold.\(UUID().uuidString)"
+        let suite = "app.sadaqa.tests.wave27a.fastTapAdvance.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
 
         let vm = V2AthkarViewModel(core: ContaminatedSleepCoreAPI(), defaults: defaults)
         vm.startCollection(.sleep)
-        XCTAssertEqual(V2AthkarViewModel.completionBeatDuration, 0.65, accuracy: 0.001)
+        XCTAssertEqual(V2AthkarViewModel.completionBeatDuration, 0.20, accuracy: 0.001)
         XCTAssertFalse(vm.hasPendingAutoAdvance)
 
-        // Complete Thikr 0 -> enters 650ms Mint hold, user touches/swipes -> cancels auto-advance & lingers on index 0
+        // Complete Thikr 0 -> enters 200ms Mint hold; fast double-tap MUST skip remaining hold & advance immediately
         XCTAssertEqual(vm.tapCurrentItem(deferAutoAdvance: true), .itemCompleted)
         XCTAssertTrue(vm.hasPendingAutoAdvance)
-        vm.cancelPendingAutoAdvance()
+        XCTAssertEqual(vm.currentIndex, 0)
+        XCTAssertNil(vm.tapCurrentItem(deferAutoAdvance: true), "Fast tap during 200ms hold skips hold without extra count")
         XCTAssertFalse(vm.hasPendingAutoAdvance)
-        XCTAssertFalse(vm.commitPendingAutoAdvance(), "Cancelled hold must NOT advance when timer fires")
-        XCTAssertEqual(vm.currentIndex, 0, "User lingers on completed Thikr after cancelling 650ms hold")
+        XCTAssertEqual(vm.currentIndex, 1, "Fast tap during 200ms hold must advance immediately and NEVER strand user")
 
-        // Replay resets current item and clears pending state cleanly
+        // Replay resets current item and cancels any pending hold cleanly
+        vm.currentIndex = 0
         vm.resetCurrentItem()
         XCTAssertEqual(vm.completedCount(for: vm.activeSession!.items[0]), 0)
         XCTAssertEqual(vm.tapCurrentItem(deferAutoAdvance: true), .itemCompleted)
-        XCTAssertTrue(vm.commitPendingAutoAdvance())
-        XCTAssertEqual(vm.currentIndex, 1)
+        vm.cancelPendingAutoAdvance() // explicit swipe-back / replay cancel still lingers cleanly
+        XCTAssertFalse(vm.commitPendingAutoAdvance())
+        XCTAssertEqual(vm.currentIndex, 0)
+        vm.currentIndex = 1
 
-        // Final Thikr: cancelling 650ms hold lets user linger before Peak-End completion
+        // Final Thikr: fast tap during 200ms hold immediately presents Peak-End completion summary
         XCTAssertEqual(vm.tapCurrentItem(deferAutoAdvance: true), .collectionCompleted)
         XCTAssertTrue(vm.pendingCompletionSummary)
-        vm.cancelPendingAutoAdvance()
-        XCTAssertFalse(vm.commitPendingAutoAdvance())
-        XCTAssertFalse(vm.isPresentingCompletionSummary)
+        XCTAssertNil(vm.tapCurrentItem(deferAutoAdvance: true))
+        XCTAssertFalse(vm.hasPendingAutoAdvance)
+        XCTAssertTrue(vm.isPresentingCompletionSummary)
         XCTAssertNotNil(vm.activeSession)
 
         // Share text includes source attribution

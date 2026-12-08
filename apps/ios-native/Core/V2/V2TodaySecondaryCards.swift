@@ -181,7 +181,13 @@ struct V2TodayInspirationCardView: View {
 
     var body: some View {
         let item = viewModel.currentInspirationItem
-        let sharePayload = "\(item.textAr)\n\n\(item.textEn)\n— \(item.source)"
+        let categoryLabel: String = {
+            switch item.tab {
+            case .ayah: return l10n.t(.dailyAyah)
+            case .hadith: return l10n.t(.dailyHadith)
+            case .dua: return l10n.t(.dailyDua)
+            }
+        }()
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 Picker("", selection: $viewModel.selectedInspirationTab) {
@@ -190,7 +196,9 @@ struct V2TodayInspirationCardView: View {
                     Text(l10n.t(.dailyDua)).tag(V2InspirationTab.dua)
                 }
                 .pickerStyle(.segmented)
-                ShareLink(item: sharePayload) {
+                V2GhaythShareButton(content: {
+                    V2GhaythShareCardContent.inspiration(item, categoryLabel: categoryLabel, includeEnglish: !l10n.isArabic)
+                }) {
                     Image(systemName: "square.and.arrow.up")
                         .font(.caption.weight(.bold))
                         .foregroundStyle(palette.goldAccent)

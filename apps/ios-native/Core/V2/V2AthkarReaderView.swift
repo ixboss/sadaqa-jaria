@@ -6,8 +6,8 @@
 // - Tap-anywhere counting with 20pt leading/trailing edge exclusion for system swipe
 // - Minimal #13241C bottom slab with 1px specular hairline, Replay/Favorite/Share,
 //   and raised (+6pt) center gold-rimmed Counter Ring
-// - Cancellable 650ms Mint (#A7E8B5) hold -> 420ms critically-damped RTL spring
-//   auto-advance (.selection haptic) -> calm Peak-End completion summary
+// - Snappy 200ms Mint (#A7E8B5) hold (fast-tap skips hold & advances immediately)
+//   -> 420ms critically-damped RTL spring auto-advance -> calm Peak-End summary
 // ============================================================================
 
 import SwiftUI
@@ -126,7 +126,10 @@ public struct V2AthkarReaderView: View {
                         progress: Double(completed) / Double(max(1, activeItem.countTarget)),
                         isDone: viewModel.isItemCompleted(activeItem),
                         isFavorite: viewModel.isFavorite(itemId: activeItem.id),
-                        shareText: viewModel.shareText(for: activeItem),
+                        shareCardContent: V2GhaythShareCardContent.thikr(
+                            activeItem,
+                            categoryLabel: isArabic ? session.titleAr : session.titleEn
+                        ),
                         numeralScale: numeralScale,
                         checkmarkBounceCount: checkmarkBounceCount,
                         palette: palette,
@@ -139,7 +142,6 @@ public struct V2AthkarReaderView: View {
                         },
                         onTapRing: handleCanvasOrRingTap,
                         onToggleFavorite: {
-                            cancelAutoAdvanceHold()
                             viewModel.toggleFavorite(itemId: activeItem.id)
                         }
                     )
@@ -358,7 +360,7 @@ public struct V2AthkarReaderView: View {
         .buttonStyle(.plain)
     }
 
-    // MARK: - Gestures, Tap Counting & Cancellable 650ms Mint Auto-Advance
+    // MARK: - Gestures, Tap Counting & Snappy 200ms Mint Auto-Advance
 
     private func horizontalPagingGesture(total: Int) -> some Gesture {
         DragGesture(minimumDistance: 24, coordinateSpace: .local)
@@ -375,9 +377,9 @@ public struct V2AthkarReaderView: View {
     }
 
     private func handleCanvasOrRingTap() {
-        // Touching during the 650ms Mint hold cancels auto-advance so the user can linger.
+        // Fast-tap during the 200ms Mint hold skips remaining hold and advances immediately.
         if viewModel.hasPendingAutoAdvance {
-            cancelAutoAdvanceHold()
+            commitAutoAdvanceImmediately()
             return
         }
         let now = ProcessInfo.processInfo.systemUptime
@@ -410,13 +412,18 @@ public struct V2AthkarReaderView: View {
         let holdNanos = UInt64(V2AthkarViewModel.completionBeatDuration * 1_000_000_000)
         pendingAdvanceTask = Task { @MainActor in
             try? await Task.sleep(nanoseconds: holdNanos)
-            guard !Task.isCancelled, viewModel.hasPendingAutoAdvance else { return }
-            navigationDirection = .next
-            autoAdvanceSelectionCount += 1
-            withAnimation(cardAdvanceAnimation) {
-                _ = viewModel.commitPendingAutoAdvance()
-            }
+            guard !Task.isCancelled else { return }
+            commitAutoAdvanceImmediately()
         }
+    }
+
+    private func commitAutoAdvanceImmediately() {
+        pendingAdvanceTask?.cancel()
+        pendingAdvanceTask = nil
+        guard viewModel.hasPendingAutoAdvance else { return }
+        navigationDirection = .next
+        autoAdvanceSelectionCount += 1
+        withAnimation(cardAdvanceAnimation) { _ = viewModel.commitPendingAutoAdvance() }
     }
 
     private func cancelAutoAdvanceHold() {

@@ -82,6 +82,8 @@ public struct V2TodayBentoView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.v2LaunchHeroNamespace) private var launchHeroNamespace
+    @Environment(\.v2LaunchHeroInOverlay) private var launchHeroInOverlay
     @ObservedObject private var viewModel: V2TodayViewModel
     @ObservedObject private var l10n: V2L10n
     private let palette: AtharTheme.Palette
@@ -226,12 +228,25 @@ public struct V2TodayBentoView: View {
             ? "\(l10n.cityName(viewModel.city)) · محدث محلياً"
             : "\(l10n.cityName(viewModel.city)) · Updated locally"
 
+        let useHeroMorph = launchHeroNamespace != nil && !reduceMotion
+
         return HStack(alignment: .center, spacing: 10) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(brandTitle)
                     .font(.system(size: 28, weight: .bold))
                     .foregroundStyle(palette.primaryInk)
                     .lineLimit(1)
+                    .opacity(useHeroMorph ? 0 : 1)
+                    .accessibilityHidden(useHeroMorph)
+                    .overlay(alignment: .leading) {
+                        if let heroNS = launchHeroNamespace, !reduceMotion, !launchHeroInOverlay {
+                            Text(brandTitle)
+                                .font(.system(size: 28, weight: .bold))
+                                .foregroundStyle(palette.primaryInk)
+                                .lineLimit(1)
+                                .matchedGeometryEffect(id: V2GhaythLaunchOverlay.heroWordmarkID, in: heroNS)
+                        }
+                    }
 
                 Button {
                     selectionFeedbackCount += 1
@@ -918,7 +933,13 @@ public struct V2TodayBentoView: View {
 
     private var dailyInspirationCard: some View {
         let item = viewModel.currentInspirationItem
-        let sharePayload = "\(item.textAr)\n\n\(item.textEn)\n— \(item.source)"
+        let categoryLabel: String = {
+            switch item.tab {
+            case .ayah: return l10n.t(.dailyAyah)
+            case .hadith: return l10n.t(.dailyHadith)
+            case .dua: return l10n.t(.dailyDua)
+            }
+        }()
         let outerRadius: CGFloat = 20
         let cardPadding: CGFloat = 16
         let innerRadius = AtharTheme.concentricInnerRadius(outer: outerRadius, padding: cardPadding)
@@ -932,7 +953,12 @@ public struct V2TodayBentoView: View {
                 }
                 .pickerStyle(.segmented)
 
-                ShareLink(item: sharePayload) {
+                V2GhaythShareButton(
+                    content: {
+                        V2GhaythShareCardContent.inspiration(item, categoryLabel: categoryLabel, includeEnglish: !l10n.isArabic)
+                    },
+                    onBeforeShare: { selectionFeedbackCount += 1 }
+                ) {
                     Image(systemName: "square.and.arrow.up")
                         .font(.caption.weight(.bold))
                         .foregroundStyle(palette.goldAccent)

@@ -383,6 +383,8 @@ public final class V2AppRootController: ObservableObject {
 
 public struct V2AppRootView: View {
     @StateObject private var controller: V2AppRootController
+    @Namespace private var launchHeroNamespace
+    @State private var isLaunchWordmarkInOverlay: Bool = true
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -410,39 +412,27 @@ public struct V2AppRootView: View {
                 .transition(fadeThroughTransition)
             }
         }
+        .environment(\.v2LaunchHeroNamespace, launchHeroNamespace)
+        .environment(\.v2LaunchHeroInOverlay, isLaunchWordmarkInOverlay)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.28), value: controller.phase)
         .overlay {
-            V2GhaythLaunchOverlay()
+            V2GhaythLaunchOverlay(heroNamespace: launchHeroNamespace, isWordmarkInOverlay: $isLaunchWordmarkInOverlay)
         }
         .overlay(alignment: .top) {
             if let warning = controller.mockFallbackDebugWarning {
-                Text(warning)
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(Color.red.opacity(0.92), in: Capsule())
-                    .padding(.top, 8)
+                Text(warning).font(.caption2.weight(.semibold)).foregroundStyle(.white)
+                    .padding(.horizontal, 12).padding(.vertical, 6)
+                    .background(Color.red.opacity(0.92), in: Capsule()).padding(.top, 8)
                     .accessibilityIdentifier("v2.mockFallbackWarning")
             }
         }
-        .task {
-            await controller.handleActiveForeground()
-        }
+        .task { await controller.handleActiveForeground() }
         .onChange(of: scenePhase) { _, newPhase in
-            if newPhase == .active {
-                Task { await controller.handleActiveForeground() }
-            }
+            if newPhase == .active { Task { await controller.handleActiveForeground() } }
         }
     }
 
     private var fadeThroughTransition: AnyTransition {
-        if reduceMotion {
-            return .opacity
-        }
-        return .asymmetric(
-            insertion: .opacity.combined(with: .scale(scale: 0.98)),
-            removal: .opacity
-        )
+        reduceMotion ? .opacity : .asymmetric(insertion: .opacity.combined(with: .scale(scale: 0.98)), removal: .opacity)
     }
 }

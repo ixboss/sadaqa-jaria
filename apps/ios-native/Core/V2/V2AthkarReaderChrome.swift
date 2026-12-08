@@ -12,7 +12,7 @@ struct V2AthkarBottomBar: View {
     let progress: Double
     let isDone: Bool
     let isFavorite: Bool
-    let shareText: String
+    let shareCardContent: V2GhaythShareCardContent
     let numeralScale: CGFloat
     let checkmarkBounceCount: Int
     let palette: AtharTheme.Palette
@@ -61,14 +61,13 @@ struct V2AthkarBottomBar: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(V2L10n.text(.favorites, language: language))
 
-                ShareLink(item: shareText) {
+                V2GhaythShareButton(content: { shareCardContent }) {
                     Image(systemName: "square.and.arrow.up")
                         .font(.system(size: 18, weight: .semibold))
                         .foregroundStyle(palette.secondaryInk)
                         .frame(minWidth: 44, minHeight: 44)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
                 .accessibilityLabel(label("مشاركة الذكر", "Share Thikr"))
             }
             .frame(maxWidth: .infinity, alignment: .trailing)

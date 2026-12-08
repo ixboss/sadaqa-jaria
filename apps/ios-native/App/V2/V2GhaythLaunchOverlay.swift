@@ -1,9 +1,10 @@
 // ============================================================================
 // V2GhaythLaunchOverlay.swift — 1.0s Cold-Launch Ghayth Micro-Animation +
-// Reusable Vector Emblem (3 tapered rain strokes + sprouting earth arc).
+// Signature Hero Morph (0.55s emblem/rain settle -> 0.45s matchedGeometryEffect
+// glide & scale into Today header) + Reusable Vector Emblem.
 // - Active theme canvas (#0C1813 dark / #F7F4EC light).
-// - Respects accessibilityReduceMotion (0.25s cross-fade, zero motion).
-// - Never blocks touch during fade-out or after dismissal.
+// - Respects accessibilityReduceMotion (0.25s cross-fade, zero glide).
+// - Never blocks touch during morph/fade-out or after dismissal.
 // ============================================================================
 
 import SwiftUI
@@ -117,15 +118,44 @@ private struct SproutTipShape: Shape {
     }
 }
 
+// MARK: - Launch Hero Morph Environment Keys
+
+private struct V2LaunchHeroNamespaceKey: EnvironmentKey {
+    static let defaultValue: Namespace.ID? = nil
+}
+
+private struct V2LaunchHeroInOverlayKey: EnvironmentKey {
+    static let defaultValue: Bool = false
+}
+
+public extension EnvironmentValues {
+    var v2LaunchHeroNamespace: Namespace.ID? {
+        get { self[V2LaunchHeroNamespaceKey.self] }
+        set { self[V2LaunchHeroNamespaceKey.self] = newValue }
+    }
+
+    var v2LaunchHeroInOverlay: Bool {
+        get { self[V2LaunchHeroInOverlayKey.self] }
+        set { self[V2LaunchHeroInOverlayKey.self] = newValue }
+    }
+}
+
 /// Cold-launch 1.0s micro-animation overlay mounted above V2AppRootView.
 public struct V2GhaythLaunchOverlay: View {
     nonisolated public static let totalDuration: TimeInterval = 1.0
     nonisolated public static let reduceMotionDuration: TimeInterval = 0.25
     nonisolated public static let strokeStagger: TimeInterval = 0.06
+    nonisolated public static let emblemSettleDuration: TimeInterval = 0.55
+    nonisolated public static let heroMorphDuration: TimeInterval = 0.45
+    nonisolated public static let heroWordmarkID: String = "ghayth.launch.wordmark"
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage(V2ThemePreference.storageKey) private var themeRaw: String = V2ThemePreference.system.rawValue
+    @AppStorage(V2AppLanguagePreference.storageKey) private var appLanguageCode: String = V2L10n.defaultLanguageCode
+
+    private let heroNamespace: Namespace.ID?
+    @Binding private var isWordmarkInOverlay: Bool
 
     @State private var strokeOffsets: [CGFloat] = [-26, -32, -26]
     @State private var strokeOpacities: [Double] = [0, 0, 0]
@@ -134,11 +164,18 @@ public struct V2GhaythLaunchOverlay: View {
     @State private var sproutScale: CGFloat = 0.88
     @State private var wordmarkOffset: CGFloat = 10
     @State private var wordmarkOpacity: Double = 0
-    @State private var overlayOpacity: Double = 1
+    @State private var backdropOpacity: Double = 1
+    @State private var emblemOpacity: Double = 1
     @State private var isFadingOut = false
     @State private var isDismissed = false
 
-    public init() {}
+    public init(
+        heroNamespace: Namespace.ID? = nil,
+        isWordmarkInOverlay: Binding<Bool> = .constant(true)
+    ) {
+        self.heroNamespace = heroNamespace
+        self._isWordmarkInOverlay = isWordmarkInOverlay
+    }
 
     private var effectiveColorScheme: ColorScheme {
         (V2ThemePreference(rawValue: themeRaw) ?? .system).preferredColorScheme ?? colorScheme
@@ -146,10 +183,16 @@ public struct V2GhaythLaunchOverlay: View {
 
     private var palette: AtharTheme.Palette { AtharTheme.palette(for: effectiveColorScheme) }
 
+    private var brandWordmark: String {
+        V2L10n.text(.brandName, language: V2AppLanguagePreference(rawValue: appLanguageCode) ?? .arabic)
+    }
+
     public var body: some View {
         if !isDismissed {
             ZStack {
-                palette.canvas.ignoresSafeArea()
+                palette.canvas
+                    .ignoresSafeArea()
+                    .opacity(backdropOpacity)
                 VStack(spacing: 14) {
                     V2GhaythEmblemView(
                         isDark: effectiveColorScheme == .dark,
@@ -157,24 +200,49 @@ public struct V2GhaythLaunchOverlay: View {
                         arcOffset: arcOffset, arcOpacity: arcOpacity, sproutScale: sproutScale
                     )
                     .frame(width: 96, height: 96)
-                    Text(V2L10n.brandNameAr)
-                        .font(.system(size: 32, weight: .bold))
-                        .foregroundStyle(palette.primaryInk)
-                        .offset(y: wordmarkOffset).opacity(wordmarkOpacity)
+                    .opacity(emblemOpacity)
+
+                    if isWordmarkInOverlay || reduceMotion || heroNamespace == nil {
+                        wordmarkText
+                    } else {
+                        Text(brandWordmark)
+                            .font(.system(size: 32, weight: .bold))
+                            .lineLimit(1)
+                            .opacity(0)
+                            .accessibilityHidden(true)
+                    }
                 }
             }
-            .opacity(overlayOpacity)
+            .opacity(reduceMotion ? backdropOpacity : 1)
             .allowsHitTesting(!isFadingOut)
             .task { await runLaunchSequence() }
+        }
+    }
+
+    @ViewBuilder
+    private var wordmarkText: some View {
+        let base = Text(brandWordmark)
+            .font(.system(size: 32, weight: .bold))
+            .foregroundStyle(palette.primaryInk)
+            .lineLimit(1)
+            .offset(y: wordmarkOffset)
+            .opacity(wordmarkOpacity)
+        if let heroNamespace, !reduceMotion {
+            base.matchedGeometryEffect(id: Self.heroWordmarkID, in: heroNamespace)
+        } else {
+            base
         }
     }
 
     @MainActor
     private func runLaunchSequence() async {
         if reduceMotion {
+            isWordmarkInOverlay = false
             strokeOffsets = [0, 0, 0]; strokeOpacities = [1, 1, 1]; arcOffset = 0; arcOpacity = 1
             sproutScale = 1; wordmarkOffset = 0; wordmarkOpacity = 1; isFadingOut = true
-            withAnimation(.easeOut(duration: Self.reduceMotionDuration)) { overlayOpacity = 0 }
+            withAnimation(.easeOut(duration: Self.reduceMotionDuration)) {
+                backdropOpacity = 0; emblemOpacity = 0
+            }
             try? await Task.sleep(nanoseconds: UInt64(Self.reduceMotionDuration * 1_000_000_000))
             isDismissed = true
             return
@@ -185,12 +253,17 @@ public struct V2GhaythLaunchOverlay: View {
         }
         try? await Task.sleep(nanoseconds: 100_000_000)
         withAnimation(.spring(response: 0.38, dampingFraction: 0.74)) { arcOffset = 0; arcOpacity = 1; sproutScale = 1.16 }
-        try? await Task.sleep(nanoseconds: 140_000_000)
-        withAnimation(.spring(response: 0.36, dampingFraction: 0.85)) { sproutScale = 1.0; wordmarkOffset = 0; wordmarkOpacity = 1 }
-        try? await Task.sleep(nanoseconds: 420_000_000)
+        try? await Task.sleep(nanoseconds: 120_000_000)
+        withAnimation(.spring(response: 0.34, dampingFraction: 0.85)) { sproutScale = 1.0; wordmarkOffset = 0; wordmarkOpacity = 1 }
+        try? await Task.sleep(nanoseconds: 210_000_000)
         isFadingOut = true
-        withAnimation(.easeOut(duration: 0.22)) { overlayOpacity = 0 }
-        try? await Task.sleep(nanoseconds: 220_000_000)
+        withAnimation(.spring(duration: Self.heroMorphDuration, bounce: 0.0)) {
+            isWordmarkInOverlay = false
+            backdropOpacity = 0
+            emblemOpacity = 0
+            if heroNamespace == nil { wordmarkOpacity = 0 }
+        }
+        try? await Task.sleep(nanoseconds: UInt64(Self.heroMorphDuration * 1_000_000_000))
         isDismissed = true
     }
 }

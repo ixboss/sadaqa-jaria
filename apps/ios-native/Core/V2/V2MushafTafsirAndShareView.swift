@@ -159,7 +159,6 @@ public struct V2MushafTafsirAndShareView: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var includeTranslationInCard: Bool = true
-    @State private var renderedStatusMessage: String?
 
     @MainActor
     public init(
@@ -306,49 +305,15 @@ public struct V2MushafTafsirAndShareView: View {
 
             V2AyahShareCardView(payload: sharePayload, palette: palette)
 
-            HStack(spacing: 12) {
-                ShareLink(item: sharePayload.plainTextShareString) {
-                    Label(txt("مشاركة النص", "Share Text"), systemImage: "square.and.arrow.up")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(palette.activePrayerInk)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 10)
-                        .background(palette.activePrayerHero, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                }
-                .buttonStyle(.plain)
-
-                #if canImport(UIKit)
-                Button {
-                    if let image = V2AyahShareCardRenderer.renderUIImage(payload: sharePayload, palette: palette) {
-                        let w = Int(image.size.width)
-                        let h = Int(image.size.height)
-                        renderedStatusMessage = DigitFormatter.format(
-                            txt("تم إنشاء البطاقة (\(w)×\(h))", "Card rendered (\(w)×\(h)pt)"),
-                            useArabicIndic: useArabicIndicDigits
-                        )
-                    } else {
-                        renderedStatusMessage = txt("تعذّر إنشاء البطاقة", "Unable to render card")
-                    }
-                } label: {
-                    Label(txt("حفظ كصورة", "Render Card"), systemImage: "photo")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(palette.primaryInk)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 10)
-                        .background(palette.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .strokeBorder(palette.border, lineWidth: 1)
-                        )
-                }
-                .buttonStyle(.plain)
-                #endif
-            }
-
-            if let renderedStatusMessage {
-                Text(renderedStatusMessage)
-                    .font(.caption2)
-                    .foregroundStyle(palette.secondaryInk)
+            V2GhaythShareButton(content: {
+                V2GhaythShareCardContent.ayah(sharePayload, categoryLabel: txt("القرآن الكريم", "Holy Quran"))
+            }) {
+                Label(txt("مشاركة البطاقة", "Share Card"), systemImage: "square.and.arrow.up")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(palette.activePrayerInk)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+                    .background(palette.activePrayerHero, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
         }
     }

@@ -136,8 +136,8 @@ public struct V2AthkarCompletionSummary: Equatable, Sendable {
 
 @MainActor
 public final class V2AthkarViewModel: ObservableObject {
-    /// Wave 2.6B cancellable Mint hold duration (650ms) before 420ms RTL spring auto-advance.
-    public static let completionBeatDuration: TimeInterval = 0.65
+    /// Wave 2.7A snappy Mint hold duration (200ms) before 420ms RTL spring auto-advance.
+    public static let completionBeatDuration: TimeInterval = 0.20
 
     private enum StorageKey {
         static let completedPrefix = "v2.athkar.completed."
@@ -255,7 +255,9 @@ public final class V2AthkarViewModel: ObservableObject {
         let item = session.items[currentIndex]
         let current = completedCount(for: item)
         guard current < item.countTarget else {
-            if session.items.allSatisfy({ isItemCompleted($0) }) {
+            if hasPendingAutoAdvance {
+                _ = commitPendingAutoAdvance()
+            } else if session.items.allSatisfy({ isItemCompleted($0) }) {
                 presentCompletionSummary(for: session)
             } else {
                 advanceToNextIncomplete(in: session)
