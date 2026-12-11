@@ -26,11 +26,45 @@ public struct MushafLineVerticalBounds: Equatable, Sendable {
     public let descent: CGFloat
 }
 
+public struct MushafAyahVisualSpan: Equatable, Sendable {
+    public let ayahNumber: Int
+    /// Physical left edge (LTR X coordinate in `0...targetWidth`, matching `CTLine` + `xOffset` and UIKit touch X).
+    public let minX: CGFloat
+    /// Physical right edge (LTR X coordinate in `0...targetWidth`, matching `CTLine` + `xOffset` and UIKit touch X).
+    public let maxX: CGFloat
+
+    public init(ayahNumber: Int, minX: CGFloat, maxX: CGFloat) {
+        self.ayahNumber = ayahNumber
+        self.minX = minX
+        self.maxX = maxX
+    }
+
+    public var width: CGFloat { max(0, maxX - minX) }
+    public var midX: CGFloat { (minX + maxX) * 0.5 }
+}
+
+public struct MushafLineHighlight: Equatable, Sendable {
+    public let ayahNumber: Int
+    public let minX: CGFloat
+    public let maxX: CGFloat
+    public let hex: String
+    public let alpha: CGFloat
+
+    public init(ayahNumber: Int, minX: CGFloat, maxX: CGFloat, hex: String, alpha: CGFloat) {
+        self.ayahNumber = ayahNumber
+        self.minX = minX
+        self.maxX = maxX
+        self.hex = hex
+        self.alpha = alpha
+    }
+}
+
 public struct MushafTypesetLine: @unchecked Sendable {
     public let lineNumber: Int
     public let ctLine: CTLine
     public let naturalWidth: CGFloat
     public let renderedWidth: CGFloat
+    public let xOffset: CGFloat
     public let fillRatio: CGFloat
     public let isJustified: Bool
     public let isCentered: Bool
@@ -39,18 +73,21 @@ public struct MushafTypesetLine: @unchecked Sendable {
     public let ascent: CGFloat
     public let descent: CGFloat
     public let plainText: String
+    /// Exact per-ayah horizontal visual spans in physical LTR `CGContext` coordinates (`0...targetWidth`).
+    public let ayahSpans: [MushafAyahVisualSpan]
 
     public init(
         lineNumber: Int, ctLine: CTLine, naturalWidth: CGFloat, renderedWidth: CGFloat,
-        fillRatio: CGFloat, isJustified: Bool, isCentered: Bool, isQPC1Glyphs: Bool = false,
-        fontSize: CGFloat, ascent: CGFloat = 0, descent: CGFloat = 0, plainText: String
+        xOffset: CGFloat = 0, fillRatio: CGFloat, isJustified: Bool, isCentered: Bool,
+        isQPC1Glyphs: Bool = false, fontSize: CGFloat, ascent: CGFloat = 0, descent: CGFloat = 0,
+        plainText: String, ayahSpans: [MushafAyahVisualSpan] = []
     ) {
         self.lineNumber = lineNumber; self.ctLine = ctLine
         self.naturalWidth = naturalWidth; self.renderedWidth = renderedWidth
-        self.fillRatio = fillRatio; self.isJustified = isJustified
+        self.xOffset = xOffset; self.fillRatio = fillRatio; self.isJustified = isJustified
         self.isCentered = isCentered; self.isQPC1Glyphs = isQPC1Glyphs
         self.fontSize = fontSize; self.ascent = ascent; self.descent = descent
-        self.plainText = plainText
+        self.plainText = plainText; self.ayahSpans = ayahSpans
     }
 }
 
@@ -150,11 +187,18 @@ public final class MushafTypesetter: @unchecked Sendable {
             Self.maxFontSize
         )
         let bodyLines = pageData.lines.filter { $0.kind == .ayahLine }
-        let preparedTexts: [(line: V2MushafLine, text: String, isQPC: Bool)] = bodyLines.map { line in
+        let preparedTexts: [(line: V2MushafLine, text: String, isQPC: Bool, ayahUTF16Ranges: [(ayahNumber: Int, range: Range<Int>)])] = bodyLines.map { line in
             if useQPCGlyphs && !line.codeV1Glyphs.isEmpty {
-                return (line, line.codeV1Glyphs, true)
+                let codeLen = (line.codeV1Glyphs as NSString).length
+                let ranges: [(ayahNumber: Int, range: Range<Int>)] = line.ayahRanges.compactMap { r in
+                    let lo = max(0, min(codeLen, r.codeV1UTF16Range.lowerBound))
+                    let hi = max(lo, min(codeLen, r.codeV1UTF16Range.upperBound))
+                    guard hi > lo else { return nil }
+                    return (r.ayahNumber, lo..<hi)
+                }
+                return (line, line.codeV1Glyphs, true, ranges)
             }
-            return (line, V2MushafTypography.formatOrnamentalLine(line.textQPCHafs), false)
+            return Self.prepareUnicodeLine(line)
         }
 
         let inkCG = Self.cgColor(hex: inkHex)
@@ -258,12 +302,22 @@ public final class MushafTypesetter: @unchecked Sendable {
 
             var finalAsc: CGFloat = 0, finalDesc: CGFloat = 0, finalLead: CGFloat = 0
             _ = CTLineGetTypographicBounds(finalLine, &finalAsc, &finalDesc, &finalLead)
+            let xOffset = max(0, (safeWidth - renderedWidth) * 0.5)
+            let ayahSpans = Self.computeAyahVisualSpans(
+                ctLine: finalLine,
+                renderedWidth: renderedWidth,
+                xOffset: xOffset,
+                ayahUTF16Ranges: entry.ayahUTF16Ranges,
+                fallbackAyahNumbers: entry.line.ayahNumbers
+            )
             typesetLines[entry.line.lineNumber] = MushafTypesetLine(
                 lineNumber: entry.line.lineNumber, ctLine: finalLine,
-                naturalWidth: naturalWidth, renderedWidth: renderedWidth, fillRatio: fillRatio,
-                isJustified: isJustified, isCentered: entry.isQPC ? shouldCenter : !isJustified,
+                naturalWidth: naturalWidth, renderedWidth: renderedWidth, xOffset: xOffset,
+                fillRatio: fillRatio, isJustified: isJustified,
+                isCentered: entry.isQPC ? shouldCenter : !isJustified,
                 isQPC1Glyphs: entry.isQPC, fontSize: uniformSize,
-                ascent: max(0, finalAsc), descent: max(0, finalDesc), plainText: entry.text
+                ascent: max(0, finalAsc), descent: max(0, finalDesc),
+                plainText: entry.text, ayahSpans: ayahSpans
             )
         }
 
@@ -382,11 +436,161 @@ public final class MushafTypesetter: @unchecked Sendable {
         return CTLineCreateWithAttributedString(copy)
     }
 
-    private static func cgColor(hex: String) -> CGColor {
-        guard let rgb = AtharTheme.rgbComponents(hex: hex) else {
-            return CGColor(srgbRed: 0.95, green: 0.94, blue: 0.91, alpha: 1.0)
+    private static func prepareUnicodeLine(
+        _ line: V2MushafLine
+    ) -> (line: V2MushafLine, text: String, isQPC: Bool, ayahUTF16Ranges: [(ayahNumber: Int, range: Range<Int>)]) {
+        guard !line.ayahRanges.isEmpty, !line.textQPCHafs.isEmpty else {
+            return (line, V2MushafTypography.formatOrnamentalLine(line.textQPCHafs), false, [])
         }
-        return CGColor(srgbRed: rgb.r, green: rgb.g, blue: rgb.b, alpha: 1.0)
+        let nsRaw = line.textQPCHafs as NSString
+        let rawLen = nsRaw.length
+        var formattedParts: [String] = []
+        var ranges: [(ayahNumber: Int, range: Range<Int>)] = []
+        var cursor = 0
+        for r in line.ayahRanges {
+            let lo = max(0, min(rawLen, r.textUTF16Range.lowerBound))
+            let hi = max(lo, min(rawLen, r.textUTF16Range.upperBound))
+            guard hi > lo else { continue }
+            let rawSlice = nsRaw.substring(with: NSRange(location: lo, length: hi - lo))
+            let formattedSlice = V2MushafTypography.formatOrnamentalLine(rawSlice)
+            let sliceLen = (formattedSlice as NSString).length
+            guard sliceLen > 0 else { continue }
+            if !formattedParts.isEmpty {
+                cursor += 1
+            }
+            let start = cursor
+            cursor += sliceLen
+            formattedParts.append(formattedSlice)
+            ranges.append((r.ayahNumber, start..<cursor))
+        }
+        guard !formattedParts.isEmpty else {
+            return (line, V2MushafTypography.formatOrnamentalLine(line.textQPCHafs), false, [])
+        }
+        return (line, formattedParts.joined(separator: " "), false, ranges)
+    }
+
+    /// Computes exact per-ayah horizontal visual spans `[MushafAyahVisualSpan]` directly from
+    /// the final `CTLine` glyph runs and `CTLineGetOffsetForStringIndex`, shifted by `xOffset`
+    /// into physical LTR `0...targetWidth` coordinates with zero overlap or adjacent-ayah bleed.
+    private static func computeAyahVisualSpans(
+        ctLine: CTLine,
+        renderedWidth: CGFloat,
+        xOffset: CGFloat,
+        ayahUTF16Ranges: [(ayahNumber: Int, range: Range<Int>)],
+        fallbackAyahNumbers: [UInt32]
+    ) -> [MushafAyahVisualSpan] {
+        let safeRendered = max(0, renderedWidth)
+        if ayahUTF16Ranges.count == 1 {
+            return [MushafAyahVisualSpan(
+                ayahNumber: ayahUTF16Ranges[0].ayahNumber,
+                minX: xOffset,
+                maxX: xOffset + safeRendered
+            )]
+        }
+        if ayahUTF16Ranges.isEmpty {
+            guard !fallbackAyahNumbers.isEmpty else { return [] }
+            if fallbackAyahNumbers.count == 1 {
+                return [MushafAyahVisualSpan(
+                    ayahNumber: Int(fallbackAyahNumbers[0]),
+                    minX: xOffset,
+                    maxX: xOffset + safeRendered
+                )]
+            }
+            let count = fallbackAyahNumbers.count
+            let slice = safeRendered / CGFloat(count)
+            return fallbackAyahNumbers.enumerated().map { idx, num in
+                let maxX = xOffset + safeRendered - (CGFloat(idx) * slice)
+                let minX = max(xOffset, maxX - slice)
+                return MushafAyahVisualSpan(ayahNumber: Int(num), minX: minX, maxX: maxX)
+            }
+        }
+
+        // Pre-extract glyph string indices, origins, and advances across all CTRuns on the final CTLine.
+        let runs = (CTLineGetGlyphRuns(ctLine) as? [CTRun]) ?? []
+        var runData: [(indices: [CFIndex], positions: [CGPoint], advances: [CGSize])] = []
+        runData.reserveCapacity(runs.count)
+        for run in runs {
+            let count = CTRunGetGlyphCount(run)
+            guard count > 0 else { continue }
+            var indices = [CFIndex](repeating: 0, count: count)
+            var positions = [CGPoint](repeating: .zero, count: count)
+            var advances = [CGSize](repeating: .zero, count: count)
+            let full = CFRange(location: 0, length: count)
+            CTRunGetStringIndices(run, full, &indices)
+            CTRunGetPositions(run, full, &positions)
+            CTRunGetAdvances(run, full, &advances)
+            runData.append((indices, positions, advances))
+        }
+
+        var spans: [MushafAyahVisualSpan] = []
+        spans.reserveCapacity(ayahUTF16Ranges.count)
+        for entry in ayahUTF16Ranges {
+            let lo = entry.range.lowerBound
+            let hi = entry.range.upperBound
+            let xStart = CGFloat(CTLineGetOffsetForStringIndex(ctLine, lo, nil))
+            let xEnd = CGFloat(CTLineGetOffsetForStringIndex(ctLine, hi, nil))
+            var rawMin = min(xStart, xEnd)
+            var rawMax = max(xStart, xEnd)
+
+            // Tightly clamp to actual CTRun glyph bounds for this UTF-16 range (exact on pure RTL
+            // QPC1 runs and immune to AN/RTL bidi caret-affinity jumps on Unicode fallback rosettes).
+            var glyphMin = CGFloat.greatestFiniteMagnitude
+            var glyphMax = -CGFloat.greatestFiniteMagnitude
+            var foundGlyph = false
+            for rd in runData {
+                for g in 0..<rd.indices.count {
+                    let sIdx = rd.indices[g]
+                    if sIdx >= lo && sIdx < hi {
+                        let gx0 = rd.positions[g].x
+                        let gx1 = gx0 + max(0, rd.advances[g].width)
+                        if gx0 < glyphMin { glyphMin = gx0 }
+                        if gx1 > glyphMax { glyphMax = gx1 }
+                        foundGlyph = true
+                    }
+                }
+            }
+            if foundGlyph && glyphMax >= glyphMin {
+                rawMin = glyphMin
+                rawMax = glyphMax
+            }
+
+            let clampedMin = max(0, min(safeRendered, rawMin))
+            let clampedMax = max(clampedMin, min(safeRendered, rawMax))
+            spans.append(MushafAyahVisualSpan(
+                ayahNumber: entry.ayahNumber,
+                minX: xOffset + clampedMin,
+                maxX: xOffset + clampedMax
+            ))
+        }
+
+        // Enforce strict non-overlap in RTL visual order (earlier ayah on RIGHT, later ayah on LEFT).
+        if spans.count >= 2 {
+            for idx in 1..<spans.count {
+                let prev = spans[idx - 1]
+                let cur = spans[idx]
+                if cur.maxX > prev.minX {
+                    let mid = (prev.minX + cur.maxX) * 0.5
+                    spans[idx - 1] = MushafAyahVisualSpan(
+                        ayahNumber: prev.ayahNumber,
+                        minX: min(prev.maxX, max(prev.minX, mid)),
+                        maxX: prev.maxX
+                    )
+                    spans[idx] = MushafAyahVisualSpan(
+                        ayahNumber: cur.ayahNumber,
+                        minX: cur.minX,
+                        maxX: max(cur.minX, min(cur.maxX, mid))
+                    )
+                }
+            }
+        }
+        return spans
+    }
+
+    public static func cgColor(hex: String, alpha: CGFloat = 1.0) -> CGColor {
+        guard let rgb = AtharTheme.rgbComponents(hex: hex) else {
+            return CGColor(srgbRed: 0.95, green: 0.94, blue: 0.91, alpha: alpha)
+        }
+        return CGColor(srgbRed: rgb.r, green: rgb.g, blue: rgb.b, alpha: alpha)
     }
 }
 
@@ -398,9 +602,11 @@ public struct MushafCTLineCanvasView: View {
     public static let verticalOverflowBleed: CGFloat = 12.0
 
     public let typesetLine: MushafTypesetLine
+    public let highlights: [MushafLineHighlight]
 
-    public init(typesetLine: MushafTypesetLine) {
+    public init(typesetLine: MushafTypesetLine, highlights: [MushafLineHighlight] = []) {
         self.typesetLine = typesetLine
+        self.highlights = highlights
     }
 
     public var body: some View {
@@ -409,20 +615,28 @@ public struct MushafCTLineCanvasView: View {
             guard size.width > 0, size.height > bleed * 2 else { return }
             let slotSize = CGSize(width: size.width, height: size.height - (bleed * 2))
             context.withCGContext { ctx in
-                Self.draw(typesetLine: typesetLine, in: ctx, slotSize: slotSize, verticalBleed: bleed)
+                Self.draw(
+                    typesetLine: typesetLine,
+                    in: ctx,
+                    slotSize: slotSize,
+                    verticalBleed: bleed,
+                    highlights: highlights
+                )
             }
         }
         .padding(.vertical, -bleed)
         .allowsHitTesting(false)
     }
 
-    /// Draws `typesetLine.ctLine` into a top-left-origin `CGContext` (flipped internally for CoreText),
-    /// preserving `MushafTypesetter.verticalBoundsInSlot` and optional vertical overflow bleed.
+    /// Draws optional per-ayah rounded highlight rects and `typesetLine.ctLine` into the exact
+    /// same `CGContext` coordinate space (flipped internally for CoreText) so RTL layoutDirection,
+    /// justification, and short-line centering can never flip or desync highlights from glyphs.
     nonisolated public static func draw(
         typesetLine line: MushafTypesetLine,
         in ctx: CGContext,
         slotSize: CGSize,
-        verticalBleed: CGFloat = 0
+        verticalBleed: CGFloat = 0,
+        highlights: [MushafLineHighlight] = []
     ) {
         let canvasHeight = slotSize.height + (verticalBleed * 2)
         ctx.saveGState()
@@ -433,6 +647,25 @@ public struct MushafCTLineCanvasView: View {
         let width = CGFloat(CTLineGetTypographicBounds(line.ctLine, &ascent, &descent, &leading))
         let xOffset = max(0, (slotSize.width - width) * 0.5)
         let vBounds = MushafTypesetter.verticalBoundsInSlot(slotHeight: slotSize.height, ascent: ascent, descent: descent)
+
+        if !highlights.isEmpty, slotSize.height > 2 {
+            let deltaX = xOffset - line.xOffset
+            let rectY = verticalBleed + 1.0
+            let rectH = max(0, slotSize.height - 2.0)
+            for highlight in highlights {
+                let xMin = max(0, highlight.minX + deltaX)
+                let xMax = min(slotSize.width, highlight.maxX + deltaX)
+                let rectW = xMax - xMin
+                guard rectW > 0.5 else { continue }
+                let cornerRadius = min(6.0, min(rectW, rectH) * 0.5)
+                let rect = CGRect(x: xMin, y: rectY, width: rectW, height: rectH)
+                let path = CGPath(roundedRect: rect, cornerWidth: cornerRadius, cornerHeight: cornerRadius, transform: nil)
+                ctx.setFillColor(MushafTypesetter.cgColor(hex: highlight.hex, alpha: highlight.alpha))
+                ctx.addPath(path)
+                ctx.fillPath()
+            }
+        }
+
         ctx.textPosition = CGPoint(x: xOffset, y: verticalBleed + vBounds.baselineFromBottom)
         CTLineDraw(line.ctLine, ctx)
         ctx.restoreGState()

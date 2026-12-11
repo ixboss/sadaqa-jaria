@@ -244,6 +244,7 @@ final class V2Wave25QPC1MushafTests: XCTestCase {
     }
 
     private func loadCanonicalPageFromSQLite(db: OpaquePointer, page: Int) -> V2MushafPageData {
+        let wordRangesByLine = V2OfflineMushafContentProvider.loadLineAyahRangesFromSQLite(db: db, page: page)
         let sql = """
             SELECT l.line_number, l.kind, l.ayah_number,
                    COALESCE(NULLIF(l.glyphs_qpc, ''),
@@ -267,14 +268,26 @@ final class V2Wave25QPC1MushafTests: XCTestCase {
                 let lineNum = Int(sqlite3_column_int(stmt, 0))
                 let kindRaw = sqlite3_column_text(stmt, 1).map { String(cString: $0) } ?? "text"
                 let kind = V2MushafLineKind(rawValue: kindRaw) ?? .ayahLine
-                let ayahIds: [UInt32] = sqlite3_column_type(stmt, 2) == SQLITE_NULL ? [] : [UInt32(sqlite3_column_int(stmt, 2))]
+                let exactRanges = kind == .ayahLine ? (wordRangesByLine[lineNum] ?? []) : []
+                let ayahIds: [UInt32]
+                if !exactRanges.isEmpty {
+                    var ordered: [UInt32] = []
+                    for r in exactRanges {
+                        let id = UInt32(max(0, r.ayahNumber))
+                        if id > 0 && !ordered.contains(id) { ordered.append(id) }
+                    }
+                    ayahIds = ordered
+                } else {
+                    ayahIds = sqlite3_column_type(stmt, 2) == SQLITE_NULL ? [] : [UInt32(sqlite3_column_int(stmt, 2))]
+                }
                 let codeV1 = sqlite3_column_text(stmt, 3).map { String(cString: $0) } ?? ""
                 let textAr = sqlite3_column_text(stmt, 4).map { String(cString: $0) } ?? ""
                 let surahAr = sqlite3_column_text(stmt, 5).map { String(cString: $0) } ?? ""
                 lines.append(V2MushafLine(
                     lineNumber: lineNum, kind: kind, ayahNumbers: ayahIds,
                     codeV1Glyphs: codeV1, textQPCHafs: textAr,
-                    surahTitleAr: kind == .surahHeader ? surahAr : nil
+                    surahTitleAr: kind == .surahHeader ? surahAr : nil,
+                    ayahRanges: exactRanges
                 ))
             }
         }
@@ -720,7 +733,7 @@ final class V2Wave25QPC1MushafTests: XCTestCase {
 
     func testRTLMultiAyahLongPressDisambiguationAndBuild13() throws {
         // Empty and single-ayah lines
-        XCTAssertNil(V2MushafPageCanvas.resolveAyahNumber(in: [], touchX: 150, rowWidth: 300))
+        XCTAssertNil(V2MushafPageCanvas.resolveAyahNumber(in: [Int](), touchX: 150, rowWidth: 300))
         XCTAssertEqual(V2MushafPageCanvas.resolveAyahNumber(in: [42], touchX: 10, rowWidth: 300), 42)
         XCTAssertEqual(V2MushafPageCanvas.resolveAyahNumber(in: [42], touchX: 290, rowWidth: 300), 42)
         XCTAssertEqual(V2MushafPageCanvas.resolveAyahNumber(in: [11, 12], touchX: 50, rowWidth: 0), 11)
@@ -761,26 +774,187 @@ final class V2Wave25QPC1MushafTests: XCTestCase {
     }
 
     func testMultiAyahSegmentHighlightAndBackwardCurlMirroring() throws {
-        let single = try XCTUnwrap(V2MushafPageCanvas.ayahRTLRange(for: 9, in: [9], text: "إذ تستغيثون ربكم"))
-        XCTAssertEqual(single.lowerBound, 0.0, accuracy: 0.001)
-        XCTAssertEqual(single.upperBound, 1.0, accuracy: 0.001)
-        XCTAssertNil(V2MushafPageCanvas.ayahRTLRange(for: 99, in: [10, 11], text: "عَزِيزٌ حَكِيمٌ ﴿١٠﴾ إِذْ يُغَشِّيكُمُ"))
+        // 1. CoreText visual span hit-testing & highlight construction (zero character-count heuristics).
+        let spans = [
+            MushafAyahVisualSpan(ayahNumber: 102, minX: 330, maxX: 369),
+            MushafAyahVisualSpan(ayahNumber: 103, minX: 0, maxX: 324)
+        ]
+        XCTAssertEqual(V2MushafPageCanvas.resolveAyahNumber(in: spans, touchX: 350, rowWidth: 369), 102)
+        XCTAssertEqual(V2MushafPageCanvas.resolveAyahNumber(in: spans, touchX: 160, rowWidth: 369), 103)
+        // Inter-ayah gap resolves to nearest span; out-of-bounds clamps cleanly.
+        XCTAssertEqual(V2MushafPageCanvas.resolveAyahNumber(in: spans, touchX: 325, rowWidth: 369), 103)
+        XCTAssertEqual(V2MushafPageCanvas.resolveAyahNumber(in: spans, touchX: 329, rowWidth: 369), 102)
+        XCTAssertEqual(V2MushafPageCanvas.resolveAyahNumber(in: spans, touchX: 400, rowWidth: 369), 102)
+        XCTAssertEqual(V2MushafPageCanvas.resolveAyahNumber(in: spans, touchX: -10, rowWidth: 369), 103)
+        XCTAssertNil(V2MushafPageCanvas.resolveAyahNumber(in: [MushafAyahVisualSpan](), touchX: 100, rowWidth: 369))
 
-        let lineText = "عَزِيزٌ حَكِيمٌ ﴿١٠﴾ إِذْ يُغَشِّيكُمُ النُّعَاسُ أَمَنَةً مِّنْهُ وَيُنَزِّلُ"
-        let r10 = try XCTUnwrap(V2MushafPageCanvas.ayahRTLRange(for: 10, in: [10, 11], text: lineText))
-        let r11 = try XCTUnwrap(V2MushafPageCanvas.ayahRTLRange(for: 11, in: [10, 11], text: lineText))
-        XCTAssertEqual(r10.lowerBound, 0.0, accuracy: 0.001)
-        XCTAssertLessThan(r10.upperBound, 0.45)
-        XCTAssertEqual(r11.lowerBound, r10.upperBound, accuracy: 0.001)
-        XCTAssertEqual(r11.upperBound, 1.0, accuracy: 0.001)
-        XCTAssertEqual(V2MushafPageCanvas.resolveAyahNumber(in: [10, 11], text: lineText, touchX: 280, rowWidth: 300), 10)
-        XCTAssertEqual(V2MushafPageCanvas.resolveAyahNumber(in: [10, 11], text: lineText, touchX: 120, rowWidth: 300), 11)
+        let highlights = V2MushafPageCanvas.buildLineHighlights(
+            for: spans,
+            activeAyahNumber: nil,
+            selectedAyahNumber: 103,
+            savedHighlightHex: { $0 == 102 ? "#D4AF37" : nil },
+            palette: AtharTheme.dark
+        )
+        XCTAssertEqual(highlights.count, 2)
+        XCTAssertEqual(highlights[0].ayahNumber, 102)
+        XCTAssertEqual(highlights[0].minX, 330, accuracy: 0.01)
+        XCTAssertEqual(highlights[0].maxX, 369, accuracy: 0.01)
+        XCTAssertEqual(highlights[1].ayahNumber, 103)
+        XCTAssertEqual(highlights[1].minX, 0, accuracy: 0.01)
+        XCTAssertEqual(highlights[1].maxX, 324, accuracy: 0.01)
 
+        // Verify legacy character-count heuristics & separate highlight Canvas are removed.
+        let iosRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let pageCanvasSrc = try String(contentsOf: iosRoot.appendingPathComponent("Core/V2/V2MushafPageCanvas.swift"), encoding: .utf8)
+        XCTAssertFalse(pageCanvasSrc.contains("ayahRTLRange"))
+        XCTAssertFalse(pageCanvasSrc.contains("splitAyahSegments"))
+        XCTAssertFalse(pageCanvasSrc.contains("baseGlyphWeight"))
+        XCTAssertFalse(pageCanvasSrc.contains("ayahSegmentHighlight"))
+
+        // 2. Backward curl vertical mirroring remains intact.
         let viewSize = CGSize(width: 393, height: 710)
         let fwd = V2MushafBookTurnMath.curlEndpoints(progress: 0.4, direction: .forward, viewSize: viewSize, dragStartY: 580, dragDeltaY: -100, curlRadius: 40)
         let bwd = V2MushafBookTurnMath.curlEndpoints(progress: 0.4, direction: .backward, viewSize: viewSize, dragStartY: 580, dragDeltaY: -100, curlRadius: 40)
         XCTAssertLessThan(fwd.dragCurrent.y - fwd.dragStart.y, 0)
         XCTAssertGreaterThan(bwd.dragCurrent.y - bwd.dragStart.y, 0)
         XCTAssertEqual(bwd.dragCurrent.y - bwd.dragStart.y, -(fwd.dragCurrent.y - fwd.dragStart.y), accuracy: 0.001)
+    }
+
+    // MARK: - 14. Real-DB CoreText Glyph-Bound Spans & Hit-Testing (Page 15 Ayahs 95-97 & Page 178)
+
+    func testCoreTextGlyphBoundSpansAndHitTestingOnPage15AndPage178() throws {
+        let fontsDir = try XCTUnwrap(resolveQPC1FontsDirectory())
+        let dbURL = try XCTUnwrap(resolveContentDBURL(), "content.db missing from bundle and Resources/content.db")
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open_v2(dbURL.path, &db, SQLITE_OPEN_READONLY, nil), SQLITE_OK)
+        let openDB = try XCTUnwrap(db)
+        defer { sqlite3_close(openDB) }
+
+        let fontCache = makeBundleBackedCache(fontsDir: fontsDir)
+        let typesetter = MushafTypesetter(cacheLimit: 16)
+        let targetWidth: CGFloat = 369.0
+        let slotHeight: CGFloat = 48.0
+
+        // --- Page 15: Surah Al-Baqarah Ayahs 95 (global 102), 96 (global 103), 97 (global 104) ---
+        let page15 = loadCanonicalPageFromSQLite(db: openDB, page: 15)
+        let font15 = fontCache.font(forPage: 15, size: 24)
+        XCTAssertTrue(font15.isQPC1GlyphFont)
+
+        for resolvedFont: V2QPC1ResolvedFont? in [font15, nil] {
+            let modeLabel = resolvedFont != nil ? "QPC1" : "Unicode"
+            let typeset15 = typesetter.typesetPage(
+                page15,
+                targetWidth: targetWidth,
+                slotHeight: slotHeight,
+                inkHex: AtharTheme.dark.mushafInkHex,
+                rosetteHex: AtharTheme.dark.mushafRosetteHex,
+                resolvedQPCFont: resolvedFont
+            )
+            // Cache hit returns identical object independent of highlight selection/color.
+            let cached15 = typesetter.typesetPage(
+                page15,
+                targetWidth: targetWidth,
+                slotHeight: slotHeight,
+                inkHex: AtharTheme.dark.mushafInkHex,
+                rosetteHex: AtharTheme.dark.mushafRosetteHex,
+                resolvedQPCFont: resolvedFont
+            )
+            XCTAssertTrue(typeset15 === cached15, "MushafTypesetPage cache must be independent of highlights (\(modeLabel))")
+
+            // Page 15 Line 4: Ayah 95 (102) rosette on RIGHT + Ayah 96 (103) text on LEFT.
+            let line4 = try XCTUnwrap(typeset15.lines[4], "Missing Page 15 Line 4 (\(modeLabel))")
+            XCTAssertEqual(line4.ayahSpans.map(\.ayahNumber), [102, 103], "Expected [102, 103] on Page 15 Line 4 (\(modeLabel))")
+            let span95 = line4.ayahSpans[0]
+            let span96OnL4 = line4.ayahSpans[1]
+            // Strict RTL visual order & non-overlap: earlier ayah (95) on RIGHT has larger minX/maxX.
+            XCTAssertGreaterThan(span95.minX, span96OnL4.minX, "Ayah 95 must be right of Ayah 96 (\(modeLabel))")
+            XCTAssertGreaterThan(span95.maxX, span96OnL4.maxX, "Ayah 95 maxX must exceed Ayah 96 maxX (\(modeLabel))")
+            XCTAssertGreaterThanOrEqual(span95.minX, span96OnL4.maxX - 0.01, "Page 15 Line 4 spans must not overlap (\(modeLabel))")
+            XCTAssertLessThan(span95.width / targetWidth, 0.25, "Ayah 95 span must be < 25% width (\(modeLabel))")
+            XCTAssertGreaterThan(span96OnL4.width / targetWidth, 0.70, "Ayah 96 span must be > 70% width (\(modeLabel))")
+            XCTAssertEqual(
+                V2MushafPageCanvas.resolveAyahNumber(in: line4.ayahSpans, touchX: span95.midX, rowWidth: targetWidth),
+                102,
+                "Long-press at Ayah 95 center must resolve 102 (\(modeLabel))"
+            )
+            XCTAssertEqual(
+                V2MushafPageCanvas.resolveAyahNumber(in: line4.ayahSpans, touchX: span96OnL4.midX, rowWidth: targetWidth),
+                103,
+                "Long-press at Ayah 96 center on L4 must resolve 103 (\(modeLabel))"
+            )
+
+            // Page 15 Line 5: Single-ayah line (Ayah 96 = 103) spans rendered line cleanly.
+            let line5 = try XCTUnwrap(typeset15.lines[5], "Missing Page 15 Line 5 (\(modeLabel))")
+            XCTAssertEqual(line5.ayahSpans.map(\.ayahNumber), [103])
+            XCTAssertEqual(line5.ayahSpans[0].minX, line5.xOffset, accuracy: 0.5)
+            XCTAssertEqual(line5.ayahSpans[0].maxX, line5.xOffset + line5.renderedWidth, accuracy: 0.5)
+            XCTAssertEqual(
+                V2MushafPageCanvas.resolveAyahNumber(in: line5.ayahSpans, touchX: line5.ayahSpans[0].midX, rowWidth: targetWidth),
+                103
+            )
+
+            // Page 15 Line 6: Ayah 96 (103) on RIGHT (> 75% width) + Ayah 97 (104) on LEFT (< 25% width).
+            let line6 = try XCTUnwrap(typeset15.lines[6], "Missing Page 15 Line 6 (\(modeLabel))")
+            XCTAssertEqual(line6.ayahSpans.map(\.ayahNumber), [103, 104], "Expected [103, 104] on Page 15 Line 6 (\(modeLabel))")
+            let span96OnL6 = line6.ayahSpans[0]
+            let span97 = line6.ayahSpans[1]
+            XCTAssertGreaterThan(span96OnL6.minX, span97.minX, "Ayah 96 must be right of Ayah 97 (\(modeLabel))")
+            XCTAssertGreaterThan(span96OnL6.maxX, span97.maxX, "Ayah 96 maxX must exceed Ayah 97 maxX (\(modeLabel))")
+            XCTAssertGreaterThanOrEqual(span96OnL6.minX, span97.maxX - 0.01, "Page 15 Line 6 spans must not overlap (\(modeLabel))")
+            XCTAssertGreaterThan(span96OnL6.width / targetWidth, 0.75, "Ayah 96 span on L6 must be > 75% width (\(modeLabel))")
+            XCTAssertLessThan(span97.width / targetWidth, 0.25, "Ayah 97 span on L6 must be < 25% width (\(modeLabel))")
+            XCTAssertEqual(
+                V2MushafPageCanvas.resolveAyahNumber(in: line6.ayahSpans, touchX: span96OnL6.midX, rowWidth: targetWidth),
+                103,
+                "Long-press at Ayah 96 center on L6 must resolve 103 (\(modeLabel))"
+            )
+            XCTAssertEqual(
+                V2MushafPageCanvas.resolveAyahNumber(in: line6.ayahSpans, touchX: span97.midX, rowWidth: targetWidth),
+                104,
+                "Long-press at Ayah 97 center on L6 must resolve 104 (\(modeLabel))"
+            )
+        }
+
+        // --- Page 178: Surah Al-Anfal Line 3 (single-ayah 1170) & Line 4 (multi-ayah 1170 + 1171) ---
+        let page178 = loadCanonicalPageFromSQLite(db: openDB, page: 178)
+        let font178 = fontCache.font(forPage: 178, size: 24)
+        XCTAssertTrue(font178.isQPC1GlyphFont)
+
+        for resolvedFont: V2QPC1ResolvedFont? in [font178, nil] {
+            let modeLabel = resolvedFont != nil ? "QPC1" : "Unicode"
+            let typeset178 = typesetter.typesetPage(
+                page178,
+                targetWidth: targetWidth,
+                slotHeight: slotHeight,
+                inkHex: AtharTheme.dark.mushafInkHex,
+                rosetteHex: AtharTheme.dark.mushafRosetteHex,
+                resolvedQPCFont: resolvedFont
+            )
+
+            let line3 = try XCTUnwrap(typeset178.lines[3], "Missing Page 178 Line 3 (\(modeLabel))")
+            XCTAssertEqual(line3.ayahSpans.map(\.ayahNumber), [1170], "Page 178 Line 3 is single-ayah 1170 (\(modeLabel))")
+            XCTAssertEqual(line3.ayahSpans[0].minX, line3.xOffset, accuracy: 0.5)
+            XCTAssertEqual(line3.ayahSpans[0].maxX, line3.xOffset + line3.renderedWidth, accuracy: 0.5)
+            XCTAssertEqual(
+                V2MushafPageCanvas.resolveAyahNumber(in: line3.ayahSpans, touchX: line3.ayahSpans[0].midX, rowWidth: targetWidth),
+                1170
+            )
+
+            let line4 = try XCTUnwrap(typeset178.lines[4], "Missing Page 178 Line 4 (\(modeLabel))")
+            XCTAssertEqual(line4.ayahSpans.map(\.ayahNumber), [1170, 1171], "Page 178 Line 4 is multi-ayah [1170, 1171] (\(modeLabel))")
+            let span10 = line4.ayahSpans[0]
+            let span11 = line4.ayahSpans[1]
+            XCTAssertGreaterThan(span10.minX, span11.minX)
+            XCTAssertGreaterThan(span10.maxX, span11.maxX)
+            XCTAssertGreaterThanOrEqual(span10.minX, span11.maxX - 0.01)
+            XCTAssertEqual(
+                V2MushafPageCanvas.resolveAyahNumber(in: line4.ayahSpans, touchX: span10.midX, rowWidth: targetWidth),
+                1170
+            )
+            XCTAssertEqual(
+                V2MushafPageCanvas.resolveAyahNumber(in: line4.ayahSpans, touchX: span11.midX, rowWidth: targetWidth),
+                1171
+            )
+        }
     }
 }

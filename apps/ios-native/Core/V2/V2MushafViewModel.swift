@@ -54,6 +54,20 @@ public struct V2MushafAyah: Identifiable, Equatable, Sendable {
     public var attributionAr: String { "\(surahNameAr) • آية \(DigitFormatter.toArabicIndic("\(numberInSurah)"))" }
 }
 
+public struct V2MushafLineAyahRange: Equatable, Sendable {
+    public let ayahNumber: Int
+    /// Exact UTF-16 range (`location..<end`) within `V2MushafLine.codeV1Glyphs`.
+    public let codeV1UTF16Range: Range<Int>
+    /// Exact UTF-16 range (`location..<end`) within raw `V2MushafLine.textQPCHafs`.
+    public let textUTF16Range: Range<Int>
+
+    public init(ayahNumber: Int, codeV1UTF16Range: Range<Int>, textUTF16Range: Range<Int>) {
+        self.ayahNumber = ayahNumber
+        self.codeV1UTF16Range = codeV1UTF16Range
+        self.textUTF16Range = textUTF16Range
+    }
+}
+
 public struct V2MushafLine: Identifiable, Equatable, Sendable {
     public var id: Int { lineNumber }
     public let lineNumber: Int
@@ -62,10 +76,21 @@ public struct V2MushafLine: Identifiable, Equatable, Sendable {
     public let codeV1Glyphs: String
     public let textQPCHafs: String
     public let surahTitleAr: String?
+    /// Exact per-ayah UTF-16 ranges in logical reading order, derived directly from `mushaf_words`.
+    public let ayahRanges: [V2MushafLineAyahRange]
 
-    public init(lineNumber: Int, kind: V2MushafLineKind, ayahNumbers: [UInt32], codeV1Glyphs: String, textQPCHafs: String, surahTitleAr: String? = nil) {
+    public init(
+        lineNumber: Int,
+        kind: V2MushafLineKind,
+        ayahNumbers: [UInt32],
+        codeV1Glyphs: String,
+        textQPCHafs: String,
+        surahTitleAr: String? = nil,
+        ayahRanges: [V2MushafLineAyahRange] = []
+    ) {
         self.lineNumber = lineNumber; self.kind = kind; self.ayahNumbers = ayahNumbers
-        self.codeV1Glyphs = codeV1Glyphs; self.textQPCHafs = textQPCHafs; self.surahTitleAr = surahTitleAr
+        self.codeV1Glyphs = codeV1Glyphs; self.textQPCHafs = textQPCHafs
+        self.surahTitleAr = surahTitleAr; self.ayahRanges = ayahRanges
     }
 }
 

@@ -264,14 +264,18 @@ public final class MockCoreAPI: CoreAPI, @unchecked Sendable {
 // MARK: - RustCoreAPI Adapter (Guarded by #if canImport(sadaqa_coreFFI))
 
 public final class RustCoreAPI: CoreAPI, @unchecked Sendable {
+    public let contentDbPath: String
+
     #if canImport(sadaqa_coreFFI)
     private let core: SadaqaCore
 
     public init(contentDbPath: String, userDbPath: String) throws {
+        self.contentDbPath = contentDbPath
         self.core = try SadaqaCore.open(contentDbPath: contentDbPath, userDbPath: userDbPath)
     }
     #else
     public init(contentDbPath: String, userDbPath: String) throws {
+        self.contentDbPath = contentDbPath
         throw CoreAPIError.ffiUnavailable
     }
     #endif
