@@ -455,4 +455,37 @@ final class V2Wave25QPC1MushafTests: XCTestCase {
         }
         #endif
     }
+
+    // MARK: - 9. Ayah Highlights Persistence & Action Sheet Swatches
+
+    @MainActor
+    func testAyahHighlightsPersistenceAndSwatches() throws {
+        let suiteName = "sadaqa.test.ayahHighlights.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let vm = V2MushafViewModel(
+            core: MockCoreAPI(),
+            fontCache: V2QPC1FontCache(urlResolver: { _ in nil }),
+            initialPage: 1,
+            userDefaults: defaults
+        )
+        XCTAssertNil(vm.highlightHex(for: 7))
+        XCTAssertEqual(V2MushafTafsirAndShareView.highlightSwatches.count, 5)
+
+        vm.setHighlight(hex: "#D4AF37", for: 7)
+        XCTAssertEqual(vm.highlightHex(for: 7), "#D4AF37")
+
+        // Verify persistence across ViewModel re-instantiation
+        let vmReloaded = V2MushafViewModel(
+            core: MockCoreAPI(),
+            fontCache: V2QPC1FontCache(urlResolver: { _ in nil }),
+            initialPage: 1,
+            userDefaults: defaults
+        )
+        XCTAssertEqual(vmReloaded.highlightHex(for: 7), "#D4AF37")
+
+        vmReloaded.setHighlight(hex: nil, for: 7)
+        XCTAssertNil(vmReloaded.highlightHex(for: 7))
+    }
 }

@@ -104,9 +104,11 @@ public struct V2AyahTafsirEntry: Equatable, Sendable {
 public final class V2MushafViewModel: ObservableObject {
     public static let minPage: Int = V2QPC1FontCache.minPage
     public static let maxPage: Int = V2QPC1FontCache.maxPage
+    public static let ayahHighlightsStorageKey: String = "sadaqa.v2.mushaf.ayahHighlights"
 
     private let core: any CoreAPI
     private let contentProvider: any V2MushafContentProvider
+    private let userDefaults: UserDefaults
     public let fontCache: V2QPC1FontCache
     public var onProgressSynced: (@MainActor () -> Void)?
 
@@ -116,6 +118,7 @@ public final class V2MushafViewModel: ObservableObject {
     @Published public var isHifzMode: Bool = false
     @Published public private(set) var revealedHifzAyahs: Set<UInt32> = []
     @Published public private(set) var bookmarks: [CoreBookmarkRecord] = []
+    @Published public private(set) var ayahHighlights: [UInt32: String] = [:]
     @Published public var selectedAyahForSheet: V2MushafAyah?
     @Published public private(set) var activePageData: V2MushafPageData
     @Published public private(set) var ephemeralSunnahSession: V2EphemeralSunnahSession?
@@ -130,10 +133,12 @@ public final class V2MushafViewModel: ObservableObject {
         fontCache: V2QPC1FontCache = V2QPC1FontCache(),
         contentProvider: (any V2MushafContentProvider)? = nil,
         initialPage: Int? = nil,
+        userDefaults: UserDefaults = .standard,
         onProgressSynced: (@MainActor () -> Void)? = nil
     ) {
         self.core = core
         self.fontCache = fontCache
+        self.userDefaults = userDefaults
         let resolvedProvider = contentProvider ?? V2OfflineMushafContentProvider(core: core)
         self.contentProvider = resolvedProvider
         self.onProgressSynced = onProgressSynced
@@ -146,6 +151,7 @@ public final class V2MushafViewModel: ObservableObject {
         self.activePageData = firstData
         self.pageCache[startPage] = firstData
         self.bookmarks = (try? core.listBookmarks()) ?? []
+        self.ayahHighlights = Self.loadAyahHighlights(from: userDefaults)
         prefetchAdjacentPagesAsync(around: startPage)
     }
 
@@ -401,6 +407,37 @@ public final class V2MushafViewModel: ObservableObject {
         )
         try? core.upsertBookmark(record)
         bookmarks = (try? core.listBookmarks()) ?? []
+    }
+
+    // MARK: - Ayah Highlights (UserDefaults-persisted)
+
+    public func highlightHex(for ayahNumber: UInt32) -> String? {
+        ayahHighlights[ayahNumber]
+    }
+
+    public func setHighlight(hex: String?, for ayahNumber: UInt32) {
+        let trimmed = hex?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if trimmed.isEmpty {
+            ayahHighlights.removeValue(forKey: ayahNumber)
+        } else {
+            ayahHighlights[ayahNumber] = trimmed
+        }
+        let encoded = Dictionary(uniqueKeysWithValues: ayahHighlights.map { (String($0.key), $0.value) })
+        userDefaults.set(encoded, forKey: Self.ayahHighlightsStorageKey)
+    }
+
+    private static func loadAyahHighlights(from defaults: UserDefaults) -> [UInt32: String] {
+        guard let raw = defaults.dictionary(forKey: ayahHighlightsStorageKey) as? [String: String] else {
+            return [:]
+        }
+        var parsed: [UInt32: String] = [:]
+        parsed.reserveCapacity(raw.count)
+        for (key, value) in raw {
+            if let ayahNumber = UInt32(key), !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                parsed[ayahNumber] = value
+            }
+        }
+        return parsed
     }
 
     private func syncReadingProgress(for data: V2MushafPageData, now: Date = Date()) {

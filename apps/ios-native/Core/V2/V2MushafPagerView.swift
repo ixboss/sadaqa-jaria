@@ -162,9 +162,12 @@ public struct V2MushafPagerView: View {
                 ayah: ayah,
                 tafsir: viewModel.tafsirAndTranslation(for: ayah),
                 isBookmarked: viewModel.isBookmarked(page: ayah.page, ayahNumber: ayah.ayahNumber),
+                highlightHex: viewModel.highlightHex(for: ayah.ayahNumber),
+                l10n: l10n,
                 palette: activePalette,
                 useArabicIndicDigits: useArabicIndicDigits,
-                onToggleBookmark: { viewModel.toggleBookmark(ayah: ayah) }
+                onToggleBookmark: { viewModel.toggleBookmark(ayah: ayah) },
+                onSelectHighlight: { hex in viewModel.setHighlight(hex: hex, for: ayah.ayahNumber) }
             )
         }
     }
@@ -379,11 +382,22 @@ public struct V2MushafPagerView: View {
                 .accessibilityLabel(l10n.isArabic ? "العودة للمصحف" : "Back to Hub")
             }
 
-            Text(surahTitle)
-                .font(.subheadline.weight(.bold))
-                .foregroundStyle(activePalette.primaryInk)
-                .lineLimit(1)
+            Button { showSpineNavigator = true } label: {
+                HStack(spacing: 5) {
+                    Text(surahTitle)
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(activePalette.primaryInk)
+                        .lineLimit(1)
+                    Image(systemName: "chevron.down")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(activePalette.goldAccent)
+                }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(l10n.isArabic ? "فهرس السور والأجزاء" : "Surah & Juz Navigator")
 
             if let firstAyah = viewModel.activePageData.ayahs.first {
                 Button { viewModel.selectedAyahForSheet = firstAyah } label: {

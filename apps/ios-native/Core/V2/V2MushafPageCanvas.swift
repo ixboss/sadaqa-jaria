@@ -9,6 +9,9 @@
 // ============================================================================
 
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
 
 public struct V2MushafPageCanvas: View {
     @ObservedObject private var viewModel: V2MushafViewModel
@@ -147,7 +150,6 @@ public struct V2MushafPageCanvas: View {
                     .padding(.horizontal, safeHorizontalMargin)
                     .contentShape(Rectangle())
                     .onTapGesture { onToggleCleanMode() }
-                    .onLongPressGesture(minimumDuration: 0.35) { onLongPressSpine() }
                 }
 
                 cleanBottomPagePill(horizontalMargin: safeHorizontalMargin)
@@ -200,7 +202,6 @@ public struct V2MushafPageCanvas: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .contentShape(Rectangle())
         .onTapGesture { onToggleCleanMode() }
-        .onLongPressGesture(minimumDuration: 0.35) { onLongPressSpine() }
     }
 
     private func ceremonialCornerOrnaments(color: Color) -> some View {
@@ -311,10 +312,25 @@ public struct V2MushafPageCanvas: View {
 
     private func ayahLineView(_ line: V2MushafLine, typesetPage: MushafTypesetPage) -> some View {
         let primaryAyahNum = line.ayahNumbers.first
+        let primaryAyah = primaryAyahNum.flatMap { num in
+            pageData.ayahs.first(where: { $0.ayahNumber == num })
+        }
         let isHidden = primaryAyahNum.map { viewModel.isAyahHiddenByHifz($0) } ?? false
+        let isSelected = viewModel.selectedAyahForSheet.map { line.ayahNumbers.contains($0.ayahNumber) } ?? false
+        let savedHighlightHex = line.ayahNumbers.compactMap { viewModel.highlightHex(for: $0) }.first
         let a11yLabel = V2MushafTypography.ayahAccessibilityLabel(ayahNumbers: line.ayahNumbers)
 
         return ZStack {
+            if isSelected {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(palette.goldAccent.opacity(0.20))
+                    .padding(.vertical, 1)
+            } else if let hex = savedHighlightHex {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(AtharTheme.color(hex: hex).opacity(0.22))
+                    .padding(.vertical, 1)
+            }
+
             Group {
                 #if canImport(UIKit)
                 if let layoutLine = typesetPage.lines[line.lineNumber] {
@@ -365,6 +381,13 @@ public struct V2MushafPageCanvas: View {
                 onToggleCleanMode()
             }
         }
+        .onLongPressGesture(minimumDuration: 0.35) {
+            guard let ayah = primaryAyah else { return }
+            #if canImport(UIKit)
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            #endif
+            onSelectAyah(ayah)
+        }
     }
 
     // MARK: - Accessible Reflow / Dynamic Type Mode (ScrollView ONLY here)
@@ -392,15 +415,22 @@ public struct V2MushafPageCanvas: View {
         }
         .contentShape(Rectangle())
         .onTapGesture { onToggleCleanMode() }
-        .onLongPressGesture(minimumDuration: 0.35) { onLongPressSpine() }
     }
 
     private func reflowAyahCard(_ ayah: V2MushafAyah) -> some View {
         let isHidden = viewModel.isAyahHiddenByHifz(ayah.ayahNumber)
         let isMarked = viewModel.isBookmarked(page: ayah.page, ayahNumber: ayah.ayahNumber)
+        let isSelected = viewModel.selectedAyahForSheet?.ayahNumber == ayah.ayahNumber
+        let savedHighlightHex = viewModel.highlightHex(for: ayah.ayahNumber)
         let outerRadius: CGFloat = 18
         let cardPadding: CGFloat = 14
         let innerRadius = AtharTheme.concentricInnerRadius(outer: outerRadius, padding: cardPadding)
+        let cardOverlayTint: Color? = isSelected
+            ? palette.goldAccent.opacity(0.16)
+            : savedHighlightHex.map { AtharTheme.color(hex: $0).opacity(0.18) }
+        let borderColor: Color = isSelected
+            ? palette.goldAccent.opacity(0.75)
+            : (savedHighlightHex.map { AtharTheme.color(hex: $0).opacity(0.55) } ?? palette.border)
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text(ayah.attributionAr).font(.caption.weight(.semibold)).foregroundStyle(palette.goldAccent)
@@ -438,7 +468,20 @@ public struct V2MushafPageCanvas: View {
             }
         }
         .padding(cardPadding)
-        .background(palette.surface, in: RoundedRectangle(cornerRadius: outerRadius, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: outerRadius, style: .continuous).strokeBorder(palette.border, lineWidth: 1))
+        .background(
+            ZStack {
+                RoundedRectangle(cornerRadius: outerRadius, style: .continuous).fill(palette.surface)
+                if let cardOverlayTint {
+                    RoundedRectangle(cornerRadius: outerRadius, style: .continuous).fill(cardOverlayTint)
+                }
+            }
+        )
+        .overlay(RoundedRectangle(cornerRadius: outerRadius, style: .continuous).strokeBorder(borderColor, lineWidth: isSelected ? 1.5 : 1))
+        .onLongPressGesture(minimumDuration: 0.35) {
+            #if canImport(UIKit)
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            #endif
+            onSelectAyah(ayah)
+        }
     }
 }

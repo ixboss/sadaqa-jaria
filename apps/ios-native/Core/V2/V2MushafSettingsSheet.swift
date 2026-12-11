@@ -142,6 +142,5 @@ public struct V2MushafSettingsSheet: View {
         .environment(\.layoutDirection, l10n.layoutDirection)
         .presentationDetents([.height(310)])
         .presentationDragIndicator(.visible)
-        .presentationBackgroundInteraction(.enabled(upThrough: .height(310)))
     }
 }

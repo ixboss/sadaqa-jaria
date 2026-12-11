@@ -148,38 +148,65 @@ public enum V2AyahShareCardRenderer {
 
 // MARK: - Ayah Action Sheet (Offline Tafsir Al-Muyassar + EN Translation + Share Card)
 
+public struct V2AyahHighlightSwatch: Identifiable, Equatable, Sendable {
+    public var id: String { hex }
+    public let hex: String
+    public let nameAr: String
+    public let nameEn: String
+}
+
 public struct V2MushafTafsirAndShareView: View {
+    public static let highlightSwatches: [V2AyahHighlightSwatch] = [
+        .init(hex: "#D4AF37", nameAr: "ذهبي", nameEn: "Gold"),
+        .init(hex: "#2E8B57", nameAr: "زمردي", nameEn: "Emerald"),
+        .init(hex: "#3B82F6", nameAr: "سماوي", nameEn: "Sky"),
+        .init(hex: "#E11D48", nameAr: "وردي", nameEn: "Rose"),
+        .init(hex: "#D97706", nameAr: "كهرماني", nameEn: "Amber")
+    ]
+
     private let ayah: V2MushafAyah
     private let tafsir: V2AyahTafsirEntry
     private let isBookmarked: Bool
+    private let highlightHex: String?
     @ObservedObject private var l10n: V2L10n
     private let palette: AtharTheme.Palette
     private let useArabicIndicDigits: Bool
     private let onToggleBookmark: () -> Void
+    private let onSelectHighlight: ((String?) -> Void)?
+    private let onPlayAyah: (() -> Void)?
+    private let onPlayContinuous: (() -> Void)?
 
     @Environment(\.dismiss) private var dismiss
     @State private var includeTranslationInCard: Bool = true
+    @State private var isTafsirExpanded: Bool = false
+    @State private var isTranslationExpanded: Bool = false
+    @State private var isShareCardExpanded: Bool = false
+    @State private var didCopyAyah: Bool = false
 
     @MainActor
     public init(
         ayah: V2MushafAyah,
         tafsir: V2AyahTafsirEntry,
         isBookmarked: Bool,
+        highlightHex: String? = nil,
         l10n: V2L10n? = nil,
         palette: AtharTheme.Palette,
         useArabicIndicDigits: Bool,
-        onToggleBookmark: @escaping () -> Void
+        onToggleBookmark: @escaping () -> Void,
+        onSelectHighlight: ((String?) -> Void)? = nil,
+        onPlayAyah: (() -> Void)? = nil,
+        onPlayContinuous: (() -> Void)? = nil
     ) {
-        self.ayah = ayah
-        self.tafsir = tafsir
-        self.isBookmarked = isBookmarked
-        self.l10n = l10n ?? V2L10n()
-        self.palette = palette
-        self.useArabicIndicDigits = useArabicIndicDigits
-        self.onToggleBookmark = onToggleBookmark
+        self.ayah = ayah; self.tafsir = tafsir; self.isBookmarked = isBookmarked
+        self.highlightHex = highlightHex; self.l10n = l10n ?? V2L10n()
+        self.palette = palette; self.useArabicIndicDigits = useArabicIndicDigits
+        self.onToggleBookmark = onToggleBookmark; self.onSelectHighlight = onSelectHighlight
+        self.onPlayAyah = onPlayAyah; self.onPlayContinuous = onPlayContinuous
     }
 
     private func txt(_ ar: String, _ en: String) -> String { l10n.isArabic ? ar : en }
+
+    private var cleanAyahUnicode: String { V2AyahShareCardPayload.stripPUACodepoints(ayah.textQPCHafs) }
 
     private var sharePayload: V2AyahShareCardPayload {
         V2AyahShareCardPayload.make(
@@ -189,132 +216,248 @@ public struct V2MushafTafsirAndShareView: View {
         )
     }
 
+    private var headerTitle: String {
+        DigitFormatter.format(l10n.isArabic ? ayah.attributionAr : ayah.attributionEn, useArabicIndic: useArabicIndicDigits)
+    }
+
     public var body: some View {
-        NavigationStack {
+        VStack(spacing: 0) {
+            actionSheetHeader
+            Divider().overlay(palette.border.opacity(0.6))
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    ayahHeaderCard
-                    tafsirMuyassarCard
-                    englishTranslationCard
-                    shareCardSection
-                }
-                .padding(16)
-            }
-            .background(palette.canvas.ignoresSafeArea())
-            .navigationTitle(DigitFormatter.format(l10n.isArabic ? ayah.attributionAr : ayah.attributionEn, useArabicIndic: useArabicIndicDigits))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button(action: onToggleBookmark) {
-                        Image(systemName: isBookmarked ? "bookmark.fill" : "bookmark")
-                            .foregroundStyle(palette.goldAccent)
+                VStack(alignment: .leading, spacing: 12) {
+                    ayahPreviewCard
+                    highlightSwatchRow
+                    bookmarkToggleRow
+                    recitationSection
+                    expandableCard(
+                        icon: "text.book.closed", title: tafsir.tafsirSourceAr,
+                        badge: txt("دون إنترنت", "Offline"), isExpanded: $isTafsirExpanded
+                    ) {
+                        Text(tafsir.tafsirMuyassarAr)
+                            .font(.body).foregroundStyle(palette.primaryInk)
+                            .multilineTextAlignment(.trailing).lineSpacing(6)
+                            .frame(maxWidth: .infinity, alignment: .trailing)
+                            .environment(\.layoutDirection, .rightToLeft)
                     }
-                    .accessibilityLabel(isBookmarked ? txt("إزالة العلامة المرجعية", "Remove Bookmark") : txt("حفظ الآية", "Bookmark Ayah"))
+                    expandableCard(
+                        icon: "globe", title: tafsir.translationSourceEn,
+                        badge: nil, isExpanded: $isTranslationExpanded
+                    ) {
+                        Text(tafsir.translationEn)
+                            .font(.subheadline).foregroundStyle(palette.primaryInk)
+                            .lineSpacing(5).frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    sharingSection
                 }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button(l10n.t(.done)) { dismiss() }
-                        .foregroundStyle(palette.emeraldAccent)
-                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 14)
             }
         }
+        .background(palette.canvas.ignoresSafeArea())
         .environment(\.layoutDirection, l10n.layoutDirection)
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
     }
 
-    private var ayahHeaderCard: some View {
-        VStack(alignment: .trailing, spacing: 8) {
-            Text(ayah.attributionAr)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(palette.goldAccent)
-                .frame(maxWidth: .infinity, alignment: .trailing)
+    // MARK: - (a) Surah + Ayah Header & Close Button
 
-            Text(V2AyahShareCardPayload.stripPUACodepoints(ayah.textQPCHafs))
-                .font(.system(size: 24, weight: .regular, design: .serif))
-                .foregroundStyle(palette.primaryInk)
-                .multilineTextAlignment(.trailing)
-                .lineSpacing(8)
-                .frame(maxWidth: .infinity, alignment: .trailing)
-                .environment(\.layoutDirection, .rightToLeft)
-        }
-        .padding(16)
-        .background(palette.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(palette.border, lineWidth: 1)
-        )
-    }
-
-    private var tafsirMuyassarCard: some View {
-        VStack(alignment: .trailing, spacing: 8) {
-            HStack {
-                Text(txt("دون إنترنت", "Offline"))
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(palette.emeraldAccent)
-                Spacer()
-                Text(tafsir.tafsirSourceAr)
-                    .font(.subheadline.weight(.bold))
-                    .foregroundStyle(palette.goldAccent)
+    private var actionSheetHeader: some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(headerTitle).font(.subheadline.weight(.bold)).foregroundStyle(palette.primaryInk).lineLimit(1)
+                Text(DigitFormatter.format(l10n.isArabic ? "صفحة \(ayah.page)" : "Page \(ayah.page)", useArabicIndic: useArabicIndicDigits))
+                    .font(.caption2.weight(.medium)).foregroundStyle(palette.secondaryInk)
             }
-
-            Text(tafsir.tafsirMuyassarAr)
-                .font(.body)
-                .foregroundStyle(palette.primaryInk)
-                .multilineTextAlignment(.trailing)
-                .lineSpacing(6)
-                .frame(maxWidth: .infinity, alignment: .trailing)
-                .environment(\.layoutDirection, .rightToLeft)
+            Spacer()
+            Button { dismiss() } label: {
+                Image(systemName: "xmark").font(.caption.weight(.bold)).foregroundStyle(palette.secondaryInk)
+                    .frame(width: 30, height: 30).background(palette.surface, in: Circle())
+                    .overlay(Circle().strokeBorder(palette.border, lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(l10n.t(.done))
         }
-        .padding(16)
-        .background(palette.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(palette.border, lineWidth: 1)
-        )
+        .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 10)
     }
 
-    private var englishTranslationCard: some View {
+    private var ayahPreviewCard: some View {
+        Text(cleanAyahUnicode)
+            .font(.system(size: 21, weight: .regular, design: .serif)).foregroundStyle(palette.primaryInk)
+            .multilineTextAlignment(.trailing).lineSpacing(7)
+            .frame(maxWidth: .infinity, alignment: .trailing)
+            .environment(\.layoutDirection, .rightToLeft)
+            .padding(14)
+            .background(ZStack {
+                RoundedRectangle(cornerRadius: 14, style: .continuous).fill(palette.surface)
+                if let hex = highlightHex, !hex.isEmpty {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous).fill(AtharTheme.color(hex: hex).opacity(0.16))
+                }
+            })
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(palette.border, lineWidth: 1))
+    }
+
+    // MARK: - (f) Highlight Color Swatch Row
+
+    private var highlightSwatchRow: some View {
+        HStack(spacing: 10) {
+            Text(txt("تمييز", "Highlight")).font(.caption.weight(.semibold)).foregroundStyle(palette.secondaryInk)
+            Spacer()
+            ForEach(Self.highlightSwatches) { swatch in
+                let isSelected = highlightHex?.caseInsensitiveCompare(swatch.hex) == .orderedSame
+                Button { onSelectHighlight?(isSelected ? nil : swatch.hex) } label: {
+                    Circle().fill(AtharTheme.color(hex: swatch.hex)).frame(width: 24, height: 24)
+                        .overlay(Circle().strokeBorder(isSelected ? palette.primaryInk : palette.border, lineWidth: isSelected ? 2.2 : 1))
+                        .overlay {
+                            if isSelected {
+                                Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)).foregroundStyle(.white)
+                            }
+                        }
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(l10n.isArabic ? swatch.nameAr : swatch.nameEn)
+            }
+            Button { onSelectHighlight?(nil) } label: {
+                Image(systemName: "xmark.circle.fill").font(.system(size: 20))
+                    .foregroundStyle(highlightHex == nil ? palette.secondaryInk.opacity(0.45) : palette.secondaryInk)
+            }
+            .buttonStyle(.plain).disabled(highlightHex == nil)
+            .accessibilityLabel(txt("إزالة التمييز", "Clear Highlight"))
+        }
+        .padding(.horizontal, 14).padding(.vertical, 10)
+        .background(palette.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(palette.border, lineWidth: 1))
+    }
+
+    // MARK: - (b) Bookmarks Toggle Row
+
+    private var bookmarkToggleRow: some View {
+        Button(action: onToggleBookmark) {
+            HStack(spacing: 12) {
+                Image(systemName: isBookmarked ? "bookmark.fill" : "bookmark")
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(palette.goldAccent)
+                    .frame(width: 28, height: 28).background(palette.canvas, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                Text(isBookmarked ? txt("إزالة العلامة المرجعية", "Remove Bookmark") : txt("حفظ في العلامات المرجعية", "Bookmark Ayah"))
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(palette.primaryInk)
+                Spacer()
+                if isBookmarked {
+                    Text(txt("محفوظة", "Saved")).font(.caption2.weight(.semibold)).foregroundStyle(palette.goldAccent)
+                }
+            }
+            .padding(.horizontal, 14).padding(.vertical, 11)
+            .background(palette.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(palette.border, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: - (c) Recitation Section (callbacks wired in Slice 2)
+
+    private var recitationSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(tafsir.translationSourceEn)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(palette.goldAccent)
-
-            Text(tafsir.translationEn)
-                .font(.subheadline)
-                .foregroundStyle(palette.primaryInk)
-                .lineSpacing(5)
+            Text(txt("التلاوة", "Recitation")).font(.caption.weight(.bold)).foregroundStyle(palette.secondaryInk).padding(.horizontal, 4)
+            HStack(spacing: 10) {
+                actionPillButton(title: txt("تشغيل الآية", "Play Ayah"), icon: "play.fill", tint: palette.primaryInk, disabled: onPlayAyah == nil) {
+                    onPlayAyah?()
+                }
+                actionPillButton(title: txt("تشغيل مستمر", "Play Continuous"), icon: "play.circle.fill", tint: palette.emeraldAccent, disabled: onPlayContinuous == nil) {
+                    onPlayContinuous?()
+                }
+            }
         }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(palette.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(palette.border, lineWidth: 1)
-        )
     }
 
-    private var shareCardSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text(txt("بطاقة المشاركة", "Share Card"))
-                    .font(.headline)
-                    .foregroundStyle(palette.primaryInk)
-                Spacer()
-                Toggle(txt("الترجمة الإنجليزية", "EN Translation"), isOn: $includeTranslationInCard)
-                    .labelsHidden()
-                    .tint(palette.emeraldAccent)
+    // MARK: - (d) Offline Tafsir & EN Translation Expandable Card Helper
+
+    private func expandableCard<Content: View>(
+        icon: String, title: String, badge: String?, isExpanded: Binding<Bool>, @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Button { withAnimation(.easeInOut(duration: 0.2)) { isExpanded.wrappedValue.toggle() } } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: icon).font(.subheadline.weight(.semibold)).foregroundStyle(palette.goldAccent)
+                    Text(title).font(.subheadline.weight(.bold)).foregroundStyle(palette.primaryInk).lineLimit(1)
+                    if let badge {
+                        Text(badge).font(.caption2.weight(.semibold)).foregroundStyle(palette.emeraldAccent)
+                            .padding(.horizontal, 6).padding(.vertical, 2).background(palette.canvas, in: Capsule())
+                    }
+                    Spacer()
+                    Image(systemName: isExpanded.wrappedValue ? "chevron.up" : "chevron.down")
+                        .font(.caption.weight(.bold)).foregroundStyle(palette.secondaryInk)
+                }
             }
+            .buttonStyle(.plain)
+            if isExpanded.wrappedValue { content() }
+        }
+        .padding(14)
+        .background(palette.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(palette.border, lineWidth: 1))
+    }
 
-            V2AyahShareCardView(payload: sharePayload, palette: palette)
+    // MARK: - (e) Sharing Section (Copy Ayah Text + Clean Share Card)
 
+    private var sharingSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(txt("المشاركة والنسخ", "Sharing")).font(.caption.weight(.bold)).foregroundStyle(palette.secondaryInk).padding(.horizontal, 4)
+            HStack(spacing: 10) {
+                actionPillButton(
+                    title: didCopyAyah ? txt("تم النسخ", "Copied") : txt("نسخ الآية", "Copy Ayah"),
+                    icon: didCopyAyah ? "checkmark.circle.fill" : "doc.on.doc",
+                    tint: didCopyAyah ? palette.emeraldAccent : palette.primaryInk,
+                    disabled: false, action: copyAyahToPasteboard
+                )
+                actionPillButton(
+                    title: txt("بطاقة المشاركة", "Share Card"), icon: "photo.on.rectangle",
+                    tint: palette.goldAccent, disabled: false
+                ) { withAnimation(.easeInOut(duration: 0.2)) { isShareCardExpanded.toggle() } }
+            }
+            if isShareCardExpanded {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Text(txt("تضمين الترجمة الإنجليزية", "Include EN Translation"))
+                            .font(.caption.weight(.semibold)).foregroundStyle(palette.secondaryInk)
+                        Spacer()
+                        Toggle(txt("الترجمة الإنجليزية", "EN Translation"), isOn: $includeTranslationInCard)
+                            .labelsHidden().tint(palette.emeraldAccent)
+                    }
+                    V2AyahShareCardView(payload: sharePayload, palette: palette)
+                }
+                .padding(12)
+                .background(palette.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(palette.border, lineWidth: 1))
+            }
             V2GhaythShareButton(content: {
                 V2GhaythShareCardContent.ayah(sharePayload, categoryLabel: txt("القرآن الكريم", "Holy Quran"))
             }) {
-                Label(txt("مشاركة البطاقة", "Share Card"), systemImage: "square.and.arrow.up")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(palette.activePrayerInk)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 12)
+                Label(txt("مشاركة البطاقة", "Share Clean Card"), systemImage: "square.and.arrow.up")
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(palette.activePrayerInk)
+                    .frame(maxWidth: .infinity).padding(.vertical, 12)
                     .background(palette.activePrayerHero, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
         }
+    }
+
+    private func actionPillButton(
+        title: String, icon: String, tint: Color, disabled: Bool, action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: icon)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(disabled ? palette.secondaryInk : tint)
+                .frame(maxWidth: .infinity).padding(.vertical, 10)
+                .background(palette.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(palette.border, lineWidth: 1))
+        }
+        .buttonStyle(.plain).disabled(disabled).opacity(disabled ? 0.55 : 1)
+    }
+
+    private func copyAyahToPasteboard() {
+        let formatted = "\(cleanAyahUnicode)\n— \(ayah.attributionAr)"
+        #if canImport(UIKit)
+        UIPasteboard.general.string = formatted
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        #endif
+        didCopyAyah = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) { didCopyAyah = false }
     }
 }
