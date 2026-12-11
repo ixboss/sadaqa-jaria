@@ -1,8 +1,8 @@
 // ============================================================================
-// V2MushafPageTurnController.swift — 120fps UIPageViewController Mushaf Pager
-// supporting 3 persisted turn modes:
+// V2MushafPageTurnController.swift — Persisted 3-Mode Page Turn Contract +
+// 120fps UIPageViewController (.scroll) Horizontal Slide Pager:
 //   1. Horizontal Slide (.scroll, RTL: left-to-right swipe advances N -> N+1)
-//   2. Book Page Curl (.pageCurl, RTL inverted + opaque theme-matched backface)
+//   2. Book Page Curl (custom 120fps RTL right-spine `V2MushafBookPageTurnView`)
 //   3. Fast Fade (~120ms opacity cross-dissolve, auto-selected on Reduce Motion)
 // ============================================================================
 
@@ -113,7 +113,7 @@ public enum V2MushafPageTurnMode: String, CaseIterable, Identifiable, Codable, S
     }
 }
 
-// MARK: - UIKit 120fps UIPageViewController Wrapper (.scroll & .pageCurl)
+// MARK: - UIKit 120fps UIPageViewController Wrapper (.scroll Horizontal Slide ONLY)
 
 #if canImport(UIKit)
 public struct V2MushafUIKitPagerRepresentable: UIViewControllerRepresentable {
@@ -128,14 +128,9 @@ public struct V2MushafUIKitPagerRepresentable: UIViewControllerRepresentable {
     public func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
 
     public func makeUIViewController(context: Context) -> UIPageViewController {
-        let style: UIPageViewController.TransitionStyle = (mode == .pageCurl) ? .pageCurl : .scroll
-        let options: [UIPageViewController.OptionsKey: Any]? = (mode == .pageCurl)
-            ? [.spineLocation: NSNumber(value: UIPageViewController.SpineLocation.min.rawValue)]
-            : nil
-        let pvc = UIPageViewController(transitionStyle: style, navigationOrientation: .horizontal, options: options)
+        let pvc = UIPageViewController(transitionStyle: .scroll, navigationOrientation: .horizontal, options: nil)
         pvc.dataSource = context.coordinator
         pvc.delegate = context.coordinator
-        pvc.isDoubleSided = (mode == .pageCurl)
         pvc.view.semanticContentAttribute = .forceLeftToRight
         let canvasColor = Self.opaqueUIColor(hex: palette.canvasHex)
         pvc.view.backgroundColor = canvasColor
@@ -143,13 +138,6 @@ public struct V2MushafUIKitPagerRepresentable: UIViewControllerRepresentable {
         pvc.view.layer.isOpaque = true
         pvc.view.layer.backgroundColor = canvasColor.cgColor
         pvc.view.clipsToBounds = true
-        if mode == .pageCurl {
-            // Disable UIKit's default edge-tap curl recognizer to prevent conflicts with SwiftUI
-            // single-tap Clean Mode and rapid back-and-forth pan curls.
-            for recognizer in pvc.gestureRecognizers where recognizer is UITapGestureRecognizer {
-                recognizer.isEnabled = false
-            }
-        }
         context.coordinator.show(page: viewModel.currentPage, animated: false, in: pvc)
         return pvc
     }
@@ -184,16 +172,13 @@ public struct V2MushafUIKitPagerRepresentable: UIViewControllerRepresentable {
         var parent: V2MushafUIKitPagerRepresentable
         private(set) var displayedPage: Int = 0
         private(set) var isUserTransitionActive: Bool = false
-        private(set) var isProgrammaticTransitionActive: Bool = false
         private(set) var pendingContentRefresh: Bool = false
         private(set) var setViewControllersCallCount: Int = 0
         private var slots: [Int: V2MushafPageHostController] = [:]
         private var activeTransitionControllers: Set<ObjectIdentifier> = []
-        private var lastPrefetchedSpecSize: CGSize = .zero
-        let snapshotCache = V2MushafPageSnapshotCache()
         private var lastSignature: RenderSignature
 
-        var isTransitionActive: Bool { isUserTransitionActive || isProgrammaticTransitionActive }
+        var isTransitionActive: Bool { isUserTransitionActive }
 
         init(parent: V2MushafUIKitPagerRepresentable) {
             self.parent = parent
@@ -206,10 +191,6 @@ public struct V2MushafUIKitPagerRepresentable: UIViewControllerRepresentable {
                 isHifzMode: parent.viewModel.isHifzMode, revealedHifzAyahs: parent.viewModel.revealedHifzAyahs,
                 useArabicIndicDigits: parent.useArabicIndicDigits
             )
-        }
-
-        var curlBackfaceUIColor: UIColor {
-            V2MushafUIKitPagerRepresentable.opaqueUIColor(hex: V2MushafPageTurnMode.curlBackfaceHex(for: parent.palette))
         }
 
         var canvasUIColor: UIColor { V2MushafUIKitPagerRepresentable.opaqueUIColor(hex: parent.palette.canvasHex) }
@@ -244,36 +225,6 @@ public struct V2MushafUIKitPagerRepresentable: UIViewControllerRepresentable {
             return vc
         }
 
-        private var usesCurlSnapshots: Bool { parent.mode == .pageCurl && parent.viewModel.readingMode == .qpc15Line }
-
-        private func snapshotSpec(for pvc: UIPageViewController) -> V2MushafSnapshotSpec? {
-            let size = pvc.view.bounds.size
-            guard size.width >= 120, size.height >= 200 else { return nil }
-            let scale = pvc.view.window?.screen.scale ?? pvc.traitCollection.displayScale
-            return V2MushafSnapshotSpec(
-                size: size, scale: scale > 0 ? scale : 2.0, palette: parent.palette,
-                useArabicIndicDigits: parent.useArabicIndicDigits,
-                isHifzMode: parent.viewModel.isHifzMode, revealedHifzAyahs: parent.viewModel.revealedHifzAyahs
-            )
-        }
-
-        private func activateCachedSnapshotIfReady(on host: V2MushafPageHostController, pvc: UIPageViewController) {
-            guard usesCurlSnapshots, let spec = snapshotSpec(for: pvc) else { return }
-            if let img = snapshotCache.cachedImage(for: V2MushafSnapshotKey(page: host.pageNumber, spec: spec)) {
-                host.setSnapshotMode(true, image: img)
-            }
-        }
-
-        private func prepareCurlTargetSlot(for page: Int, in pvc: UIPageViewController) -> V2MushafPageHostController {
-            let host = slot(for: page, excludingActiveIn: pvc)
-            activateCachedSnapshotIfReady(on: host, pvc: pvc)
-            return host
-        }
-
-        private func restoreLiveViews(in controllers: [UIViewController]) {
-            for vc in controllers { (vc as? V2MushafPageHostController)?.setSnapshotMode(false, image: nil) }
-        }
-
         private func prewarmAdjacentSlots(around page: Int) {
             guard !isTransitionActive else { return }
             let neighbors = [V2MushafPageTurnMode.rtlBeforePage(from: page), V2MushafPageTurnMode.rtlAfterPage(from: page)].compactMap { $0 }
@@ -286,36 +237,18 @@ public struct V2MushafUIKitPagerRepresentable: UIViewControllerRepresentable {
         }
 
         func prefetchAdjacent(around page: Int, in pvc: UIPageViewController, completion: (@Sendable () -> Void)? = nil) {
+            let _ = pvc
             let center = V2QPC1FontCache.clampedPage(page)
             let viewModel = parent.viewModel
             viewModel.fontCache.prefetchAsync(around: center)
-            guard usesCurlSnapshots, let spec = snapshotSpec(for: pvc) else {
-                viewModel.prefetchAdjacentPagesAsync(around: center) { [weak self] in
-                    DispatchQueue.main.async { MainActor.assumeIsolated { self?.prewarmAdjacentSlots(around: center); completion?() } }
-                }
-                return
+            viewModel.prefetchAdjacentPagesAsync(around: center) { [weak self] in
+                DispatchQueue.main.async { MainActor.assumeIsolated { self?.prewarmAdjacentSlots(around: center); completion?() } }
             }
-            lastPrefetchedSpecSize = spec.size
-            let window = V2QPC1FontCache.prefetchWindow(around: center, radius: snapshotCache.prefetchRadius)
-            snapshotCache.prefetchAround(
-                page: center, preloadedPages: viewModel.cachedPagesSnapshot(for: window), spec: spec,
-                fontCache: viewModel.fontCache, pageLoader: viewModel.makeBackgroundPageLoader(),
-                onPageLoaded: { [weak viewModel] data in
-                    DispatchQueue.main.async { MainActor.assumeIsolated { viewModel?.storePrefetchedPageData(data) } }
-                },
-                onComplete: { [weak self] in
-                    DispatchQueue.main.async { MainActor.assumeIsolated { self?.prewarmAdjacentSlots(around: center); completion?() } }
-                }
-            )
         }
 
         func handleSwiftUIUpdate(in pvc: UIPageViewController) {
             refreshSlotContentIfNeeded(in: pvc)
             syncExternalPage(in: pvc)
-            if !isTransitionActive, usesCurlSnapshots, let spec = snapshotSpec(for: pvc),
-               abs(spec.size.width - lastPrefetchedSpecSize.width) > 1 || abs(spec.size.height - lastPrefetchedSpecSize.height) > 1 {
-                prefetchAdjacent(around: displayedPage > 0 ? displayedPage : parent.viewModel.currentPage, in: pvc)
-            }
         }
 
         func refreshSlotContentIfNeeded(in pvc: UIPageViewController? = nil) {
@@ -324,11 +257,8 @@ public struct V2MushafUIKitPagerRepresentable: UIViewControllerRepresentable {
             guard !isTransitionActive else { pendingContentRefresh = true; return }
             pendingContentRefresh = false
             lastSignature = currentSig
-            snapshotCache.clear()
-            lastPrefetchedSpecSize = .zero
             for (page, vc) in slots {
                 vc.updateBackgroundColor(canvasUIColor)
-                vc.setSnapshotMode(false, image: nil)
                 vc.rootView = makeRootView(for: page)
             }
             if let pvc { prefetchAdjacent(around: displayedPage > 0 ? displayedPage : parent.viewModel.currentPage, in: pvc) }
@@ -349,35 +279,11 @@ public struct V2MushafUIKitPagerRepresentable: UIViewControllerRepresentable {
             let direction: UIPageViewController.NavigationDirection = target > displayedPage ? .reverse : .forward
             displayedPage = target
             let targetSlot = slot(for: target, excludingActiveIn: pvc)
-            if pvc.isDoubleSided && animated {
-                isProgrammaticTransitionActive = true
-                let activeControllers = pvc.viewControllers ?? []
-                activeTransitionControllers = Set((activeControllers + [targetSlot]).map(ObjectIdentifier.init))
-                if usesCurlSnapshots {
-                    for vc in activeControllers { if let host = vc as? V2MushafPageHostController { activateCachedSnapshotIfReady(on: host, pvc: pvc) } }
-                    activateCachedSnapshotIfReady(on: targetSlot, pvc: pvc)
-                }
-                let backface = V2MushafCurlBackfaceViewController(beforePage: target, afterPage: target, tintColor: curlBackfaceUIColor)
-                setViewControllersCallCount += 1
-                pvc.setViewControllers([targetSlot, backface], direction: direction, animated: true) { [weak self, weak pvc] _ in
-                    guard let self else { return }
-                    self.isProgrammaticTransitionActive = false
-                    self.activeTransitionControllers.removeAll()
-                    self.restoreLiveViews(in: activeControllers + [targetSlot])
-                    if let pvc {
-                        self.prefetchAdjacent(around: target, in: pvc)
-                        if self.pendingContentRefresh { self.pendingContentRefresh = false; self.refreshSlotContentIfNeeded(in: pvc) }
-                        self.syncExternalPage(in: pvc)
-                    }
-                }
-            } else {
-                targetSlot.setSnapshotMode(false, image: nil)
-                setViewControllersCallCount += 1
-                pvc.setViewControllers([targetSlot], direction: direction, animated: animated)
-                DispatchQueue.main.async { [weak self, weak pvc] in
-                    guard let self, let pvc else { return }
-                    self.prefetchAdjacent(around: target, in: pvc)
-                }
+            setViewControllersCallCount += 1
+            pvc.setViewControllers([targetSlot], direction: direction, animated: animated)
+            DispatchQueue.main.async { [weak self, weak pvc] in
+                guard let self, let pvc else { return }
+                self.prefetchAdjacent(around: target, in: pvc)
             }
         }
 
@@ -390,35 +296,26 @@ public struct V2MushafUIKitPagerRepresentable: UIViewControllerRepresentable {
         // MARK: UIPageViewControllerDataSource (RTL: Before = N+1, After = N-1)
 
         public func pageViewController(_ pvc: UIPageViewController, viewControllerBefore vc: UIViewController) -> UIViewController? {
-            if let backface = vc as? V2MushafCurlBackfaceViewController { return prepareCurlTargetSlot(for: backface.beforePage, in: pvc) }
             guard let host = vc as? V2MushafPageHostController,
                   let nextPage = V2MushafPageTurnMode.rtlBeforePage(from: host.pageNumber) else { return nil }
-            return pvc.isDoubleSided
-                ? V2MushafCurlBackfaceViewController(beforePage: nextPage, afterPage: host.pageNumber, targetPage: nextPage, tintColor: curlBackfaceUIColor)
-                : slot(for: nextPage, excludingActiveIn: pvc)
+            return slot(for: nextPage, excludingActiveIn: pvc)
         }
 
         public func pageViewController(_ pvc: UIPageViewController, viewControllerAfter vc: UIViewController) -> UIViewController? {
-            if let backface = vc as? V2MushafCurlBackfaceViewController { return prepareCurlTargetSlot(for: backface.afterPage, in: pvc) }
             guard let host = vc as? V2MushafPageHostController,
                   let prevPage = V2MushafPageTurnMode.rtlAfterPage(from: host.pageNumber) else { return nil }
-            return pvc.isDoubleSided
-                ? V2MushafCurlBackfaceViewController(beforePage: host.pageNumber, afterPage: prevPage, targetPage: prevPage, tintColor: curlBackfaceUIColor)
-                : slot(for: prevPage, excludingActiveIn: pvc)
+            return slot(for: prevPage, excludingActiveIn: pvc)
         }
 
         public func pageViewController(_ pvc: UIPageViewController, willTransitionTo pendingViewControllers: [UIViewController]) {
             isUserTransitionActive = true
             let all = (pvc.viewControllers ?? []) + pendingViewControllers
             activeTransitionControllers = Set(all.map(ObjectIdentifier.init))
-            guard usesCurlSnapshots else { return }
-            for vc in all { if let host = vc as? V2MushafPageHostController { activateCachedSnapshotIfReady(on: host, pvc: pvc) } }
         }
 
         public func pageViewController(_ pvc: UIPageViewController, didFinishAnimating finished: Bool, previousViewControllers: [UIViewController], transitionCompleted completed: Bool) {
             isUserTransitionActive = false
             activeTransitionControllers.removeAll()
-            restoreLiveViews(in: previousViewControllers + (pvc.viewControllers ?? []))
             if completed, let host = pvc.viewControllers?.first as? V2MushafPageHostController {
                 displayedPage = host.pageNumber
                 if parent.viewModel.currentPage != host.pageNumber { parent.viewModel.goToPage(host.pageNumber) }

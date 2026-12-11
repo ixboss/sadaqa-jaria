@@ -187,42 +187,45 @@ final class V2Wave25QPC1MushafTests: XCTestCase {
         XCTAssertFalse(yml.contains("- p1.ttf"))
     }
 
-    // MARK: - 5. Wave 2.6A Snapshot-Backed PageCurl LRU Cache & Memory-Warning Eviction
+    // MARK: - 5. Custom 120fps RTL Right-Spine Book-Page-Turn Geometry & Physics
 
-    func testWave26APageSnapshotCacheLRUCapAndMemoryWarningEviction() throws {
-        #if canImport(UIKit)
-        let nc = NotificationCenter()
-        let snapshotCache = V2MushafPageSnapshotCache(maxCapacity: 5, prefetchRadius: 2, notificationCenter: nc)
-        let fontCache = V2QPC1FontCache(urlResolver: { _ in nil })
-        let spec = V2MushafSnapshotSpec(
-            size: CGSize(width: 390, height: 760),
-            scale: 2.0,
-            palette: AtharTheme.dark,
-            useArabicIndicDigits: true
+    func testCustomRTLBookPageTurnMathAndBoundaryResistance() {
+        let width: CGFloat = 393.0
+
+        // Forward (RTL L->R swipe, N -> N+1): fold sweeps 0 -> width toward right Arabic spine.
+        XCTAssertEqual(V2MushafBookTurnMath.foldX(progress: 0.0, direction: .forward, containerWidth: width), 0.0, accuracy: 0.01)
+        XCTAssertEqual(V2MushafBookTurnMath.foldX(progress: 0.5, direction: .forward, containerWidth: width), width * 0.5, accuracy: 0.01)
+        XCTAssertEqual(V2MushafBookTurnMath.foldX(progress: 1.0, direction: .forward, containerWidth: width), width, accuracy: 0.01)
+
+        // Backward (RTL R->L swipe, N -> N-1): fold sweeps width -> 0 away from right Arabic spine.
+        XCTAssertEqual(V2MushafBookTurnMath.foldX(progress: 0.0, direction: .backward, containerWidth: width), width, accuracy: 0.01)
+        XCTAssertEqual(V2MushafBookTurnMath.foldX(progress: 0.5, direction: .backward, containerWidth: width), width * 0.5, accuracy: 0.01)
+        XCTAssertEqual(V2MushafBookTurnMath.foldX(progress: 1.0, direction: .backward, containerWidth: width), 0.0, accuracy: 0.01)
+
+        // Curled matte backface flap and shadows are strictly 0 at rest/completion and peak smoothly mid-turn.
+        XCTAssertEqual(V2MushafBookTurnMath.curlFlapWidth(progress: 0.0, containerWidth: width), 0.0, accuracy: 0.001)
+        XCTAssertEqual(V2MushafBookTurnMath.curlFlapWidth(progress: 1.0, containerWidth: width), 0.0, accuracy: 0.001)
+        let midFlap = V2MushafBookTurnMath.curlFlapWidth(progress: 0.5, containerWidth: width)
+        XCTAssertGreaterThan(midFlap, 60.0)
+        XCTAssertLessThanOrEqual(midFlap, V2MushafBookTurnMath.maxFlapWidthPt + 0.01)
+
+        XCTAssertEqual(V2MushafBookTurnMath.castShadowOpacity(progress: 0.0, isLightPaper: false), 0.0, accuracy: 0.001)
+        XCTAssertGreaterThan(V2MushafBookTurnMath.castShadowOpacity(progress: 0.5, isLightPaper: false), 0.35)
+        XCTAssertEqual(V2MushafBookTurnMath.castShadowOpacity(progress: 1.0, isLightPaper: false), 0.0, accuracy: 0.001)
+
+        // Boundary resistance on Page 1 (backward) and Page 604 (forward) never commits or exceeds rubber-band cap.
+        XCTAssertNil(V2MushafBookTurnMath.targetPage(from: 1, direction: .backward))
+        XCTAssertNil(V2MushafBookTurnMath.targetPage(from: 604, direction: .forward))
+        XCTAssertEqual(V2MushafBookTurnMath.targetPage(from: 76, direction: .forward), 77)
+        XCTAssertEqual(V2MushafBookTurnMath.targetPage(from: 76, direction: .backward), 75)
+        let boundaryProgress = V2MushafBookTurnMath.progress(
+            forHorizontalTranslation: 300, direction: .forward, containerWidth: width, hasTargetPage: false
         )
-
-        for page in 1...8 {
-            let pageData = V2MushafPageData(
-                pageNumber: page, juz: 1, hizb: 1, surahNumber: 2,
-                surahNameAr: "سورة البقرة", surahNameEn: "Al-Baqarah",
-                lines: [V2MushafLine(lineNumber: 1, kind: .ayahLine, ayahNumbers: [UInt32(page)], codeV1Glyphs: "", textQPCHafs: "بِسْمِ ٱللَّهِ")],
-                ayahs: []
-            )
-            let img = try XCTUnwrap(snapshotCache.snapshot(for: pageData, spec: spec, fontCache: fontCache))
-            XCTAssertEqual(img.scale, 2.0, accuracy: 0.01)
-            XCTAssertEqual(img.size.width, 390, accuracy: 1.0)
-            XCTAssertEqual(img.size.height, 760, accuracy: 1.0)
-            XCTAssertLessThanOrEqual(snapshotCache.cachedCount, 5)
-        }
-
-        XCTAssertEqual(snapshotCache.cachedCount, 5)
-        XCTAssertEqual(snapshotCache.evictionCount, 3)
-        XCTAssertEqual(snapshotCache.cachedPagesLRUOrder, [4, 5, 6, 7, 8])
-
-        nc.post(name: V2QPC1FontCache.memoryWarningNotificationName, object: nil)
-        XCTAssertEqual(snapshotCache.cachedCount, 0, "Snapshot cache must clear on memory warning")
-        XCTAssertTrue(snapshotCache.cachedPagesLRUOrder.isEmpty)
-        #endif
+        XCTAssertLessThanOrEqual(boundaryProgress, V2MushafBookTurnMath.maxRubberBandProgress + 0.001)
+        XCTAssertFalse(V2MushafBookTurnMath.shouldCommit(progress: 0.8, predictedEndProgress: 1.0, hasTargetPage: false))
+        XCTAssertTrue(V2MushafBookTurnMath.shouldCommit(progress: 0.25, predictedEndProgress: 0.25, hasTargetPage: true))
+        XCTAssertTrue(V2MushafBookTurnMath.shouldCommit(progress: 0.12, predictedEndProgress: 0.50, hasTargetPage: true))
+        XCTAssertFalse(V2MushafBookTurnMath.shouldCommit(progress: 0.10, predictedEndProgress: 0.20, hasTargetPage: true))
     }
 
     private func resolveContentDBURL() -> URL? {
@@ -356,57 +359,73 @@ final class V2Wave25QPC1MushafTests: XCTestCase {
             }
         }
 
-        #if canImport(UIKit)
-        let page76 = loadCanonicalPageFromSQLite(db: openDB, page: 76)
-        let spec = V2MushafSnapshotSpec(size: CGSize(width: 393, height: 710), scale: 2.0, palette: AtharTheme.dark, useArabicIndicDigits: true)
-        let img = try XCTUnwrap(V2MushafPageSnapshotCache.renderImage(pageData: page76, spec: spec, fontCache: fontCache))
-        XCTAssertEqual(img.size.width, 393, accuracy: 1.0)
-        XCTAssertEqual(img.size.height, 710, accuracy: 1.0)
-        XCTAssertEqual(img.cgImage?.alphaInfo, .noneSkipFirst, "PageCurl snapshot bitmap must be opaque RGBX")
-        #endif
     }
 
-    // MARK: - 7. PageCurl Opaque Backing Contract Across Themes & Inner Line No-Clip
+    // MARK: - 7. Opaque Backing Contract Across All Themes & Inner Line No-Clip
 
     @MainActor
-    func testPageCurlOpaqueBackingAcrossAllThemesAndLineViewNoClip() throws {
+    func testOpaqueBackingAcrossAllThemesAndLineViewNoClip() throws {
         #if canImport(UIKit)
         for theme in V2MushafReadingTheme.allCases {
             let canvasColor = V2MushafUIKitPagerRepresentable.opaqueUIColor(hex: theme.palette.canvasHex)
             let backfaceColor = V2MushafUIKitPagerRepresentable.opaqueUIColor(hex: V2MushafPageTurnMode.curlBackfaceHex(for: theme.palette))
             let host = V2MushafPageHostController(pageNumber: 76, rootView: AnyView(EmptyView()), backgroundColor: canvasColor)
             host.loadViewIfNeeded(); host.view.frame = CGRect(x: 0, y: 0, width: 393, height: 710); host.viewDidLayoutSubviews()
-            for view: UIView in [try XCTUnwrap(host.view), try XCTUnwrap(host.hostingController.view), host.snapshotImageView] {
+            for view: UIView in [try XCTUnwrap(host.view), try XCTUnwrap(host.hostingController.view)] {
                 XCTAssertTrue(view.isOpaque && view.layer.isOpaque && view.clipsToBounds, "Opaque clipped backing required for \(theme.rawValue)")
                 XCTAssertEqual(view.backgroundColor, canvasColor, "Host background must match \(theme.rawValue)")
             }
-            let backface = V2MushafCurlBackfaceViewController(beforePage: 77, afterPage: 76, tintColor: backfaceColor)
-            backface.loadViewIfNeeded()
-            XCTAssertTrue(backface.view.isOpaque && backface.view.layer.isOpaque && backface.view.clipsToBounds)
-            XCTAssertEqual(backface.view.backgroundColor, backfaceColor)
-            XCTAssertEqual(backfaceColor.cgColor.alpha, 1.0, accuracy: 0.001)
+            XCTAssertEqual(backfaceColor.cgColor.alpha, 1.0, accuracy: 0.001, "Backface color must be 100% opaque for \(theme.rawValue)")
         }
         // Inner CoreText line view must keep clipsToBounds == false so Page 76 Line 14 descenders never clip.
         XCTAssertFalse(MushafCTLineUIView(frame: .zero).clipsToBounds)
         #endif
     }
 
-    // MARK: - 8. PageCurl Re-Entry Guard, Bidirectional Backface & +/-2 Prefetch Readiness
+    // MARK: - 8. Rapid-Flip Zero-Lockout Book Turn State Machine & HorizontalSlide Prefetch
 
     @MainActor
-    func testPageCurlReentryGuardBidirectionalBackfaceAndAdjacentPrefetch() throws {
+    func testRapidFlipZeroLockoutBookTurnAndHorizontalSlidePrefetch() throws {
+        // 1. Rapid consecutive flips while mid-settle commit cleanly without lockout (76 -> 77 -> 78 -> 77).
+        var state = V2MushafBookTurnState(initialPage: 76)
+        let w: CGFloat = 393.0
+        XCTAssertNil(state.beginOrUpdateDrag(currentPage: 76, translationWidth: 140, containerWidth: w))
+        XCTAssertEqual(state.direction, .forward)
+        XCTAssertEqual(state.targetPage, 77)
+        let d1 = state.endDrag(predictedTranslationWidth: 220, containerWidth: w)
+        XCTAssertTrue(d1.shouldCommit)
+        XCTAssertTrue(state.isSettling)
+
+        // Interrupt mid-settle with an immediate second forward drag -> auto-commits 77 and starts 77 -> 78!
+        let autoCommitted77 = state.beginOrUpdateDrag(currentPage: 76, translationWidth: 130, containerWidth: w)
+        XCTAssertEqual(autoCommitted77, 77, "Rapid flip must auto-commit in-flight page 77 instead of locking out")
+        XCTAssertEqual(state.basePage, 77)
+        XCTAssertEqual(state.targetPage, 78)
+        XCTAssertNil(state.completeSettle(token: d1.token), "Stale animation token must be ignored after rapid interruption")
+
+        let d2 = state.endDrag(predictedTranslationWidth: 210, containerWidth: w)
+        XCTAssertTrue(d2.shouldCommit)
+        XCTAssertEqual(state.completeSettle(token: d2.token), 78)
+        XCTAssertFalse(state.isTurnActive)
+
+        // Rapid backward flip 78 -> 77 (RTL R->L drag).
+        XCTAssertNil(state.beginOrUpdateDrag(currentPage: 78, translationWidth: -150, containerWidth: w))
+        XCTAssertEqual(state.direction, .backward)
+        XCTAssertEqual(state.targetPage, 77)
+        let d3 = state.endDrag(predictedTranslationWidth: -230, containerWidth: w)
+        XCTAssertTrue(d3.shouldCommit)
+        XCTAssertEqual(state.completeSettle(token: d3.token), 77)
+
         #if canImport(UIKit)
+        // 2. Horizontal Slide (.scroll) UIKit pager preserves RTL ordering, re-entry guard, and +/-2 prefetch.
         let vm = V2MushafViewModel(core: MockCoreAPI(), fontCache: V2QPC1FontCache(urlResolver: { _ in nil }), initialPage: 76)
         let rep = V2MushafUIKitPagerRepresentable(
-            viewModel: vm, mode: .pageCurl, palette: AtharTheme.dark, useArabicIndicDigits: true,
+            viewModel: vm, mode: .horizontalSlide, palette: AtharTheme.dark, useArabicIndicDigits: true,
             onToggleCleanMode: {}, onSelectAyah: { _ in }, onLongPressSpine: {}
         )
         let coordinator = rep.makeCoordinator()
-        let pvc = UIPageViewController(
-            transitionStyle: .pageCurl, navigationOrientation: .horizontal,
-            options: [.spineLocation: NSNumber(value: UIPageViewController.SpineLocation.min.rawValue)]
-        )
-        pvc.isDoubleSided = true; pvc.dataSource = coordinator; pvc.delegate = coordinator
+        let pvc = UIPageViewController(transitionStyle: .scroll, navigationOrientation: .horizontal, options: nil)
+        pvc.dataSource = coordinator; pvc.delegate = coordinator
         pvc.view.frame = CGRect(x: 0, y: 0, width: 393, height: 710)
 
         coordinator.show(page: 76, animated: false, in: pvc)
@@ -415,16 +434,14 @@ final class V2Wave25QPC1MushafTests: XCTestCase {
         XCTAssertEqual(coordinator.setViewControllersCallCount, 1, "Same-page update must not re-enter setViewControllers")
 
         let host76 = try XCTUnwrap(pvc.viewControllers?.first as? V2MushafPageHostController)
-        let beforeBack = try XCTUnwrap(coordinator.pageViewController(pvc, viewControllerBefore: host76) as? V2MushafCurlBackfaceViewController)
-        let target77 = try XCTUnwrap(coordinator.pageViewController(pvc, viewControllerBefore: beforeBack) as? V2MushafPageHostController)
-        let reversed76 = try XCTUnwrap(coordinator.pageViewController(pvc, viewControllerAfter: beforeBack) as? V2MushafPageHostController)
-        XCTAssertEqual(target77.pageNumber, 77); XCTAssertEqual(reversed76.pageNumber, 76)
+        let next77 = try XCTUnwrap(coordinator.pageViewController(pvc, viewControllerBefore: host76) as? V2MushafPageHostController)
+        let prev75 = try XCTUnwrap(coordinator.pageViewController(pvc, viewControllerAfter: host76) as? V2MushafPageHostController)
+        XCTAssertEqual(next77.pageNumber, 77); XCTAssertEqual(prev75.pageNumber, 75)
 
-        // Active curl transition blocks re-entrant setViewControllers until didFinishAnimating.
-        coordinator.pageViewController(pvc, willTransitionTo: [target77])
+        coordinator.pageViewController(pvc, willTransitionTo: [next77])
         XCTAssertTrue(coordinator.isTransitionActive)
         vm.goToPage(78); coordinator.handleSwiftUIUpdate(in: pvc)
-        XCTAssertEqual(coordinator.setViewControllersCallCount, 1, "Must never call setViewControllers mid-curl")
+        XCTAssertEqual(coordinator.setViewControllersCallCount, 1, "Must never call setViewControllers mid-transition")
         coordinator.pageViewController(pvc, didFinishAnimating: true, previousViewControllers: [host76], transitionCompleted: false)
         XCTAssertFalse(coordinator.isTransitionActive)
         XCTAssertEqual(coordinator.displayedPage, 78); XCTAssertEqual(coordinator.setViewControllersCallCount, 2)
@@ -433,11 +450,8 @@ final class V2Wave25QPC1MushafTests: XCTestCase {
         let exp = expectation(description: "Adjacent +/-2 prefetch completes")
         coordinator.prefetchAdjacent(around: 78, in: pvc) { exp.fulfill() }
         wait(for: [exp], timeout: 5.0)
-        let scale = pvc.view.window?.screen.scale ?? pvc.traitCollection.displayScale
-        let spec = V2MushafSnapshotSpec(size: pvc.view.bounds.size, scale: scale > 0 ? scale : 2.0, palette: AtharTheme.dark, useArabicIndicDigits: true)
         for p in 76...80 {
             XCTAssertNotNil(vm.cachedPageData(for: p), "Expected prefetched pageData for page \(p)")
-            XCTAssertTrue(coordinator.snapshotCache.hasCachedSnapshot(for: p, spec: spec), "Expected prefetched snapshot for page \(p)")
         }
         #endif
     }

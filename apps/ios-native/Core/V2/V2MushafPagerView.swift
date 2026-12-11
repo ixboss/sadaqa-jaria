@@ -1,8 +1,8 @@
 // ============================================================================
 // V2MushafPagerView.swift — 120fps Full-Screen RTL 604-Page Mushaf Reader:
-// - Backed by UIKit `UIPageViewController` (`V2MushafUIKitPagerRepresentable`)
-//   for Horizontal Slide (.scroll) and Book Page Curl (.pageCurl with dark
-//   #131A15 backface), plus ~120ms Fast Fade (auto-selected on Reduce Motion).
+// - Supports Horizontal Slide (`V2MushafUIKitPagerRepresentable` .scroll),
+//   Custom 120fps RTL Right-Spine Book Page Curl (`V2MushafBookPageTurnView`
+//   over live `V2MushafPageCanvas`), and ~120ms Fast Fade (Reduce Motion).
 // - Zero-reflow HUD overlay: single tap on center toggles top bar (Surah name
 //   | Juz, Hizb, Quarter + settings) and bottom floating RTL scrubber without
 //   mutating Mushaf canvas layout constraints.
@@ -251,24 +251,35 @@ public struct V2MushafPagerView: View {
 
     @ViewBuilder
     private var pagerContent: some View {
-        #if canImport(UIKit)
-        if effectiveTurnMode == .fastFade {
+        switch effectiveTurnMode {
+        case .fastFade:
             fastFadePagerBody
-        } else {
-            V2MushafUIKitPagerRepresentable(
+        case .pageCurl:
+            V2MushafBookPageTurnView(
                 viewModel: viewModel,
-                mode: effectiveTurnMode,
                 palette: activePalette,
                 useArabicIndicDigits: useArabicIndicDigits,
                 onToggleCleanMode: toggleHUD,
                 onSelectAyah: { ayah in viewModel.selectedAyahForSheet = ayah },
                 onLongPressSpine: { showSpineNavigator = true }
             )
-            .id(effectiveTurnMode)
+            .id(V2MushafPageTurnMode.pageCurl)
+        case .horizontalSlide:
+            #if canImport(UIKit)
+            V2MushafUIKitPagerRepresentable(
+                viewModel: viewModel,
+                mode: .horizontalSlide,
+                palette: activePalette,
+                useArabicIndicDigits: useArabicIndicDigits,
+                onToggleCleanMode: toggleHUD,
+                onSelectAyah: { ayah in viewModel.selectedAyahForSheet = ayah },
+                onLongPressSpine: { showSpineNavigator = true }
+            )
+            .id(V2MushafPageTurnMode.horizontalSlide)
+            #else
+            fastFadePagerBody
+            #endif
         }
-        #else
-        fastFadePagerBody
-        #endif
     }
 
     /// ~120ms opacity cross-dissolve with zero lateral translation (also auto-used for Reduce Motion).

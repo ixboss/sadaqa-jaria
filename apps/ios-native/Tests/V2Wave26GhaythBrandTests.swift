@@ -195,14 +195,15 @@ final class V2Wave26GhaythBrandTests: XCTestCase {
             XCTAssertLessThanOrEqual(topInset15 + bannerH, slotHeight + 0.001, "Line 15 banner must stay inside slot")
         }
         let canvasSrc = try read("Core/V2/V2MushafPageCanvas.swift")
-        let snapshotSrc = try read("Core/V2/V2MushafPageSnapshotCache.swift")
+        let bookTurnSrc = try read("Core/V2/V2MushafBookPageTurnView.swift")
+        let turnCtrlSrc = try read("Core/V2/V2MushafPageTurnController.swift")
         let typesetterSrc = try read("Core/V2/V2MushafTypesetter.swift")
         XCTAssertTrue(canvasSrc.contains("Self.surahBannerHeight(forSlotHeight:)"))
         XCTAssertTrue(canvasSrc.contains("Self.surahBannerTopInset(forSlotHeight:"))
         XCTAssertTrue(canvasSrc.contains(".clipped()"))
-        XCTAssertTrue(snapshotSrc.contains("V2MushafPageCanvas.surahBannerHeight(forSlotHeight:"))
-        XCTAssertTrue(snapshotSrc.contains("V2MushafPageCanvas.surahBannerTopInset(forSlotHeight:"))
-        XCTAssertTrue(snapshotSrc.contains("MushafTypesetter.verticalBoundsInSlot("))
+        XCTAssertTrue(bookTurnSrc.contains("V2MushafPageCanvas("), "Custom book turn engine must render live V2MushafPageCanvas directly")
+        XCTAssertFalse(turnCtrlSrc.contains("UIPageViewController(transitionStyle: .pageCurl"), "UIPageViewController(.pageCurl) must remain removed")
+        XCTAssertFalse(turnCtrlSrc.contains("V2MushafPageSnapshotCache"), "Divergent V2MushafPageSnapshotCache must remain removed")
         XCTAssertTrue(typesetterSrc.contains("MushafTypesetter.verticalBoundsInSlot("))
 
         // Wave 2.10: App-wide smooth .contentTransition(.numericText()) on Tasbih counters & Settings subtitle sync
