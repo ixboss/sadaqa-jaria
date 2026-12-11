@@ -378,7 +378,7 @@ public struct V2MushafPageCanvas: View {
                 onToggleCleanMode()
             }
         }
-        .mushafAyahLongPress(minimumDuration: 0.35, allowableMovement: 12) { locationX, rowWidth in
+        .mushafAyahLongPress(minimumDuration: 0.22, allowableMovement: 12) { locationX, rowWidth in
             let resolvedAyah = Self.resolveAyahNumber(
                 in: line.ayahNumbers,
                 touchX: locationX,
@@ -499,7 +499,7 @@ public struct V2MushafPageCanvas: View {
             }
         )
         .overlay(RoundedRectangle(cornerRadius: outerRadius, style: .continuous).strokeBorder(borderColor, lineWidth: isSelected ? 1.5 : 1))
-        .mushafAyahLongPress(minimumDuration: 0.35, allowableMovement: 12) { _, _ in
+        .mushafAyahLongPress(minimumDuration: 0.22, allowableMovement: 12) { _, _ in
             #if canImport(UIKit)
             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
             #endif
@@ -559,7 +559,7 @@ private struct MushafAyahLongPressGesture: UIGestureRecognizerRepresentable {
 private extension View {
     @ViewBuilder
     func mushafAyahLongPress(
-        minimumDuration: TimeInterval = 0.35,
+        minimumDuration: TimeInterval = 0.22,
         allowableMovement: CGFloat = 12,
         onTrigger: @escaping (_ locationX: CGFloat, _ rowWidth: CGFloat) -> Void
     ) -> some View {
