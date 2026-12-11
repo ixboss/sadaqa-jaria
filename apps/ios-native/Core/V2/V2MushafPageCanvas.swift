@@ -380,7 +380,7 @@ public struct V2MushafPageCanvas: View {
         }
         .mushafAyahLongPress(minimumDuration: 0.22, allowableMovement: 12) { locationX, rowWidth in
             let resolvedAyah = Self.resolveAyahNumber(
-                in: line.ayahNumbers,
+                in: line.ayahNumbers.map(Int.init),
                 touchX: locationX,
                 rowWidth: rowWidth
             ).flatMap { num in
@@ -564,7 +564,7 @@ private extension View {
         onTrigger: @escaping (_ locationX: CGFloat, _ rowWidth: CGFloat) -> Void
     ) -> some View {
         #if canImport(UIKit)
-        self.simultaneousGesture(
+        self.gesture(
             MushafAyahLongPressGesture(
                 minimumDuration: minimumDuration,
                 allowableMovement: allowableMovement,
