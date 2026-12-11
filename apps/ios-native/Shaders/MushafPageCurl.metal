@@ -87,9 +87,9 @@ static inline float rectOutsideDistance(float2 p, float2 viewSize) {
     float baseLum = dot(float3(matteBase), float3(0.299, 0.587, 0.114));
     float lightFactor = smoothstep(0.15, 0.75, baseLum);
     float specBoost = mix(0.09, 0.20, lightFactor);
-    float shadeDepth = mix(0.32, 0.18, lightFactor);
-    float shadowPeak = mix(0.46, 0.28, lightFactor);
-    float shadowSpan = max(R * 1.45, 22.0);
+    float shadeDepth = mix(0.22, 0.16, lightFactor);
+    float shadowPeak = mix(0.28, 0.24, lightFactor);
+    float shadowSpan = max(R * 1.85, 32.0);
 
     // Region 1: Left of cylinder rim (s < -R) -> revealed live page underneath + soft drop shadow.
     if (s < -R) {
@@ -146,7 +146,7 @@ static inline float rectOutsideDistance(float2 p, float2 viewSize) {
         float edgeDist = min(min(pBackFlat.x, W - pBackFlat.x), min(pBackFlat.y, H - pBackFlat.y));
         float edgeBevel = 1.0 - smoothstep(0.0, 1.5, edgeDist);
         float creaseShade = 1.0 - 0.05 * smoothstep(0.0, W * 0.45, s);
-        half3 col = matteBase * half(creaseShade) + half3(half(crestGlow + edgeBevel * 0.035));
+        half3 col = matteBase * half(creaseShade) + half3(half(crestGlow + edgeBevel * mix(0.012, 0.035, lightFactor)));
         col *= half(1.0 - spineFactor * 0.50);
         return half4(clamp(col, half3(0.0h), half3(1.0h)), 1.0h);
     }
@@ -154,9 +154,11 @@ static inline float rectOutsideDistance(float2 p, float2 viewSize) {
     // Region 4: Unturned flat front page + subtle cylinder/flap ambient drop shadow & spine crease.
     half4 flatSample = layer.sample(position);
     float flapOutDist = rectOutsideDistance(pBackFlat, safeSize);
-    float innerShadow = (1.0 - smoothstep(0.0, max(R * 0.65, 16.0), flapOutDist)) * mix(0.32, 0.16, lightFactor) * activity;
-    float contactShadow = (1.0 - smoothstep(0.0, 12.0, s)) * mix(0.14, 0.07, lightFactor) * activity;
-    float totalDarken = clamp(max(innerShadow, contactShadow) + spineFactor * 0.55, 0.0, 0.58);
+    float flapFade = 1.0 - smoothstep(0.0, max(R * 1.15, 24.0), flapOutDist);
+    float innerShadow = flapFade * flapFade * mix(0.14, 0.12, lightFactor) * activity;
+    float contactFade = 1.0 - smoothstep(0.0, 16.0, s);
+    float contactShadow = contactFade * contactFade * mix(0.08, 0.06, lightFactor) * activity;
+    float totalDarken = clamp(max(innerShadow, contactShadow) + spineFactor * 0.42, 0.0, 0.44);
     half3 shaded = flatSample.rgb * half(1.0 - totalDarken);
     return half4(clamp(shaded, half3(0.0h), half3(1.0h)), flatSample.a);
 }

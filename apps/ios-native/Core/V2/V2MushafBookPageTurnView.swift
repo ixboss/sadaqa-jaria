@@ -182,8 +182,9 @@ public enum V2MushafBookTurnMath {
             return (CGPoint(x: 0, y: clampedStartY), CGPoint(x: 0, y: clampedStartY))
         }
 
-        let start = CGPoint(x: 0, y: clampedStartY)
         let curY = min(max(clampedStartY + dragDeltaY, 0), h)
+        let startY: CGFloat = (direction == .backward) ? (curY + dragDeltaY) : clampedStartY
+        let start = CGPoint(x: 0, y: startY)
         let current = CGPoint(x: foldX, y: curY)
         return (start, current)
     }

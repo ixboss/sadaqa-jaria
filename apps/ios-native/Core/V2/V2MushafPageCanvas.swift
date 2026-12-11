@@ -319,24 +319,30 @@ public struct V2MushafPageCanvas: View {
             pageData.ayahs.first(where: { $0.ayahNumber == num })
         }
         let isHidden = primaryAyahNum.map { viewModel.isAyahHiddenByHifz($0) } ?? false
-        let isPlayingAyah = audioPlayer.activeAyah.map { line.ayahNumbers.contains($0.ayahNumber) } ?? false
-        let isSelected = viewModel.selectedAyahForSheet.map { line.ayahNumbers.contains($0.ayahNumber) } ?? false
-        let savedHighlightHex = line.ayahNumbers.compactMap { viewModel.highlightHex(for: $0) }.first
+        let lineAyahInts = line.ayahNumbers.map(Int.init)
+        let playingAyahRange: ClosedRange<CGFloat>? = audioPlayer.activeAyah.flatMap {
+            Self.ayahRTLRange(for: Int($0.ayahNumber), in: lineAyahInts, text: line.textQPCHafs)
+        }
+        let selectedAyahRange: ClosedRange<CGFloat>? = viewModel.selectedAyahForSheet.flatMap {
+            Self.ayahRTLRange(for: Int($0.ayahNumber), in: lineAyahInts, text: line.textQPCHafs)
+        }
+        let savedHighlightSegments: [(ClosedRange<CGFloat>, String)] = line.ayahNumbers.compactMap { num in
+            guard let hex = viewModel.highlightHex(for: num),
+                  let range = Self.ayahRTLRange(for: Int(num), in: lineAyahInts, text: line.textQPCHafs) else {
+                return nil
+            }
+            return (range, hex)
+        }
         let a11yLabel = V2MushafTypography.ayahAccessibilityLabel(ayahNumbers: line.ayahNumbers)
 
         return ZStack {
-            if isPlayingAyah {
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(palette.emeraldAccent.opacity(0.22))
-                    .padding(.vertical, 1)
-            } else if isSelected {
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(palette.goldAccent.opacity(0.20))
-                    .padding(.vertical, 1)
-            } else if let hex = savedHighlightHex {
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(AtharTheme.color(hex: hex).opacity(0.22))
-                    .padding(.vertical, 1)
+            ForEach(Array(savedHighlightSegments.enumerated()), id: \.offset) { _, seg in
+                Self.ayahSegmentHighlight(range: seg.0, color: AtharTheme.color(hex: seg.1).opacity(0.22))
+            }
+            if let playingAyahRange {
+                Self.ayahSegmentHighlight(range: playingAyahRange, color: palette.emeraldAccent.opacity(0.22))
+            } else if let selectedAyahRange {
+                Self.ayahSegmentHighlight(range: selectedAyahRange, color: palette.goldAccent.opacity(0.20))
             }
 
             Group {
@@ -380,7 +386,8 @@ public struct V2MushafPageCanvas: View {
         }
         .mushafAyahLongPress(minimumDuration: 0.22, allowableMovement: 12) { locationX, rowWidth in
             let resolvedAyah = Self.resolveAyahNumber(
-                in: line.ayahNumbers.map(Int.init),
+                in: lineAyahInts,
+                text: line.textQPCHafs,
                 touchX: locationX,
                 rowWidth: rowWidth
             ).flatMap { num in
@@ -409,6 +416,119 @@ public struct V2MushafPageCanvas: View {
         let rtlFraction = (rowWidth - clampedX) / rowWidth
         let index = min(Int(rtlFraction * CGFloat(ayahNumbers.count)), ayahNumbers.count - 1)
         return ayahNumbers[max(0, index)]
+    }
+
+    /// Maps a horizontal touch coordinate (`touchX` in `0...rowWidth`, LTR UIKit coordinates)
+    /// onto `ayahNumbers` using the line's actual RTL ayah segment widths from `text`.
+    public static func resolveAyahNumber(
+        in ayahNumbers: [Int],
+        text: String,
+        touchX: CGFloat,
+        rowWidth: CGFloat
+    ) -> Int? {
+        guard !ayahNumbers.isEmpty else { return nil }
+        if ayahNumbers.count == 1 || rowWidth <= 0 {
+            return ayahNumbers[0]
+        }
+        let clampedX = min(max(touchX, 0), rowWidth)
+        let rtlFraction = (rowWidth - clampedX) / rowWidth
+        for ayah in ayahNumbers {
+            if let range = ayahRTLRange(for: ayah, in: ayahNumbers, text: text),
+               rtlFraction >= range.lowerBound && rtlFraction <= range.upperBound {
+                return ayah
+            }
+        }
+        return resolveAyahNumber(in: ayahNumbers, touchX: touchX, rowWidth: rowWidth)
+    }
+
+    /// Returns the normalized RTL horizontal span (`0.0` = right edge, `1.0` = left edge)
+    /// of `targetAyah` within a Mushaf line so multi-ayah lines highlight strictly that ayah.
+    public static func ayahRTLRange(
+        for targetAyah: Int,
+        in ayahNumbers: [Int],
+        text: String
+    ) -> ClosedRange<CGFloat>? {
+        guard let targetIdx = ayahNumbers.firstIndex(of: targetAyah) else { return nil }
+        if ayahNumbers.count <= 1 {
+            return 0.0...1.0
+        }
+        let segments = splitAyahSegments(in: text)
+        let weights: [CGFloat]
+        if segments.count == ayahNumbers.count {
+            weights = segments.map { max(1.0, CGFloat(baseGlyphWeight(of: $0))) }
+        } else {
+            weights = Array(repeating: 1.0, count: ayahNumbers.count)
+        }
+        let total = max(1.0, weights.reduce(0, +))
+        let prefix = weights.prefix(targetIdx).reduce(0, +)
+        let lower = min(max(prefix / total, 0.0), 1.0)
+        let upper = min(max((prefix + weights[targetIdx]) / total, lower), 1.0)
+        return lower...upper
+    }
+
+    private static func splitAyahSegments(in text: String) -> [String] {
+        var segments: [String] = []
+        var current = String.UnicodeScalarView()
+        var inOrnate = false
+        var sawDigitInOrnate = false
+        let scalars = Array(text.unicodeScalars)
+        var i = 0
+        while i < scalars.count {
+            let s = scalars[i]
+            current.append(s)
+            let v = s.value
+            if v == 0xFD3E || v == 0xFD3F {
+                if inOrnate && sawDigitInOrnate {
+                    segments.append(String(current))
+                    current = String.UnicodeScalarView()
+                    inOrnate = false
+                    sawDigitInOrnate = false
+                } else {
+                    inOrnate = true
+                    sawDigitInOrnate = false
+                }
+            } else if v == 0x06DD {
+                while i + 1 < scalars.count && isAyahDigit(scalars[i + 1].value) {
+                    i += 1
+                    current.append(scalars[i])
+                }
+                segments.append(String(current))
+                current = String.UnicodeScalarView()
+            } else if inOrnate && isAyahDigit(v) {
+                sawDigitInOrnate = true
+            }
+            i += 1
+        }
+        let tail = String(current).trimmingCharacters(in: .whitespacesAndNewlines)
+        if !tail.isEmpty {
+            segments.append(tail)
+        }
+        return segments
+    }
+
+    private static func isAyahDigit(_ v: UInt32) -> Bool {
+        (v >= 0x0660 && v <= 0x0669) || (v >= 0x06F0 && v <= 0x06F9) || (v >= 0x0030 && v <= 0x0039)
+    }
+
+    private static func baseGlyphWeight(of segment: String) -> Int {
+        var count = 0
+        for s in segment.unicodeScalars {
+            let v = s.value
+            let isMark = (v >= 0x064B && v <= 0x065F) || v == 0x0670 || (v >= 0x06D6 && v <= 0x06DC) || (v >= 0x06DF && v <= 0x06E8) || (v >= 0x06EA && v <= 0x06ED)
+            if !isMark { count += 1 }
+        }
+        return count
+    }
+
+    private static func ayahSegmentHighlight(range: ClosedRange<CGFloat>, color: Color) -> some View {
+        Canvas { context, size in
+            guard size.width > 0, size.height > 2 else { return }
+            let xLeft = (1.0 - range.upperBound) * size.width
+            let xRight = (1.0 - range.lowerBound) * size.width
+            let rect = CGRect(x: xLeft, y: 1, width: max(0, xRight - xLeft), height: max(0, size.height - 2))
+            context.fill(Path(roundedRect: rect, cornerRadius: 6, style: .continuous), with: .color(color))
+        }
+        .allowsHitTesting(false)
     }
 
     // MARK: - Accessible Reflow / Dynamic Type Mode (ScrollView ONLY here)

@@ -759,4 +759,28 @@ final class V2Wave25QPC1MushafTests: XCTestCase {
         XCTAssertTrue(String(projectYml[widStart..<tstStart]).contains("CFBundleVersion: \"13\""))
         XCTAssertTrue(appRootSrc.contains("?? \"13\""))
     }
+
+    func testMultiAyahSegmentHighlightAndBackwardCurlMirroring() throws {
+        let single = try XCTUnwrap(V2MushafPageCanvas.ayahRTLRange(for: 9, in: [9], text: "إذ تستغيثون ربكم"))
+        XCTAssertEqual(single.lowerBound, 0.0, accuracy: 0.001)
+        XCTAssertEqual(single.upperBound, 1.0, accuracy: 0.001)
+        XCTAssertNil(V2MushafPageCanvas.ayahRTLRange(for: 99, in: [10, 11], text: "عَزِيزٌ حَكِيمٌ ﴿١٠﴾ إِذْ يُغَشِّيكُمُ"))
+
+        let lineText = "عَزِيزٌ حَكِيمٌ ﴿١٠﴾ إِذْ يُغَشِّيكُمُ النُّعَاسُ أَمَنَةً مِّنْهُ وَيُنَزِّلُ"
+        let r10 = try XCTUnwrap(V2MushafPageCanvas.ayahRTLRange(for: 10, in: [10, 11], text: lineText))
+        let r11 = try XCTUnwrap(V2MushafPageCanvas.ayahRTLRange(for: 11, in: [10, 11], text: lineText))
+        XCTAssertEqual(r10.lowerBound, 0.0, accuracy: 0.001)
+        XCTAssertLessThan(r10.upperBound, 0.45)
+        XCTAssertEqual(r11.lowerBound, r10.upperBound, accuracy: 0.001)
+        XCTAssertEqual(r11.upperBound, 1.0, accuracy: 0.001)
+        XCTAssertEqual(V2MushafPageCanvas.resolveAyahNumber(in: [10, 11], text: lineText, touchX: 280, rowWidth: 300), 10)
+        XCTAssertEqual(V2MushafPageCanvas.resolveAyahNumber(in: [10, 11], text: lineText, touchX: 120, rowWidth: 300), 11)
+
+        let viewSize = CGSize(width: 393, height: 710)
+        let fwd = V2MushafBookTurnMath.curlEndpoints(progress: 0.4, direction: .forward, viewSize: viewSize, dragStartY: 580, dragDeltaY: -100, curlRadius: 40)
+        let bwd = V2MushafBookTurnMath.curlEndpoints(progress: 0.4, direction: .backward, viewSize: viewSize, dragStartY: 580, dragDeltaY: -100, curlRadius: 40)
+        XCTAssertLessThan(fwd.dragCurrent.y - fwd.dragStart.y, 0)
+        XCTAssertGreaterThan(bwd.dragCurrent.y - bwd.dragStart.y, 0)
+        XCTAssertEqual(bwd.dragCurrent.y - bwd.dragStart.y, -(fwd.dragCurrent.y - fwd.dragStart.y), accuracy: 0.001)
+    }
 }
