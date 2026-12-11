@@ -28,12 +28,16 @@ public enum V2MushafBookTurnDirection: Equatable, Sendable {
 }
 
 public enum V2MushafBookTurnMath {
-    public static let commitDistanceFraction: CGFloat = 0.24
-    public static let commitPredictedFraction: CGFloat = 0.42
+    public static let commitDistanceFraction: CGFloat = 0.32
+    public static let commitPredictedFraction: CGFloat = 0.45
     public static let maxRubberBandProgress: CGFloat = 0.08
     public static let maxFlapWidthRatio: CGFloat = 0.22
     public static let maxFlapWidthPt: CGFloat = 88.0
     public static let settleDuration: Double = 0.30
+    public static let minCurlRadiusPt: CGFloat = 28.0
+    public static let maxCurlRadiusPt: CGFloat = 46.0
+    public static let foldOvershootRadiusFactor: CGFloat = 1.25
+    public static let minDragDistancePt: CGFloat = 12.0
 
     /// Maps horizontal drag delta (`dx`) into normalized `[0, 1]` turn progress,
     /// with gentle rubber-band resistance at Mushaf boundaries (Page 1 / Page 604).
@@ -127,6 +131,75 @@ public enum V2MushafBookTurnMath {
             return nil
         }
     }
+
+    /// Responsive cylindrical paper-curl radius scaled to the active Mushaf viewport width.
+    nonisolated public static func curlRadius(forWidth containerWidth: CGFloat) -> CGFloat {
+        let raw = max(containerWidth, 1) * 0.11
+        return min(max(raw, minCurlRadiusPt), maxCurlRadiusPt)
+    }
+
+    /// Computes the 2D `(dragStart, dragCurrent)` endpoints passed to `MushafPageCurl.metal`
+    /// so both forward (`0 -> W + overshoot`) and backward (`W + overshoot -> 0`) turns bend
+    /// diagonally in 2D following the finger while settling cleanly with zero visual pop.
+    nonisolated public static func curlEndpoints(
+        progress: CGFloat,
+        direction: V2MushafBookTurnDirection,
+        viewSize: CGSize,
+        dragStartY: CGFloat,
+        dragDeltaY: CGFloat,
+        curlRadius: CGFloat
+    ) -> (dragStart: CGPoint, dragCurrent: CGPoint) {
+        let w = max(viewSize.width, 1)
+        let h = max(viewSize.height, 1)
+        let r = min(max(curlRadius, 8), min(w, h) * 0.24)
+        let maxFoldX = w + r * foldOvershootRadiusFactor
+        let p = min(max(progress, 0), 1)
+        let clampedStartY = min(max(dragStartY, 0), h)
+
+        let foldX: CGFloat
+        switch direction {
+        case .forward:
+            foldX = p * maxFoldX
+        case .backward:
+            foldX = (1.0 - p) * maxFoldX
+        case .none:
+            return (CGPoint(x: 0, y: clampedStartY), CGPoint(x: 0, y: clampedStartY))
+        }
+
+        let start = CGPoint(x: 0, y: clampedStartY)
+        let curY = min(max(clampedStartY + dragDeltaY, 0), h)
+        let current = CGPoint(x: foldX, y: curY)
+        return (start, current)
+    }
+
+    /// Deterministic Swift mirror of `MushafPageCurl.metal`'s 2D fold-normal clamp anchored to
+    /// the RTL right spine (`x = viewSize.width`) so the right spine never detaches.
+    nonisolated public static func clampedFoldDirection(
+        dragStart: CGPoint,
+        dragCurrent: CGPoint,
+        viewSize: CGSize,
+        curlRadius: CGFloat
+    ) -> CGVector {
+        let w = max(viewSize.width, 1)
+        let h = max(viewSize.height, 1)
+        let dx = dragCurrent.x - dragStart.x
+        let dy = dragCurrent.y - dragStart.y
+        let dragLen = hypot(dx, dy)
+        guard dragLen >= 1.0, dx > 0.5 else {
+            return CGVector(dx: 1.0, dy: 0.0)
+        }
+        let r = min(max(curlRadius, 8), min(w, h) * 0.24)
+        let maxFoldX = w + r * foldOvershootRadiusFactor
+        let foldX = min(max(dx, 0), maxFoldX)
+        let foldY = min(max(dragCurrent.y, 0), h)
+        let spineClearance = max(w - foldX, 0)
+        let rawSlope = dy / max(dx, 1.0)
+        let maxNegSlope = min(1.05, spineClearance / max(h - foldY, 24.0))
+        let maxPosSlope = min(1.05, spineClearance / max(foldY, 24.0))
+        let slope = min(max(rawSlope, -maxNegSlope), maxPosSlope)
+        let norm = max(hypot(1.0, slope), 0.0001)
+        return CGVector(dx: 1.0 / norm, dy: slope / norm)
+    }
 }
 
 // MARK: - Interruptible Rapid-Flip State Machine (Zero Gesture Lockout)
@@ -136,6 +209,8 @@ public struct V2MushafBookTurnState: Equatable, Sendable {
     public private(set) var basePage: Int
     public private(set) var targetPage: Int? = nil
     public private(set) var progress: CGFloat = 0
+    public private(set) var dragStartY: CGFloat = 0
+    public private(set) var dragDeltaY: CGFloat = 0
     public private(set) var isSettling: Bool = false
     public private(set) var settlingWillCommit: Bool = false
     public private(set) var animationToken: UInt64 = 0
@@ -159,18 +234,21 @@ public struct V2MushafBookTurnState: Equatable, Sendable {
         direction = .none
         targetPage = nil
         progress = 0
+        dragDeltaY = 0
         isSettling = false
         settlingWillCommit = false
         return committed
     }
 
-    /// Starts or updates an interactive drag. Returns any previously settling page that
+    /// Starts or updates an interactive 2D drag. Returns any previously settling page that
     /// was immediately committed when interrupted by this rapid follow-up gesture.
     @discardableResult
     public mutating func beginOrUpdateDrag(
         currentPage: Int,
         translationWidth dx: CGFloat,
         containerWidth: CGFloat,
+        startY: CGFloat? = nil,
+        translationHeight dy: CGFloat = 0,
         minPage: Int = V2QPC1FontCache.minPage,
         maxPage: Int = V2QPC1FontCache.maxPage
     ) -> Int? {
@@ -187,8 +265,12 @@ public struct V2MushafBookTurnState: Equatable, Sendable {
                 minPage: minPage,
                 maxPage: maxPage
             )
+            if let startY {
+                dragStartY = startY
+            }
         }
 
+        dragDeltaY = dy
         progress = V2MushafBookTurnMath.progress(
             forHorizontalTranslation: dx,
             direction: direction,
@@ -220,6 +302,7 @@ public struct V2MushafBookTurnState: Equatable, Sendable {
         animationToken &+= 1
         let targetP: CGFloat = commit ? 1.0 : 0.0
         progress = targetP
+        dragDeltaY = 0
         return (commit, targetP, animationToken)
     }
 
@@ -234,6 +317,7 @@ public struct V2MushafBookTurnState: Equatable, Sendable {
         direction = .none
         targetPage = nil
         progress = 0
+        dragDeltaY = 0
         isSettling = false
         settlingWillCommit = false
         return committed
@@ -246,119 +330,54 @@ public struct V2MushafBookTurnState: Equatable, Sendable {
         direction = .none
         targetPage = nil
         progress = 0
+        dragDeltaY = 0
         isSettling = false
         settlingWillCommit = false
     }
 }
 
-// MARK: - 120fps Animatable Right-Spine Clip Shape & Backface Lighting Overlay
+// MARK: - 120fps Animatable Metal 2D Cylindrical Page-Curl Modifier
 
-private struct V2MushafCurlRightClipShape: Shape {
+private struct V2MushafMetalCurlModifier: ViewModifier, Animatable {
     var progress: CGFloat
+    var dragDeltaY: CGFloat
+    let dragStartY: CGFloat
     let direction: V2MushafBookTurnDirection
-
-    var animatableData: CGFloat {
-        get { progress }
-        set { progress = newValue }
-    }
-
-    func path(in rect: CGRect) -> Path {
-        guard direction != .none else { return Path(rect) }
-        let x = V2MushafBookTurnMath.foldX(progress: progress, direction: direction, containerWidth: rect.width)
-        let clampedX = min(max(x, 0), rect.width)
-        return Path(CGRect(x: clampedX, y: 0, width: max(0, rect.width - clampedX), height: rect.height))
-    }
-}
-
-private struct V2MushafCurlLightingOverlay: View, Animatable {
-    var progress: CGFloat
-    let direction: V2MushafBookTurnDirection
+    let viewSize: CGSize
+    let curlRadius: CGFloat
     let backfaceColor: Color
-    let borderColor: Color
-    let isLightPaper: Bool
+    let spineShadowStrength: Double
+    let isEnabled: Bool
 
-    var animatableData: CGFloat {
-        get { progress }
-        set { progress = newValue }
+    var animatableData: AnimatablePair<CGFloat, CGFloat> {
+        get { AnimatablePair(progress, dragDeltaY) }
+        set {
+            progress = newValue.first
+            dragDeltaY = newValue.second
+        }
     }
 
-    var body: some View {
-        GeometryReader { geo in
-            let w = geo.size.width
-            let h = geo.size.height
-            let foldX = V2MushafBookTurnMath.foldX(progress: progress, direction: direction, containerWidth: w)
-            let flapW = V2MushafBookTurnMath.curlFlapWidth(progress: progress, containerWidth: w)
-            let castOpacity = V2MushafBookTurnMath.castShadowOpacity(progress: progress, isLightPaper: isLightPaper)
-            let spineOpacity = V2MushafBookTurnMath.spineShadowOpacity(progress: progress, isLightPaper: isLightPaper)
-
-            if direction != .none && flapW > 0.5 && w > 1 && h > 1 {
-                let visibleFlapW = min(flapW, max(0, w - foldX))
-                let castShadowW = min(max(flapW * 0.72, 18), max(0, foldX))
-                let innerShadowW = min(14.0, max(0, w - (foldX + visibleFlapW)))
-
-                ZStack(alignment: .topLeading) {
-                    // 1. Cast shadow projected leftward onto the revealed underlying page
-                    if castShadowW > 0.5 {
-                        LinearGradient(
-                            colors: [.clear, Color.black.opacity(castOpacity * 0.35), Color.black.opacity(castOpacity)],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        )
-                        .frame(width: castShadowW, height: h)
-                        .offset(x: foldX - castShadowW, y: 0)
-                    }
-
-                    // 2. Opaque matte theme-matched curled backface flap with cylindrical paper lighting
-                    if visibleFlapW > 0.5 {
-                        ZStack {
-                            backfaceColor
-                            LinearGradient(
-                                stops: [
-                                    .init(color: Color.black.opacity(isLightPaper ? 0.14 : 0.34), location: 0.0),
-                                    .init(color: Color.white.opacity(isLightPaper ? 0.24 : 0.08), location: 0.26),
-                                    .init(color: Color.clear, location: 0.62),
-                                    .init(color: Color.black.opacity(isLightPaper ? 0.18 : 0.38), location: 1.0)
-                                ],
-                                startPoint: .leading,
-                                endPoint: .trailing
-                            )
-                            HStack(spacing: 0) {
-                                Rectangle()
-                                    .fill(borderColor.opacity(0.65))
-                                    .frame(width: 0.75)
-                                Spacer(minLength: 0)
-                                Rectangle()
-                                    .fill(borderColor.opacity(0.5))
-                                    .frame(width: 0.75)
-                            }
-                        }
-                        .frame(width: visibleFlapW, height: h)
-                        .offset(x: foldX, y: 0)
-                    }
-
-                    // 3. Soft inner crease shadow cast onto the flat remaining portion of the top page
-                    if innerShadowW > 0.5 {
-                        LinearGradient(
-                            colors: [Color.black.opacity(castOpacity * 0.55), .clear],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        )
-                        .frame(width: innerShadowW, height: h)
-                        .offset(x: foldX + visibleFlapW, y: 0)
-                    }
-
-                    // 4. Arabic right-spine binding gutter shadow along the right edge
-                    LinearGradient(
-                        colors: [.clear, Color.black.opacity(spineOpacity)],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    )
-                    .frame(width: 18, height: h)
-                    .offset(x: max(0, w - 18), y: 0)
-                }
-            }
-        }
-        .allowsHitTesting(false)
+    func body(content: Content) -> some View {
+        let endpoints = V2MushafBookTurnMath.curlEndpoints(
+            progress: progress,
+            direction: direction,
+            viewSize: viewSize,
+            dragStartY: dragStartY,
+            dragDeltaY: dragDeltaY,
+            curlRadius: curlRadius
+        )
+        content.layerEffect(
+            ShaderLibrary.mushafPageCurl(
+                .float2(viewSize),
+                .float2(endpoints.dragStart),
+                .float2(endpoints.dragCurrent),
+                .float(curlRadius),
+                .color(backfaceColor),
+                .float(spineShadowStrength)
+            ),
+            maxSampleOffset: viewSize,
+            isEnabled: isEnabled
+        )
     }
 }
 
@@ -404,31 +423,37 @@ public struct V2MushafBookPageTurnView: View {
     public var body: some View {
         GeometryReader { geo in
             let containerWidth = max(geo.size.width, 1)
+            let isCurlActive = turnState.isTurnActive && turnState.targetPage != nil
+            let curlRadius = V2MushafBookTurnMath.curlRadius(forWidth: containerWidth)
+            let spineShadowStrength = palette.isLightPaper ? 0.28 : 0.48
 
             ZStack {
                 palette.canvas
 
-                if turnState.isTurnActive, let targetPage = turnState.targetPage {
+                if isCurlActive, let targetPage = turnState.targetPage {
                     let topPage = (turnState.direction == .forward) ? turnState.basePage : targetPage
                     let bottomPage = (turnState.direction == .forward) ? targetPage : turnState.basePage
 
-                    // Bottom revealed live page (never blurred, never a divergent snapshot)
+                    // Bottom revealed live page (zero snapshot cache, always crisp QPC1 CoreText)
                     livePageCanvas(for: bottomPage)
                         .id("book-curl-page-\(bottomPage)")
 
-                    // Top live page clipped cleanly along the moving RTL right-spine fold line
+                    // Top live page with true 2D finger-following Metal cylindrical curl shader
                     livePageCanvas(for: topPage)
                         .id("book-curl-page-\(topPage)")
-                        .clipShape(V2MushafCurlRightClipShape(progress: turnState.progress, direction: turnState.direction))
-
-                    // Opaque matte backface flap + realistic fold/cast/spine shadows
-                    V2MushafCurlLightingOverlay(
-                        progress: turnState.progress,
-                        direction: turnState.direction,
-                        backfaceColor: backfaceColor,
-                        borderColor: palette.border,
-                        isLightPaper: palette.isLightPaper
-                    )
+                        .modifier(
+                            V2MushafMetalCurlModifier(
+                                progress: turnState.progress,
+                                dragDeltaY: turnState.dragDeltaY,
+                                dragStartY: turnState.dragStartY,
+                                direction: turnState.direction,
+                                viewSize: geo.size,
+                                curlRadius: curlRadius,
+                                backfaceColor: backfaceColor,
+                                spineShadowStrength: spineShadowStrength,
+                                isEnabled: isCurlActive
+                            )
+                        )
                 } else if turnState.isTurnActive {
                     // Boundary rubber-band feedback on Page 1 (R->L) or Page 604 (L->R)
                     let rubberOffset = (turnState.direction == .forward ? 1.0 : -1.0) * (turnState.progress * containerWidth * 0.35)
@@ -436,6 +461,7 @@ public struct V2MushafBookPageTurnView: View {
                         .id("book-curl-page-\(turnState.basePage)")
                         .offset(x: rubberOffset)
                 } else {
+                    // Idle state: direct live V2MushafPageCanvas with 0 GPU shader cost
                     livePageCanvas(for: viewModel.currentPage)
                         .id("book-curl-page-\(viewModel.currentPage)")
                 }
@@ -444,7 +470,7 @@ public struct V2MushafBookPageTurnView: View {
             .clipped()
             .contentShape(Rectangle())
             .simultaneousGesture(
-                DragGesture(minimumDistance: 10, coordinateSpace: .local)
+                DragGesture(minimumDistance: V2MushafBookTurnMath.minDragDistancePt, coordinateSpace: .local)
                     .onChanged { value in
                         handleDragChanged(value, containerWidth: containerWidth)
                     }
@@ -486,9 +512,10 @@ public struct V2MushafBookPageTurnView: View {
         if !isHorizontalAxisLocked && !isAxisRejected {
             let ax = abs(value.translation.width)
             let ay = abs(value.translation.height)
-            if ax >= 10 && ax > ay * 1.15 {
+            // Engage on horizontal or natural diagonal corner-lift drags; reject steep vertical drags.
+            if ax >= 10 && ax >= ay * 0.65 {
                 isHorizontalAxisLocked = true
-            } else if ay >= 10 && ay >= ax {
+            } else if ay >= 12 && ay > ax * 1.6 {
                 isAxisRejected = true
                 return
             } else {
@@ -503,7 +530,9 @@ public struct V2MushafBookPageTurnView: View {
             if let interruptedCommit = turnState.beginOrUpdateDrag(
                 currentPage: viewModel.currentPage,
                 translationWidth: value.translation.width,
-                containerWidth: containerWidth
+                containerWidth: containerWidth,
+                startY: value.startLocation.y,
+                translationHeight: value.translation.height
             ) {
                 if viewModel.currentPage != interruptedCommit {
                     viewModel.goToPage(interruptedCommit)

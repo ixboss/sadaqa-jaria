@@ -223,7 +223,8 @@ final class V2Wave25QPC1MushafTests: XCTestCase {
         )
         XCTAssertLessThanOrEqual(boundaryProgress, V2MushafBookTurnMath.maxRubberBandProgress + 0.001)
         XCTAssertFalse(V2MushafBookTurnMath.shouldCommit(progress: 0.8, predictedEndProgress: 1.0, hasTargetPage: false))
-        XCTAssertTrue(V2MushafBookTurnMath.shouldCommit(progress: 0.25, predictedEndProgress: 0.25, hasTargetPage: true))
+        XCTAssertTrue(V2MushafBookTurnMath.shouldCommit(progress: 0.33, predictedEndProgress: 0.33, hasTargetPage: true))
+        XCTAssertFalse(V2MushafBookTurnMath.shouldCommit(progress: 0.25, predictedEndProgress: 0.25, hasTargetPage: true))
         XCTAssertTrue(V2MushafBookTurnMath.shouldCommit(progress: 0.12, predictedEndProgress: 0.50, hasTargetPage: true))
         XCTAssertFalse(V2MushafBookTurnMath.shouldCommit(progress: 0.10, predictedEndProgress: 0.20, hasTargetPage: true))
     }
@@ -527,5 +528,99 @@ final class V2Wave25QPC1MushafTests: XCTestCase {
 
         let reloaded = V2QuranAudioPlayer(userDefaults: defaults, cacheBaseDirectory: tempBase)
         XCTAssertEqual(reloaded.selectedReciterId, "Husary_128kbps")
+    }
+
+    // MARK: - 11. Reading Settings Dismiss, Metal 2D Page-Curl Shader & Build 12 Contract
+
+    func testMetal2DPageCurlShaderGeometrySettingsDismissAndBuild12Contract() throws {
+        let iosRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let shaderSrc = try String(contentsOf: iosRoot.appendingPathComponent("Shaders/MushafPageCurl.metal"), encoding: .utf8)
+        let bookTurnSrc = try String(contentsOf: iosRoot.appendingPathComponent("Core/V2/V2MushafBookPageTurnView.swift"), encoding: .utf8)
+        let settingsSrc = try String(contentsOf: iosRoot.appendingPathComponent("Core/V2/V2MushafSettingsSheet.swift"), encoding: .utf8)
+        let projectYml = try String(contentsOf: iosRoot.appendingPathComponent("project.yml"), encoding: .utf8)
+        let appRootSrc = try String(contentsOf: iosRoot.appendingPathComponent("App/V2/V2AppRootView.swift"), encoding: .utf8)
+
+        // 1. Reading Settings tap-outside dismiss (no presentationBackgroundInteraction blocking backdrop taps).
+        XCTAssertTrue(settingsSrc.contains(".presentationDetents("))
+        XCTAssertFalse(settingsSrc.contains("presentationBackgroundInteraction"), "Reading Settings must allow tap-outside dismiss")
+
+        // 2. MushafPageCurl.metal signature, SwiftUI Metal header & zero-GPU-when-idle layerEffect wiring.
+        XCTAssertTrue(shaderSrc.contains("#include <SwiftUI/SwiftUI_Metal.h>"))
+        XCTAssertTrue(shaderSrc.contains("[[ stitchable ]] half4 mushafPageCurl("))
+        XCTAssertTrue(bookTurnSrc.contains(".layerEffect("))
+        XCTAssertTrue(bookTurnSrc.contains("ShaderLibrary.mushafPageCurl("))
+        XCTAssertTrue(bookTurnSrc.contains("isEnabled: isEnabled"))
+        XCTAssertGreaterThanOrEqual(V2MushafBookTurnMath.minDragDistancePt, 10.0)
+
+        // 3. 2D finger-following cylindrical curl geometry: diagonal corner lift + right-spine anchor clamp.
+        let viewSize = CGSize(width: 393, height: 710)
+        let radius = V2MushafBookTurnMath.curlRadius(forWidth: viewSize.width)
+        XCTAssertGreaterThanOrEqual(radius, V2MushafBookTurnMath.minCurlRadiusPt)
+        XCTAssertLessThanOrEqual(radius, V2MushafBookTurnMath.maxCurlRadiusPt)
+
+        // Zero / sub-pixel drag guard -> clean horizontal unit normal, zero NaN.
+        let zeroDir = V2MushafBookTurnMath.clampedFoldDirection(
+            dragStart: CGPoint(x: 0, y: 500), dragCurrent: CGPoint(x: 0.4, y: 500),
+            viewSize: viewSize, curlRadius: radius
+        )
+        XCTAssertEqual(zeroDir.dx, 1.0, accuracy: 0.0001)
+        XCTAssertEqual(zeroDir.dy, 0.0, accuracy: 0.0001)
+
+        // Lifting bottom-left corner up-and-right yields diagonal tilt (dy < 0, NOT vertical line).
+        let bottomLift = V2MushafBookTurnMath.curlEndpoints(
+            progress: 0.35, direction: .forward, viewSize: viewSize,
+            dragStartY: 600, dragDeltaY: -130, curlRadius: radius
+        )
+        let bottomDir = V2MushafBookTurnMath.clampedFoldDirection(
+            dragStart: bottomLift.dragStart, dragCurrent: bottomLift.dragCurrent,
+            viewSize: viewSize, curlRadius: radius
+        )
+        XCTAssertGreaterThan(bottomDir.dx, 0.5)
+        XCTAssertLessThan(bottomDir.dy, -0.15, "Bottom-left lift must bend fold diagonally upward")
+
+        // Lifting top-left corner down-and-right yields diagonal tilt (dy > 0).
+        let topLift = V2MushafBookTurnMath.curlEndpoints(
+            progress: 0.35, direction: .forward, viewSize: viewSize,
+            dragStartY: 110, dragDeltaY: 130, curlRadius: radius
+        )
+        let topDir = V2MushafBookTurnMath.clampedFoldDirection(
+            dragStart: topLift.dragStart, dragCurrent: topLift.dragCurrent,
+            viewSize: viewSize, curlRadius: radius
+        )
+        XCTAssertGreaterThan(topDir.dx, 0.5)
+        XCTAssertGreaterThan(topDir.dy, 0.15, "Top-left lift must bend fold diagonally downward")
+
+        // Right spine (x = viewSize.width) must NEVER detach across any foldX <= width.
+        for fx in stride(from: CGFloat(40), through: viewSize.width, by: 45) {
+            for dy in [CGFloat(-260), CGFloat(-100), CGFloat(100), CGFloat(260)] {
+                let start = CGPoint(x: 0, y: 355)
+                let cur = CGPoint(x: fx, y: min(max(355 + dy, 0), viewSize.height))
+                let dir = V2MushafBookTurnMath.clampedFoldDirection(
+                    dragStart: start, dragCurrent: cur, viewSize: viewSize, curlRadius: radius
+                )
+                let topSpineDot = (viewSize.width - cur.x) * dir.dx + (0 - cur.y) * dir.dy
+                let botSpineDot = (viewSize.width - cur.x) * dir.dx + (viewSize.height - cur.y) * dir.dy
+                XCTAssertGreaterThanOrEqual(topSpineDot, -0.01, "Top-right spine detached at foldX=\(fx)")
+                XCTAssertGreaterThanOrEqual(botSpineDot, -0.01, "Bottom-right spine detached at foldX=\(fx)")
+            }
+        }
+
+        // Forward & backward sweep endpoints clear cleanly at rest and completion.
+        let fwdDone = V2MushafBookTurnMath.curlEndpoints(
+            progress: 1.0, direction: .forward, viewSize: viewSize, dragStartY: 400, dragDeltaY: 0, curlRadius: radius
+        )
+        let bwdDone = V2MushafBookTurnMath.curlEndpoints(
+            progress: 1.0, direction: .backward, viewSize: viewSize, dragStartY: 400, dragDeltaY: 0, curlRadius: radius
+        )
+        XCTAssertGreaterThan(fwdDone.dragCurrent.x, viewSize.width + radius)
+        XCTAssertEqual(bwdDone.dragCurrent.x, 0.0, accuracy: 0.001)
+
+        // 4. Build version bumped to 12 in both targets and V2AppRootView fallback.
+        let appStart = try XCTUnwrap(projectYml.range(of: "  SadaqaJaria:")?.lowerBound)
+        let widStart = try XCTUnwrap(projectYml.range(of: "  PrayerWidgets:")?.lowerBound)
+        let tstStart = try XCTUnwrap(projectYml.range(of: "  SadaqaJariaTests:")?.lowerBound)
+        XCTAssertTrue(String(projectYml[appStart..<widStart]).contains("CFBundleVersion: \"12\""))
+        XCTAssertTrue(String(projectYml[widStart..<tstStart]).contains("CFBundleVersion: \"12\""))
+        XCTAssertTrue(appRootSrc.contains("?? \"12\""))
     }
 }
