@@ -390,7 +390,7 @@ public final class MushafTypesetter: @unchecked Sendable {
     }
 }
 
-// MARK: - Pure SwiftUI CoreText Line Canvas View (Zero UIViewRepresentable, Metal layerEffect-safe)
+// MARK: - Pure SwiftUI CoreText Line Canvas View (Zero UIKit wrapper, Metal layerEffect-safe)
 
 public struct MushafCTLineCanvasView: View {
     /// Vertical overdraw bleed (pt) above & below the 1/15th row slot so tall diacritics and

@@ -749,7 +749,7 @@ final class V2Wave25QPC1MushafTests: XCTestCase {
         XCTAssertTrue(pageCanvasSrc.contains("UIGestureRecognizerRepresentable"))
         XCTAssertTrue(pageCanvasSrc.contains("UILongPressGestureRecognizer"))
         XCTAssertTrue(pageCanvasSrc.contains("allowableMovement: CGFloat = 12"))
-        XCTAssertTrue(pageCanvasSrc.contains("minimumDuration: TimeInterval = 0.35"))
+        XCTAssertTrue(pageCanvasSrc.contains("minimumDuration: TimeInterval = 0.22"))
         XCTAssertFalse(pageCanvasSrc.contains("UIViewRepresentable"))
 
         let appStart = try XCTUnwrap(projectYml.range(of: "  SadaqaJaria:")?.lowerBound)
