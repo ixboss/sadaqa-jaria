@@ -139,7 +139,7 @@ final class V2Slice19CutoverTests: XCTestCase {
 
     func testStagedReleaseTrainGuardsDisableV11AndV20InV10Build() {
         XCTAssertEqual(V2ReleaseTrain.marketingVersion, "1.0")
-        XCTAssertFalse(V2ReleaseTrain.isV11AudioReciterEnabled)
+        XCTAssertTrue(V2ReleaseTrain.isV11AudioReciterEnabled)
         XCTAssertFalse(V2ReleaseTrain.isV20SpecialDaysEnabled)
         XCTAssertFalse(V2ReleaseTrain.isV20ChallengeFajrAlarmEnabled)
     }

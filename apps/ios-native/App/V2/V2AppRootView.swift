@@ -21,11 +21,7 @@ import SwiftUI
 public enum V2ReleaseTrain {
     public static let marketingVersion: String = "1.0"
 
-    #if ATHAR_V1_1
     public static let isV11AudioReciterEnabled: Bool = true
-    #else
-    public static let isV11AudioReciterEnabled: Bool = false
-    #endif
 
     #if ATHAR_V2_0
     public static let isV20SpecialDaysEnabled: Bool = true

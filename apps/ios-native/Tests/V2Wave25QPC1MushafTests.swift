@@ -488,4 +488,44 @@ final class V2Wave25QPC1MushafTests: XCTestCase {
         vmReloaded.setHighlight(hex: nil, for: 7)
         XCTAssertNil(vmReloaded.highlightHex(for: 7))
     }
+
+    // MARK: - 10. V1.0 Quran Recitation Audio Player Catalog, URL & Offline Cache Contract
+
+    @MainActor
+    func testQuranAudioPlayerCatalogURLsCachePathsAndReciterPersistence() throws {
+        XCTAssertEqual(V2QuranAudioPlayer.reciters.count, 6)
+        let expectedIds = [
+            "Alafasy_128kbps", "Husary_128kbps", "Minshawy_Murattal_128kbps",
+            "Abdul_Basit_Murattal_192kbps", "Abdurrahmaan_As-Sudais_192kbps", "MaherAlMuaiqly128kbps"
+        ]
+        XCTAssertEqual(V2QuranAudioPlayer.reciters.map(\.id), expectedIds)
+
+        XCTAssertEqual(
+            V2QuranAudioPlayer.everyAyahURL(reciterFolder: "Alafasy_128kbps", surah: 1, ayah: 1)?.absoluteString,
+            "https://everyayah.com/data/Alafasy_128kbps/001001.mp3"
+        )
+        XCTAssertEqual(
+            V2QuranAudioPlayer.everyAyahURL(reciterFolder: "Husary_128kbps", surah: 2, ayah: 255)?.absoluteString,
+            "https://everyayah.com/data/Husary_128kbps/002255.mp3"
+        )
+        XCTAssertNil(V2QuranAudioPlayer.everyAyahURL(reciterFolder: "Alafasy_128kbps", surah: 0, ayah: 1))
+        XCTAssertNil(V2QuranAudioPlayer.everyAyahURL(reciterFolder: "Alafasy_128kbps", surah: 115, ayah: 1))
+
+        let tempBase = FileManager.default.temporaryDirectory.appendingPathComponent("athar-audio-test-\(UUID().uuidString)")
+        let cacheURL = try XCTUnwrap(V2QuranAudioPlayer.cacheFileURL(reciterId: "Alafasy_128kbps", surah: 1, ayah: 7, baseDirectory: tempBase))
+        XCTAssertTrue(cacheURL.path.hasSuffix("/Athar/Audio/Alafasy_128kbps/001007.mp3"))
+
+        let suiteName = "sadaqa.test.audioReciter.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let player = V2QuranAudioPlayer(userDefaults: defaults, cacheBaseDirectory: tempBase)
+        XCTAssertEqual(player.selectedReciterId, "Alafasy_128kbps")
+        player.selectReciter("Husary_128kbps")
+        XCTAssertEqual(player.selectedReciterId, "Husary_128kbps")
+        XCTAssertEqual(defaults.string(forKey: V2QuranAudioPlayer.reciterStorageKey), "Husary_128kbps")
+
+        let reloaded = V2QuranAudioPlayer(userDefaults: defaults, cacheBaseDirectory: tempBase)
+        XCTAssertEqual(reloaded.selectedReciterId, "Husary_128kbps")
+    }
 }

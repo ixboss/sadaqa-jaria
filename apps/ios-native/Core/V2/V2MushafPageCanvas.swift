@@ -15,6 +15,7 @@ import UIKit
 
 public struct V2MushafPageCanvas: View {
     @ObservedObject private var viewModel: V2MushafViewModel
+    @ObservedObject private var audioPlayer: V2QuranAudioPlayer
     private let pageData: V2MushafPageData
     private let palette: AtharTheme.Palette
     private let useArabicIndicDigits: Bool
@@ -25,13 +26,15 @@ public struct V2MushafPageCanvas: View {
 
     @ScaledMetric(relativeTo: .title3) private var reflowBodySize: CGFloat = 24
 
+    @MainActor
     public init(
         viewModel: V2MushafViewModel, pageData: V2MushafPageData, palette: AtharTheme.Palette,
         useArabicIndicDigits: Bool, isActiveOrPrefetchWindow: Bool = true,
+        audioPlayer: V2QuranAudioPlayer? = nil,
         onToggleCleanMode: @escaping () -> Void, onSelectAyah: @escaping (V2MushafAyah) -> Void,
         onLongPressSpine: @escaping () -> Void = {}
     ) {
-        self.viewModel = viewModel; self.pageData = pageData; self.palette = palette
+        self.viewModel = viewModel; self.audioPlayer = audioPlayer ?? .shared; self.pageData = pageData; self.palette = palette
         self.useArabicIndicDigits = useArabicIndicDigits; self.isActiveOrPrefetchWindow = isActiveOrPrefetchWindow
         self.onToggleCleanMode = onToggleCleanMode; self.onSelectAyah = onSelectAyah; self.onLongPressSpine = onLongPressSpine
     }
@@ -316,12 +319,17 @@ public struct V2MushafPageCanvas: View {
             pageData.ayahs.first(where: { $0.ayahNumber == num })
         }
         let isHidden = primaryAyahNum.map { viewModel.isAyahHiddenByHifz($0) } ?? false
+        let isPlayingAyah = audioPlayer.activeAyah.map { line.ayahNumbers.contains($0.ayahNumber) } ?? false
         let isSelected = viewModel.selectedAyahForSheet.map { line.ayahNumbers.contains($0.ayahNumber) } ?? false
         let savedHighlightHex = line.ayahNumbers.compactMap { viewModel.highlightHex(for: $0) }.first
         let a11yLabel = V2MushafTypography.ayahAccessibilityLabel(ayahNumbers: line.ayahNumbers)
 
         return ZStack {
-            if isSelected {
+            if isPlayingAyah {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(palette.emeraldAccent.opacity(0.22))
+                    .padding(.vertical, 1)
+            } else if isSelected {
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .fill(palette.goldAccent.opacity(0.20))
                     .padding(.vertical, 1)
@@ -420,17 +428,18 @@ public struct V2MushafPageCanvas: View {
     private func reflowAyahCard(_ ayah: V2MushafAyah) -> some View {
         let isHidden = viewModel.isAyahHiddenByHifz(ayah.ayahNumber)
         let isMarked = viewModel.isBookmarked(page: ayah.page, ayahNumber: ayah.ayahNumber)
+        let isPlayingAyah = audioPlayer.activeAyah?.ayahNumber == ayah.ayahNumber
         let isSelected = viewModel.selectedAyahForSheet?.ayahNumber == ayah.ayahNumber
         let savedHighlightHex = viewModel.highlightHex(for: ayah.ayahNumber)
         let outerRadius: CGFloat = 18
         let cardPadding: CGFloat = 14
         let innerRadius = AtharTheme.concentricInnerRadius(outer: outerRadius, padding: cardPadding)
-        let cardOverlayTint: Color? = isSelected
-            ? palette.goldAccent.opacity(0.16)
-            : savedHighlightHex.map { AtharTheme.color(hex: $0).opacity(0.18) }
-        let borderColor: Color = isSelected
-            ? palette.goldAccent.opacity(0.75)
-            : (savedHighlightHex.map { AtharTheme.color(hex: $0).opacity(0.55) } ?? palette.border)
+        let cardOverlayTint: Color? = isPlayingAyah
+            ? palette.emeraldAccent.opacity(0.18)
+            : (isSelected ? palette.goldAccent.opacity(0.16) : savedHighlightHex.map { AtharTheme.color(hex: $0).opacity(0.18) })
+        let borderColor: Color = isPlayingAyah
+            ? palette.emeraldAccent.opacity(0.80)
+            : (isSelected ? palette.goldAccent.opacity(0.75) : (savedHighlightHex.map { AtharTheme.color(hex: $0).opacity(0.55) } ?? palette.border))
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text(ayah.attributionAr).font(.caption.weight(.semibold)).foregroundStyle(palette.goldAccent)

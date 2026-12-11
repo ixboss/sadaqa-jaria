@@ -18,6 +18,7 @@ public struct V2MushafPagerView: View {
 
     @ObservedObject private var viewModel: V2MushafViewModel
     @ObservedObject private var l10n: V2L10n
+    @ObservedObject private var audioPlayer: V2QuranAudioPlayer
     private let palette: AtharTheme.Palette
     private let useArabicIndicDigits: Bool
     private let onClose: (() -> Void)?
@@ -40,12 +41,14 @@ public struct V2MushafPagerView: View {
     public init(
         viewModel: V2MushafViewModel,
         l10n: V2L10n? = nil,
+        audioPlayer: V2QuranAudioPlayer? = nil,
         palette: AtharTheme.Palette,
         useArabicIndicDigits: Bool,
         onClose: (() -> Void)? = nil
     ) {
         self.viewModel = viewModel
         self.l10n = l10n ?? V2L10n()
+        self.audioPlayer = audioPlayer ?? .shared
         self.palette = palette
         self.useArabicIndicDigits = useArabicIndicDigits
         self.onClose = onClose
@@ -95,6 +98,15 @@ public struct V2MushafPagerView: View {
                     .allowsHitTesting(!viewModel.isCleanMode)
                     .animation(cleanModeAnimation, value: viewModel.isCleanMode)
                 }
+                .overlay(alignment: .bottom) {
+                    if shouldShowMiniAudioPlayer {
+                        miniAudioPlayerBar
+                            .padding(.horizontal, 12)
+                            .padding(.bottom, viewModel.isCleanMode ? 12 : 148)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                            .animation(cleanModeAnimation, value: viewModel.isCleanMode)
+                    }
+                }
                 .overlay(alignment: .top) {
                     if let session = viewModel.ephemeralSunnahSession, !session.isReturnChipDismissed {
                         ephemeralWirdReturnChip(session: session)
@@ -135,6 +147,11 @@ public struct V2MushafPagerView: View {
             UIApplication.shared.isIdleTimerDisabled = false
             #endif
         }
+        .onChange(of: audioPlayer.activeAyah?.page) { _, newPage in
+            if let newPage, newPage != viewModel.currentPage {
+                viewModel.goToPage(newPage)
+            }
+        }
         .sheet(isPresented: $showMushafSettings) {
             V2MushafSettingsSheet(
                 viewModel: viewModel,
@@ -167,7 +184,15 @@ public struct V2MushafPagerView: View {
                 palette: activePalette,
                 useArabicIndicDigits: useArabicIndicDigits,
                 onToggleBookmark: { viewModel.toggleBookmark(ayah: ayah) },
-                onSelectHighlight: { hex in viewModel.setHighlight(hex: hex, for: ayah.ayahNumber) }
+                onSelectHighlight: { hex in viewModel.setHighlight(hex: hex, for: ayah.ayahNumber) },
+                onPlayAyah: {
+                    viewModel.selectedAyahForSheet = nil
+                    audioPlayer.playAyah(ayah)
+                },
+                onPlayContinuous: {
+                    viewModel.selectedAyahForSheet = nil
+                    startContinuousPlayback(startingAt: ayah)
+                }
             )
         }
     }
@@ -529,6 +554,27 @@ public struct V2MushafPagerView: View {
 
                     Spacer(minLength: 4)
 
+                    if V2ReleaseTrain.isV11AudioReciterEnabled {
+                        Button {
+                            if audioPlayer.isPlaying {
+                                audioPlayer.togglePlayPause()
+                            } else if let firstAyah = viewModel.activePageData.ayahs.first {
+                                startContinuousPlayback(startingAt: firstAyah)
+                            }
+                        } label: {
+                            Image(systemName: audioPlayer.isPlaying ? "pause.fill" : "play.fill")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(audioPlayer.isPlaying ? activePalette.emeraldAccent : activePalette.primaryInk)
+                                .frame(width: 36, height: 36)
+                                .background(activePalette.canvas, in: Circle())
+                                .overlay(Circle().strokeBorder(activePalette.border, lineWidth: 1))
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(l10n.isArabic ? "تشغيل التلاوة" : "Play Recitation")
+                    }
+
                     Button { showOfflineSearch = true } label: {
                         Image(systemName: "magnifyingglass")
                             .font(.subheadline.weight(.semibold))
@@ -564,6 +610,85 @@ public struct V2MushafPagerView: View {
         }
         .padding(.horizontal, 12)
         .padding(.bottom, 12)
+    }
+
+    // MARK: - V1.0 Floating Mini Audio Player
+
+    private var shouldShowMiniAudioPlayer: Bool {
+        V2ReleaseTrain.isV11AudioReciterEnabled &&
+        (audioPlayer.activeAyah != nil || audioPlayer.isLoading || audioPlayer.errorMessage != nil)
+    }
+
+    private func startContinuousPlayback(startingAt ayah: V2MushafAyah) {
+        let pageAyahs = viewModel.pageData(for: ayah.page).ayahs
+        audioPlayer.playContinuous(startingAt: ayah, pageAyahs: pageAyahs) { [viewModel] in
+            let nextPage = viewModel.currentPage + 1
+            guard nextPage <= V2MushafViewModel.maxPage else { return nil }
+            viewModel.goToPage(nextPage)
+            let nextAyahs = viewModel.pageData(for: nextPage).ayahs
+            return nextAyahs.isEmpty ? nil : nextAyahs
+        }
+    }
+
+    private var miniAudioPlayerBar: some View {
+        let ayahLabel: String = {
+            guard let ayah = audioPlayer.activeAyah else { return l10n.isArabic ? "التلاوة" : "Recitation" }
+            let raw = l10n.isArabic ? "\(ayah.surahNameAr) \(ayah.surah):\(ayah.numberInSurah)" : "\(ayah.surahNameEn) \(ayah.surah):\(ayah.numberInSurah)"
+            return DigitFormatter.format(raw, useArabicIndic: useArabicIndicDigits)
+        }()
+        let reciterName = l10n.isArabic ? audioPlayer.selectedReciter.nameAr : audioPlayer.selectedReciter.nameEn
+
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Menu {
+                    ForEach(V2QuranAudioPlayer.reciters) { reciter in
+                        Button { audioPlayer.selectReciter(reciter.id) } label: {
+                            let name = l10n.isArabic ? reciter.nameAr : reciter.nameEn
+                            if reciter.id == audioPlayer.selectedReciterId { Label(name, systemImage: "checkmark") } else { Text(name) }
+                        }
+                    }
+                } label: {
+                    Image(systemName: "person.wave.2.fill").font(.caption.weight(.semibold)).foregroundStyle(activePalette.emeraldAccent)
+                        .frame(width: 30, height: 30).background(activePalette.canvas, in: Circle())
+                        .overlay(Circle().strokeBorder(activePalette.border, lineWidth: 1))
+                }
+                .accessibilityLabel(l10n.isArabic ? "اختيار القارئ" : "Select Reciter")
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(ayahLabel).font(.caption.weight(.bold)).foregroundStyle(activePalette.primaryInk).lineLimit(1)
+                    Text(reciterName).font(.caption2).foregroundStyle(activePalette.secondaryInk).lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                Button { audioPlayer.playPrevious() } label: {
+                    Image(systemName: "backward.end.fill").font(.caption.weight(.bold)).foregroundStyle(activePalette.primaryInk).frame(width: 28, height: 28)
+                }.buttonStyle(.plain).accessibilityLabel(l10n.isArabic ? "الآية السابقة" : "Previous Ayah")
+
+                Button { audioPlayer.togglePlayPause() } label: {
+                    Group {
+                        if audioPlayer.isLoading { ProgressView().controlSize(.mini).tint(activePalette.activePrayerInk) }
+                        else { Image(systemName: audioPlayer.isPlaying ? "pause.fill" : "play.fill").font(.caption.weight(.bold)).foregroundStyle(activePalette.activePrayerInk) }
+                    }
+                    .frame(width: 32, height: 32).background(activePalette.emeraldAccent, in: Circle())
+                }.buttonStyle(.plain).accessibilityLabel(audioPlayer.isPlaying ? (l10n.isArabic ? "إيقاف مؤقت" : "Pause") : (l10n.isArabic ? "تشغيل" : "Play"))
+
+                Button { audioPlayer.playNext() } label: {
+                    Image(systemName: "forward.end.fill").font(.caption.weight(.bold)).foregroundStyle(activePalette.primaryInk).frame(width: 28, height: 28)
+                }.buttonStyle(.plain).accessibilityLabel(l10n.isArabic ? "الآية التالية" : "Next Ayah")
+
+                Button { audioPlayer.stop() } label: {
+                    Image(systemName: "xmark").font(.caption2.weight(.bold)).foregroundStyle(activePalette.secondaryInk).frame(width: 26, height: 26)
+                }.buttonStyle(.plain).accessibilityLabel(l10n.isArabic ? "إغلاق المشغل" : "Close Player")
+            }
+
+            if let err = audioPlayer.errorMessage {
+                Text(err).font(.caption2.weight(.medium)).foregroundStyle(activePalette.goldAccent).lineLimit(2)
+            }
+        }
+        .padding(.horizontal, 12).padding(.vertical, 8)
+        .background(activePalette.surface.opacity(0.97), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(activePalette.border, lineWidth: 1))
+        .environment(\.layoutDirection, l10n.layoutDirection)
     }
 }
 

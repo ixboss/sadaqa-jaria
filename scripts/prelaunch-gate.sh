@@ -120,10 +120,10 @@ else
   pass "(c) Zero V1.1/V2.0 hidden feature flags enabled in project.yml"
 fi
 
-if grep -q 'public static let isV11AudioReciterEnabled: Bool = false' apps/ios-native/App/V2/V2AppRootView.swift \
+if grep -q 'public static let isV11AudioReciterEnabled: Bool = true' apps/ios-native/App/V2/V2AppRootView.swift \
    && grep -q 'public static let isV20SpecialDaysEnabled: Bool = false' apps/ios-native/App/V2/V2AppRootView.swift \
    && grep -q 'public static let isV20ChallengeFajrAlarmEnabled: Bool = false' apps/ios-native/App/V2/V2AppRootView.swift; then
-  pass "(c) V2ReleaseTrain compile-time guards disable V1.1 & V2.0 in V1.0"
+  pass "(c) V2ReleaseTrain guards enable V1.0 Audio Reciter & disable V2.0 in V1.0"
 else
   fail "(c) V2ReleaseTrain compile-time exclusion guards missing or altered in V2AppRootView.swift"
 fi
