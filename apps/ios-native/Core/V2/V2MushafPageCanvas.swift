@@ -378,13 +378,37 @@ public struct V2MushafPageCanvas: View {
                 onToggleCleanMode()
             }
         }
-        .onLongPressGesture(minimumDuration: 0.35) {
-            guard let ayah = primaryAyah else { return }
+        .mushafAyahLongPress(minimumDuration: 0.35, allowableMovement: 12) { locationX, rowWidth in
+            let resolvedAyah = Self.resolveAyahNumber(
+                in: line.ayahNumbers,
+                touchX: locationX,
+                rowWidth: rowWidth
+            ).flatMap { num in
+                pageData.ayahs.first(where: { $0.ayahNumber == num })
+            } ?? primaryAyah
+            guard let ayah = resolvedAyah else { return }
             #if canImport(UIKit)
             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
             #endif
             onSelectAyah(ayah)
         }
+    }
+
+    /// Maps a horizontal touch coordinate (`touchX` in `0...rowWidth`, LTR UIKit coordinates)
+    /// onto `ayahNumbers` ordered right-to-left (Arabic reading order).
+    public static func resolveAyahNumber(
+        in ayahNumbers: [Int],
+        touchX: CGFloat,
+        rowWidth: CGFloat
+    ) -> Int? {
+        guard !ayahNumbers.isEmpty else { return nil }
+        if ayahNumbers.count == 1 || rowWidth <= 0 {
+            return ayahNumbers[0]
+        }
+        let clampedX = min(max(touchX, 0), rowWidth)
+        let rtlFraction = (rowWidth - clampedX) / rowWidth
+        let index = min(Int(rtlFraction * CGFloat(ayahNumbers.count)), ayahNumbers.count - 1)
+        return ayahNumbers[max(0, index)]
     }
 
     // MARK: - Accessible Reflow / Dynamic Type Mode (ScrollView ONLY here)
@@ -475,11 +499,82 @@ public struct V2MushafPageCanvas: View {
             }
         )
         .overlay(RoundedRectangle(cornerRadius: outerRadius, style: .continuous).strokeBorder(borderColor, lineWidth: isSelected ? 1.5 : 1))
-        .onLongPressGesture(minimumDuration: 0.35) {
+        .mushafAyahLongPress(minimumDuration: 0.35, allowableMovement: 12) { _, _ in
             #if canImport(UIKit)
             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
             #endif
             onSelectAyah(ayah)
         }
+    }
+}
+
+#if canImport(UIKit)
+/// UIKit-backed long-press gesture recognizer (iOS 18+) that reliably fires across
+/// `.bookCurl`, `.horizontalSlide`, and `.fastFade` without being swallowed by
+/// SwiftUI `DragGesture` or `UIPageViewController`, while yielding immediately to
+/// horizontal page-turn drags exceeding `allowableMovement`.
+private struct MushafAyahLongPressGesture: UIGestureRecognizerRepresentable {
+    let minimumDuration: TimeInterval
+    let allowableMovement: CGFloat
+    let onBegan: (_ locationX: CGFloat, _ viewWidth: CGFloat) -> Void
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+        ) -> Bool {
+            true
+        }
+    }
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator {
+        Coordinator()
+    }
+
+    func makeUIGestureRecognizer(context: Context) -> UILongPressGestureRecognizer {
+        let recognizer = UILongPressGestureRecognizer()
+        recognizer.minimumPressDuration = minimumDuration
+        recognizer.allowableMovement = allowableMovement
+        recognizer.cancelsTouchesInView = true
+        recognizer.delegate = context.coordinator
+        return recognizer
+    }
+
+    func updateUIGestureRecognizer(_ recognizer: UILongPressGestureRecognizer, context: Context) {
+        recognizer.minimumPressDuration = minimumDuration
+        recognizer.allowableMovement = allowableMovement
+    }
+
+    func handleUIGestureRecognizerAction(_ recognizer: UILongPressGestureRecognizer, context: Context) {
+        guard recognizer.state == .began else { return }
+        if let view = recognizer.view {
+            onBegan(recognizer.location(in: view).x, view.bounds.width)
+        } else {
+            onBegan(0, 0)
+        }
+    }
+}
+#endif
+
+private extension View {
+    @ViewBuilder
+    func mushafAyahLongPress(
+        minimumDuration: TimeInterval = 0.35,
+        allowableMovement: CGFloat = 12,
+        onTrigger: @escaping (_ locationX: CGFloat, _ rowWidth: CGFloat) -> Void
+    ) -> some View {
+        #if canImport(UIKit)
+        self.simultaneousGesture(
+            MushafAyahLongPressGesture(
+                minimumDuration: minimumDuration,
+                allowableMovement: allowableMovement,
+                onBegan: onTrigger
+            )
+        )
+        #else
+        self.onLongPressGesture(minimumDuration: minimumDuration) {
+            onTrigger(0, 0)
+        }
+        #endif
     }
 }

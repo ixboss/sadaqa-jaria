@@ -285,7 +285,7 @@ public struct V2DiagnosticSnapshot: Codable, Equatable, Sendable {
         diagnosticsManager: V2MetricKitDiagnosticsManager = .shared
     ) -> V2DiagnosticSnapshot {
         let appVersion = (bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "1.0.0"
-        let buildNumber = (bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String) ?? "12"
+        let buildNumber = (bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String) ?? "13"
         let osVer = ProcessInfo.processInfo.operatingSystemVersion
         let iosVersion = "\(osVer.majorVersion).\(osVer.minorVersion).\(osVer.patchVersion)"
         let rawLocale = localeIdentifier

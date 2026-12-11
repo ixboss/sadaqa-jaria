@@ -618,13 +618,13 @@ final class V2Wave25QPC1MushafTests: XCTestCase {
         XCTAssertGreaterThan(fwdDone.dragCurrent.x, viewSize.width + radius)
         XCTAssertEqual(bwdDone.dragCurrent.x, 0.0, accuracy: 0.001)
 
-        // 4. Build version bumped to 12 in both targets and V2AppRootView fallback.
+        // 4. Build version bumped to 13 in both targets and V2AppRootView fallback.
         let appStart = try XCTUnwrap(projectYml.range(of: "  SadaqaJaria:")?.lowerBound)
         let widStart = try XCTUnwrap(projectYml.range(of: "  PrayerWidgets:")?.lowerBound)
         let tstStart = try XCTUnwrap(projectYml.range(of: "  SadaqaJariaTests:")?.lowerBound)
-        XCTAssertTrue(String(projectYml[appStart..<widStart]).contains("CFBundleVersion: \"12\""))
-        XCTAssertTrue(String(projectYml[widStart..<tstStart]).contains("CFBundleVersion: \"12\""))
-        XCTAssertTrue(appRootSrc.contains("?? \"12\""))
+        XCTAssertTrue(String(projectYml[appStart..<widStart]).contains("CFBundleVersion: \"13\""))
+        XCTAssertTrue(String(projectYml[widStart..<tstStart]).contains("CFBundleVersion: \"13\""))
+        XCTAssertTrue(appRootSrc.contains("?? \"13\""))
     }
 
     // MARK: - 10. Continuation & Multi-Ayah Line ayahNumbers Resolution
@@ -714,5 +714,49 @@ final class V2Wave25QPC1MushafTests: XCTestCase {
             curlRadius: radius
         )
         XCTAssertLessThan(abs(smallDragDir.dy), 0.05, "Small horizontal drag must dampen fold angle smoothly without snapping")
+    }
+
+    // MARK: - 13. RTL Multi-Ayah Long-Press Disambiguation, UIGestureRecognizerRepresentable & Build 13
+
+    func testRTLMultiAyahLongPressDisambiguationAndBuild13() throws {
+        // Empty and single-ayah lines
+        XCTAssertNil(V2MushafPageCanvas.resolveAyahNumber(in: [], touchX: 150, rowWidth: 300))
+        XCTAssertEqual(V2MushafPageCanvas.resolveAyahNumber(in: [42], touchX: 10, rowWidth: 300), 42)
+        XCTAssertEqual(V2MushafPageCanvas.resolveAyahNumber(in: [42], touchX: 290, rowWidth: 300), 42)
+        XCTAssertEqual(V2MushafPageCanvas.resolveAyahNumber(in: [11, 12], touchX: 50, rowWidth: 0), 11)
+        XCTAssertEqual(V2MushafPageCanvas.resolveAyahNumber(in: [11, 12], touchX: 50, rowWidth: -10), 11)
+
+        // Two-ayah RTL line: right half -> first ayah (11), left half -> second ayah (12)
+        XCTAssertEqual(V2MushafPageCanvas.resolveAyahNumber(in: [11, 12], touchX: 300, rowWidth: 300), 11)
+        XCTAssertEqual(V2MushafPageCanvas.resolveAyahNumber(in: [11, 12], touchX: 240, rowWidth: 300), 11)
+        XCTAssertEqual(V2MushafPageCanvas.resolveAyahNumber(in: [11, 12], touchX: 60, rowWidth: 300), 12)
+        XCTAssertEqual(V2MushafPageCanvas.resolveAyahNumber(in: [11, 12], touchX: 0, rowWidth: 300), 12)
+        // Out-of-bounds clamping
+        XCTAssertEqual(V2MushafPageCanvas.resolveAyahNumber(in: [11, 12], touchX: 350, rowWidth: 300), 11)
+        XCTAssertEqual(V2MushafPageCanvas.resolveAyahNumber(in: [11, 12], touchX: -20, rowWidth: 300), 12)
+
+        // Three-ayah RTL line: right third -> 10, middle third -> 11, left third -> 12
+        XCTAssertEqual(V2MushafPageCanvas.resolveAyahNumber(in: [10, 11, 12], touchX: 260, rowWidth: 300), 10)
+        XCTAssertEqual(V2MushafPageCanvas.resolveAyahNumber(in: [10, 11, 12], touchX: 150, rowWidth: 300), 11)
+        XCTAssertEqual(V2MushafPageCanvas.resolveAyahNumber(in: [10, 11, 12], touchX: 40, rowWidth: 300), 12)
+
+        // Verify UIGestureRecognizerRepresentable wiring & Build 13 in project.yml + V2AppRootView
+        let iosRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let pageCanvasSrc = try String(contentsOf: iosRoot.appendingPathComponent("Core/V2/V2MushafPageCanvas.swift"), encoding: .utf8)
+        let projectYml = try String(contentsOf: iosRoot.appendingPathComponent("project.yml"), encoding: .utf8)
+        let appRootSrc = try String(contentsOf: iosRoot.appendingPathComponent("App/V2/V2AppRootView.swift"), encoding: .utf8)
+
+        XCTAssertTrue(pageCanvasSrc.contains("UIGestureRecognizerRepresentable"))
+        XCTAssertTrue(pageCanvasSrc.contains("UILongPressGestureRecognizer"))
+        XCTAssertTrue(pageCanvasSrc.contains("allowableMovement: CGFloat = 12"))
+        XCTAssertTrue(pageCanvasSrc.contains("minimumDuration: TimeInterval = 0.35"))
+        XCTAssertFalse(pageCanvasSrc.contains("UIViewRepresentable"))
+
+        let appStart = try XCTUnwrap(projectYml.range(of: "  SadaqaJaria:")?.lowerBound)
+        let widStart = try XCTUnwrap(projectYml.range(of: "  PrayerWidgets:")?.lowerBound)
+        let tstStart = try XCTUnwrap(projectYml.range(of: "  SadaqaJariaTests:")?.lowerBound)
+        XCTAssertTrue(String(projectYml[appStart..<widStart]).contains("CFBundleVersion: \"13\""))
+        XCTAssertTrue(String(projectYml[widStart..<tstStart]).contains("CFBundleVersion: \"13\""))
+        XCTAssertTrue(appRootSrc.contains("?? \"13\""))
     }
 }
