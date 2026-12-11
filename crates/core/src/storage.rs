@@ -142,7 +142,16 @@ impl StoragePort for SqliteStorage {
             "SELECT l.line_number,
                     l.kind,
                     l.surah,
-                    l.ayah_number,
+                    COALESCE(
+                        l.ayah_number,
+                        (SELECT w.ayah_number
+                         FROM mushaf_words w
+                         WHERE w.page_number = l.page_number
+                           AND w.line_number = l.line_number
+                           AND w.ayah_number IS NOT NULL
+                         ORDER BY w.line_position ASC
+                         LIMIT 1)
+                    ) AS ayah_number,
                     COALESCE(
                         NULLIF(l.glyphs_qpc, ''),
                         (SELECT GROUP_CONCAT(glyphs_qpc, ' ')
@@ -719,5 +728,41 @@ impl StoragePort for SqliteStorage {
             })
         })?;
         rows.collect::<Result<Vec<_>, _>>().map_err(CoreError::from)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn get_mushaf_page_resolves_continuation_line_ayah_number_from_words() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let (content_path, user_path) = (dir.path().join("content.db"), dir.path().join("user.db"));
+        {
+            let conn = Connection::open(&content_path).expect("open content db");
+            conn.execute_batch(CONTENT_SCHEMA_SQL).expect("init schema");
+            conn.execute_batch(
+                "INSERT INTO surahs (number, name_ar, name_en, name_translit, revelation_type, ayah_count, start_page, bismillah_rendered)
+                 VALUES (2, 'البقرة', 'Al-Baqarah', 'Al-Baqarah', 'madinah', 286, 2, 1);
+                 INSERT INTO mushaf_pages (page_number, line_count, juz_start, hizb_start, surah_start, ayah_start)
+                 VALUES (2, 15, 1, 1, 2, 8);
+                 INSERT INTO ayahs (ayah_number, surah, number_in_surah, page, juz, hizb_quarter, text_uthmani, text_imlaei)
+                 VALUES (8, 2, 1, 2, 1, 1, 'الم', 'الم'), (9, 2, 2, 2, 1, 1, 'ذَٰلِكَ الْكِتَابُ', 'ذلك الكتاب');
+                 INSERT INTO mushaf_lines (page_number, line_number, kind, ayah_number, surah, text_ar, glyphs_qpc)
+                 VALUES (2, 1, 'surah_name', NULL, 2, 'سورة البقرة', ''),
+                        (2, 2, 'text', 8, 2, 'الم', 'g1'),
+                        (2, 3, 'text', NULL, 2, 'ذَٰلِكَ الْكِتَابُ', '');
+                 INSERT INTO mushaf_words (word_id, surah, ayah_number, word_seq, page_number, line_number, line_position, text_uthmani, glyphs_qpc)
+                 VALUES (1, 2, 9, 1, 2, 3, 1, 'ذَٰلِكَ', 'g2'), (2, 2, 9, 2, 2, 3, 2, 'الْكِتَابُ', 'g3');",
+            )
+            .expect("seed page");
+        }
+        let storage = SqliteStorage::open(&content_path, &user_path).expect("open storage");
+        let page = storage.get_mushaf_page(2).expect("get_mushaf_page");
+        assert_eq!(page.lines.len(), 3);
+        assert_eq!(page.lines[0].ayah_number, None);
+        assert_eq!(page.lines[1].ayah_number, Some(8));
+        assert_eq!(page.lines[2].ayah_number, Some(9));
     }
 }

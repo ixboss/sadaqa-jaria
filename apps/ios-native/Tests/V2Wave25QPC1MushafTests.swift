@@ -623,4 +623,38 @@ final class V2Wave25QPC1MushafTests: XCTestCase {
         XCTAssertTrue(String(projectYml[widStart..<tstStart]).contains("CFBundleVersion: \"12\""))
         XCTAssertTrue(appRootSrc.contains("?? \"12\""))
     }
+
+    // MARK: - 10. Continuation & Multi-Ayah Line ayahNumbers Resolution
+
+    func testCanonicalLinesResolveContinuationAndMultiAyahNumbers() {
+        let ayahs: [V2MushafAyah] = [
+            V2MushafAyah(ayahNumber: 10, surah: 2, numberInSurah: 3, page: 2, surahNameAr: "البقرة", surahNameEn: "Al-Baqarah", textQPCHafs: "الذين يؤمنون بالغيب ﴿٣﴾", codeV1Glyphs: ""),
+            V2MushafAyah(ayahNumber: 11, surah: 2, numberInSurah: 4, page: 2, surahNameAr: "البقرة", surahNameEn: "Al-Baqarah", textQPCHafs: "والذين يؤمنون بما أنزل إليك ﴿٤﴾", codeV1Glyphs: ""),
+            V2MushafAyah(ayahNumber: 12, surah: 2, numberInSurah: 5, page: 2, surahNameAr: "البقرة", surahNameEn: "Al-Baqarah", textQPCHafs: "أولئك على هدى من ربهم ﴿٥﴾", codeV1Glyphs: ""),
+            V2MushafAyah(ayahNumber: 13, surah: 2, numberInSurah: 6, page: 2, surahNameAr: "البقرة", surahNameEn: "Al-Baqarah", textQPCHafs: "إن الذين كفروا ﴿٦﴾", codeV1Glyphs: "")
+        ]
+        let coreAyahs = ayahs.map {
+            CoreMushafAyahRecord(ayahNumber: $0.ayahNumber, surah: $0.surah, numberInSurah: $0.numberInSurah, surahNameAr: $0.surahNameAr, surahNameEn: $0.surahNameEn, page: UInt32($0.page), juz: 1, textQpcHafs: $0.textQPCHafs, textNorm: $0.textQPCHafs)
+        }
+        let record = CoreMushafPageRecord(
+            pageNumber: 2, juz: 1, hizb: 1, surahHeaders: ["سورة البقرة"],
+            lines: [
+                CoreMushafLineRecord(lineNumber: 1, kind: "surah_name", surah: 2, ayahNumber: nil, codeV1: "", textQpcHafs: "سورة البقرة"),
+                CoreMushafLineRecord(lineNumber: 2, kind: "bismillah", surah: 2, ayahNumber: nil, codeV1: "", textQpcHafs: "بِسْمِ ٱللَّهِ"),
+                CoreMushafLineRecord(lineNumber: 3, kind: "text", surah: 2, ayahNumber: nil, codeV1: "g1", textQpcHafs: "الذين يؤمنون"),
+                CoreMushafLineRecord(lineNumber: 4, kind: "text", surah: 2, ayahNumber: nil, codeV1: "g2", textQpcHafs: "بالغيب ﴿٣﴾"),
+                CoreMushafLineRecord(lineNumber: 5, kind: "text", surah: 2, ayahNumber: nil, codeV1: "g3", textQpcHafs: "والذين يؤمنون بما أنزل إليك ﴿٤﴾ أولئك على"),
+                CoreMushafLineRecord(lineNumber: 6, kind: "text", surah: 2, ayahNumber: nil, codeV1: "g4", textQpcHafs: "هدى من ربهم ﴿٥﴾ إن الذين كفروا ﴿٦﴾")
+            ],
+            ayahs: coreAyahs
+        )
+        let lines = V2OfflineMushafContentProvider.buildCanonicalLines(from: record, ayahs: ayahs, fallbackSurahAr: "البقرة")
+        XCTAssertEqual(lines[0].ayahNumbers, [])
+        XCTAssertEqual(lines[1].ayahNumbers, [])
+        XCTAssertEqual(lines[2].ayahNumbers, [10])
+        XCTAssertEqual(lines[3].ayahNumbers, [10])
+        XCTAssertEqual(lines[4].ayahNumbers, [11, 12])
+        XCTAssertEqual(lines[5].ayahNumbers, [12, 13])
+        XCTAssertTrue(lines.filter { $0.kind == .ayahLine }.allSatisfy { !$0.ayahNumbers.isEmpty })
+    }
 }

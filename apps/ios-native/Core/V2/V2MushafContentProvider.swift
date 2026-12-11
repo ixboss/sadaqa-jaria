@@ -94,32 +94,84 @@ public struct V2OfflineMushafContentProvider: V2MushafContentProvider {
         )
     }
 
-    private static func buildCanonicalLines(
+    static func buildCanonicalLines(
         from record: CoreMushafPageRecord,
         ayahs: [V2MushafAyah],
         fallbackSurahAr: String
     ) -> [V2MushafLine] {
+        var ayahById: [UInt32: V2MushafAyah] = [:]
+        var indexById: [UInt32: Int] = [:]
+        var bySurahNum: [UInt32: [UInt32: V2MushafAyah]] = [:]
+        for (i, a) in ayahs.enumerated() {
+            ayahById[a.ayahNumber] = a; indexById[a.ayahNumber] = i
+            bySurahNum[a.surah, default: [:]][a.numberInSurah] = a
+        }
         var headerIndex = 0
+        var activeAyah: V2MushafAyah?
+        var currentSurah: UInt32? = ayahs.first?.surah
+        var endedAtMarker = false
+
         var mapped: [V2MushafLine] = record.lines.map { line in
             let kind = V2MushafLineKind(rawValue: line.kind) ?? .ayahLine
             var titleAr: String?
             if kind == .surahHeader {
                 if headerIndex < record.surahHeaders.count {
-                    titleAr = record.surahHeaders[headerIndex]
-                    headerIndex += 1
+                    titleAr = record.surahHeaders[headerIndex]; headerIndex += 1
                 } else {
                     titleAr = line.textQpcHafs.isEmpty ? fallbackSurahAr : line.textQpcHafs
                 }
+                if let s = line.surah {
+                    currentSurah = s
+                    if activeAyah?.surah != s { activeAyah = nil; endedAtMarker = false }
+                }
             }
-            let ayahIds = line.ayahNumber.map { [$0] } ?? []
-            return V2MushafLine(
-                lineNumber: Int(line.lineNumber),
-                kind: kind,
-                ayahNumbers: ayahIds,
-                codeV1Glyphs: line.codeV1,
-                textQPCHafs: line.textQpcHafs,
-                surahTitleAr: titleAr
-            )
+            guard kind == .ayahLine else {
+                return V2MushafLine(lineNumber: Int(line.lineNumber), kind: kind, ayahNumbers: [], codeV1Glyphs: line.codeV1, textQPCHafs: line.textQpcHafs, surahTitleAr: titleAr)
+            }
+
+            var ayahIds: [UInt32] = []
+            func add(_ id: UInt32) { if !ayahIds.contains(id) { ayahIds.append(id) } }
+
+            if let explicit = line.ayahNumber {
+                add(explicit)
+                if let m = ayahById[explicit] { activeAyah = m; currentSurah = m.surah }
+                else if let s = line.surah { currentSurah = s }
+                endedAtMarker = false
+            } else {
+                if endedAtMarker, let prev = activeAyah, let idx = indexById[prev.ayahNumber], idx + 1 < ayahs.count {
+                    let next = ayahs[idx + 1]
+                    if line.surah == nil || next.surah == line.surah { activeAyah = next; currentSurah = next.surah }
+                }
+                endedAtMarker = false
+                if let a = activeAyah, line.surah == nil || a.surah == line.surah {
+                    add(a.ayahNumber)
+                } else if let m = (line.surah.flatMap { s in ayahs.first(where: { $0.surah == s }) } ?? ayahs.first) {
+                    activeAyah = m; currentSurah = m.surah; add(m.ayahNumber)
+                }
+            }
+
+            let markers = Self.extractAyahEndMarkers(from: line.textQpcHafs)
+            if !markers.numbers.isEmpty {
+                var lastMatched: V2MushafAyah?
+                for num in markers.numbers {
+                    let s = line.surah ?? activeAyah?.surah ?? currentSurah ?? ayahs.first?.surah
+                    let m = (s.flatMap { bySurahNum[$0]?[num] }) ?? ayahs.first(where: { $0.numberInSurah == num && $0.ayahNumber >= (activeAyah?.ayahNumber ?? 0) })
+                    if let m { add(m.ayahNumber); activeAyah = m; currentSurah = m.surah; lastMatched = m }
+                }
+                if let last = lastMatched, let idx = indexById[last.ayahNumber], idx + 1 < ayahs.count {
+                    let next = ayahs[idx + 1]
+                    if markers.hasTrailingArabic && next.surah == last.surah {
+                        add(next.ayahNumber); activeAyah = next; currentSurah = next.surah; endedAtMarker = false
+                    } else if !markers.hasTrailingArabic {
+                        endedAtMarker = true
+                    }
+                }
+            }
+
+            if ayahIds.isEmpty, let fb = activeAyah ?? ayahs.first {
+                ayahIds = [fb.ayahNumber]; activeAyah = fb; currentSurah = fb.surah
+            }
+            return V2MushafLine(lineNumber: Int(line.lineNumber), kind: kind, ayahNumbers: ayahIds, codeV1Glyphs: line.codeV1, textQPCHafs: line.textQpcHafs, surahTitleAr: titleAr)
         }
 
         // Synthesize Basmalah line if ayah 1 begins a Surah (except Surah 1 & 9) and layout omitted it
@@ -148,6 +200,38 @@ public struct V2OfflineMushafContentProvider: V2MushafContentProvider {
             }
         }
         return mapped
+    }
+
+    private static func extractAyahEndMarkers(from text: String) -> (numbers: [UInt32], hasTrailingArabic: Bool) {
+        var numbers: [UInt32] = []
+        var lastEnd = text.startIndex
+        var idx = text.startIndex
+        while idx < text.endIndex {
+            let sc = text.unicodeScalars[idx]
+            let prefixed = sc == "\u{FD3F}" || sc == "\u{06DD}"
+            if prefixed || (sc.value >= 0x0660 && sc.value <= 0x0669) {
+                var scan = prefixed ? text.index(after: idx) : idx
+                var val: UInt32 = 0, digits = 0
+                while scan < text.endIndex {
+                    let s = text.unicodeScalars[scan]
+                    if s.value >= 0x0660 && s.value <= 0x0669 {
+                        val = val &* 10 &+ (s.value - 0x0660); digits += 1; scan = text.index(after: scan)
+                    } else if prefixed && s.value >= 0x0030 && s.value <= 0x0039 {
+                        val = val &* 10 &+ (s.value - 0x0030); digits += 1; scan = text.index(after: scan)
+                    } else { break }
+                }
+                if digits > 0 && val > 0 {
+                    numbers.append(val)
+                    if scan < text.endIndex && text.unicodeScalars[scan] == "\u{FD3E}" { scan = text.index(after: scan) }
+                    lastEnd = scan; idx = scan; continue
+                }
+            }
+            idx = text.index(after: idx)
+        }
+        let trailing = !numbers.isEmpty && text[lastEnd...].unicodeScalars.contains {
+            ($0.value >= 0x0621 && $0.value <= 0x064A) || ($0.value >= 0x0671 && $0.value <= 0x06D3)
+        }
+        return (numbers, trailing)
     }
 
     private static func padTo15Lines(_ prefix: [V2MushafLine]) -> [V2MushafLine] {
