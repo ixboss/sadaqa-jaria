@@ -54,13 +54,18 @@ static inline float rectOutsideDistance(float2 p, float2 viewSize) {
     float edgeTaper = smoothstep(0.0, 0.18, normX) * (1.0 - 0.35 * smoothstep(0.82, 1.0, normX));
     float R = clamp(baseR * mix(0.28, 1.0, edgeTaper), 6.0, min(W, H) * 0.24);
 
-    // 2D finger vertical anchor + fold normal clamped so right spine (x = W) never detaches.
+    // 2D finger vertical anchor + smoothed fold normal (atan2 + smoothstep dampening)
+    // so small drag offsets never snap and the RTL right spine (x = W) never detaches.
     float foldY = clamp(dragCurrent.y, 0.0, H);
     float spineClearance = max(W - foldX, 0.0);
-    float rawSlope = rawDrag.y / max(rawDrag.x, 1.0);
+    float angleRamp = smoothstep(0.0, max(W * 0.18, 48.0), foldX);
+    float spineRelease = smoothstep(0.0, max(W * 0.20, 56.0), spineClearance);
+    float rawAngle = atan2(rawDrag.y, foldX + baseR * 0.5);
+    float dampedAngle = clamp(rawAngle * angleRamp * spineRelease, -0.78, 0.78);
+    float dampedSlope = tan(dampedAngle);
     float maxNegSlope = min(1.05, spineClearance / max(H - foldY, 24.0));
     float maxPosSlope = min(1.05, spineClearance / max(foldY, 24.0));
-    float clampedSlope = clamp(rawSlope, -maxNegSlope, maxPosSlope);
+    float clampedSlope = clamp(dampedSlope, -maxNegSlope, maxPosSlope);
 
     float2 dir = normalize(float2(1.0, clampedSlope));
     float2 foldOrigin = float2(foldX, foldY);

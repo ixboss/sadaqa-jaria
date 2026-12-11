@@ -340,9 +340,8 @@ public struct V2MushafPageCanvas: View {
             }
 
             Group {
-                #if canImport(UIKit)
                 if let layoutLine = typesetPage.lines[line.lineNumber] {
-                    MushafCTLineView(typesetLine: layoutLine)
+                    MushafCTLineCanvasView(typesetLine: layoutLine)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     Text(V2MushafTypography.attributedAyahText(
@@ -354,16 +353,6 @@ public struct V2MushafPageCanvas: View {
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .center)
                 }
-                #else
-                Text(V2MushafTypography.attributedAyahText(
-                    line.textQPCHafs,
-                    fontSize: typesetPage.uniformFontSize,
-                    inkColor: palette.mushafInk,
-                    rosetteColor: palette.mushafRosette
-                ))
-                .lineLimit(1)
-                .frame(maxWidth: .infinity, alignment: .center)
-                #endif
             }
             .opacity(isHidden ? 0.06 : 1.0)
             .accessibilityLabel(a11yLabel.isEmpty ? line.textQPCHafs : a11yLabel)

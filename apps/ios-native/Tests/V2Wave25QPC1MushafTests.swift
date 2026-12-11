@@ -13,6 +13,9 @@
 import CoreGraphics
 import CoreText
 import Foundation
+#if canImport(Metal)
+import Metal
+#endif
 import SQLite3
 import SwiftUI
 import XCTest
@@ -656,5 +659,60 @@ final class V2Wave25QPC1MushafTests: XCTestCase {
         XCTAssertEqual(lines[4].ayahNumbers, [11, 12])
         XCTAssertEqual(lines[5].ayahNumbers, [12, 13])
         XCTAssertTrue(lines.filter { $0.kind == .ayahLine }.allSatisfy { !$0.ayahNumbers.isEmpty })
+    }
+
+    // MARK: - 12. Real Metal Library Verification, Pure SwiftUI Canvas & Smoothed Curl Physics
+
+    func testMetalDefaultLibraryLoadsMushafPageCurlAndPageCanvasUsesPureSwiftUICanvas() throws {
+        // 1. Real Metal library verification when a Metal device is available.
+        #if canImport(Metal)
+        if let device = MTLCreateSystemDefaultDevice() {
+            let library = device.makeDefaultLibrary()
+                ?? (try? device.makeDefaultLibrary(bundle: Bundle(for: V2MushafViewModel.self)))
+            let defaultLib = try XCTUnwrap(library, "Expected compiled Metal default library containing MushafPageCurl.metal")
+            XCTAssertNotNil(
+                defaultLib.makeFunction(name: "mushafPageCurl"),
+                "Default Metal library must load stitchable function 'mushafPageCurl'"
+            )
+        }
+        #endif
+
+        // 2. V2MushafPageCanvas must render CoreText lines via pure SwiftUI Canvas (zero UIViewRepresentable inside layerEffect).
+        let iosRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let pageCanvasSrc = try String(contentsOf: iosRoot.appendingPathComponent("Core/V2/V2MushafPageCanvas.swift"), encoding: .utf8)
+        let typesetterSrc = try String(contentsOf: iosRoot.appendingPathComponent("Core/V2/V2MushafTypesetter.swift"), encoding: .utf8)
+        let bookTurnSrc = try String(contentsOf: iosRoot.appendingPathComponent("Core/V2/V2MushafBookPageTurnView.swift"), encoding: .utf8)
+        let shaderSrc = try String(contentsOf: iosRoot.appendingPathComponent("Shaders/MushafPageCurl.metal"), encoding: .utf8)
+
+        XCTAssertTrue(pageCanvasSrc.contains("MushafCTLineCanvasView("), "V2MushafPageCanvas must use pure SwiftUI MushafCTLineCanvasView")
+        XCTAssertFalse(pageCanvasSrc.contains("MushafCTLineView("), "V2MushafPageCanvas must not use UIViewRepresentable MushafCTLineView")
+        XCTAssertFalse(pageCanvasSrc.contains("UIViewRepresentable"), "V2MushafPageCanvas must contain zero UIViewRepresentable")
+        XCTAssertTrue(typesetterSrc.contains("Canvas(") && typesetterSrc.contains("context.withCGContext") && typesetterSrc.contains("CTLineDraw("))
+        XCTAssertFalse(typesetterSrc.contains("UIViewRepresentable"), "V2MushafTypesetter must not wrap lines in UIViewRepresentable")
+        XCTAssertGreaterThan(MushafCTLineCanvasView.verticalOverflowBleed, 0)
+
+        // 3. Stable ZStack (no mid-drag view swapping) and bounded maxSampleOffset.
+        XCTAssertFalse(bookTurnSrc.contains("if isCurlActive, let"), "Must keep one stable ZStack and toggle layerEffect(isEnabled:)")
+        XCTAssertTrue(bookTurnSrc.contains("boundedSampleOffset(for: viewSize)"))
+        XCTAssertFalse(bookTurnSrc.contains("maxSampleOffset: viewSize"))
+        let cappedLarge = V2MushafBookTurnMath.boundedSampleOffset(for: CGSize(width: 430, height: 932))
+        XCTAssertEqual(cappedLarge.width, 280, accuracy: 0.001)
+        XCTAssertEqual(cappedLarge.height, 280, accuracy: 0.001)
+        let cappedSmall = V2MushafBookTurnMath.boundedSampleOffset(for: CGSize(width: 200, height: 240))
+        XCTAssertEqual(cappedSmall.width, 200, accuracy: 0.001)
+        XCTAssertEqual(cappedSmall.height, 240, accuracy: 0.001)
+
+        // 4. Smoothed fold slope dampening at small drag offsets (atan2 + smoothstep instead of raw division).
+        XCTAssertTrue(shaderSrc.contains("atan2(") && shaderSrc.contains("smoothstep("))
+        XCTAssertFalse(shaderSrc.contains("rawDrag.y / max(rawDrag.x, 1.0)"))
+        let viewSize = CGSize(width: 393, height: 710)
+        let radius = V2MushafBookTurnMath.curlRadius(forWidth: viewSize.width)
+        let smallDragDir = V2MushafBookTurnMath.clampedFoldDirection(
+            dragStart: CGPoint(x: 0, y: 500),
+            dragCurrent: CGPoint(x: 4, y: 440),
+            viewSize: viewSize,
+            curlRadius: radius
+        )
+        XCTAssertLessThan(abs(smallDragDir.dy), 0.05, "Small horizontal drag must dampen fold angle smoothly without snapping")
     }
 }

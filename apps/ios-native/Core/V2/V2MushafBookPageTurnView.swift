@@ -38,6 +38,22 @@ public enum V2MushafBookTurnMath {
     public static let maxCurlRadiusPt: CGFloat = 46.0
     public static let foldOvershootRadiusFactor: CGFloat = 1.25
     public static let minDragDistancePt: CGFloat = 12.0
+    public static let maxCurlSampleOffsetPt: CGFloat = 280.0
+
+    /// Caps SwiftUI `layerEffect` `maxSampleOffset` so Metal allocates a bounded backing texture
+    /// instead of a full-viewport padded render target.
+    nonisolated public static func boundedSampleOffset(for viewSize: CGSize) -> CGSize {
+        CGSize(
+            width: min(max(viewSize.width, 0), maxCurlSampleOffsetPt),
+            height: min(max(viewSize.height, 0), maxCurlSampleOffsetPt)
+        )
+    }
+
+    private nonisolated static func smoothstep(_ edge0: CGFloat, _ edge1: CGFloat, _ x: CGFloat) -> CGFloat {
+        guard edge1 > edge0 else { return x >= edge1 ? 1.0 : 0.0 }
+        let t = min(max((x - edge0) / (edge1 - edge0), 0.0), 1.0)
+        return t * t * (3.0 - 2.0 * t)
+    }
 
     /// Maps horizontal drag delta (`dx`) into normalized `[0, 1]` turn progress,
     /// with gentle rubber-band resistance at Mushaf boundaries (Page 1 / Page 604).
@@ -193,10 +209,14 @@ public enum V2MushafBookTurnMath {
         let foldX = min(max(dx, 0), maxFoldX)
         let foldY = min(max(dragCurrent.y, 0), h)
         let spineClearance = max(w - foldX, 0)
-        let rawSlope = dy / max(dx, 1.0)
+        let angleRamp = smoothstep(0.0, max(w * 0.18, 48.0), foldX)
+        let spineRelease = smoothstep(0.0, max(w * 0.20, 56.0), spineClearance)
+        let rawAngle = atan2(dy, foldX + r * 0.5)
+        let dampedAngle = min(max(rawAngle * angleRamp * spineRelease, -0.78), 0.78)
+        let dampedSlope = tan(dampedAngle)
         let maxNegSlope = min(1.05, spineClearance / max(h - foldY, 24.0))
         let maxPosSlope = min(1.05, spineClearance / max(foldY, 24.0))
-        let slope = min(max(rawSlope, -maxNegSlope), maxPosSlope)
+        let slope = min(max(dampedSlope, -maxNegSlope), maxPosSlope)
         let norm = max(hypot(1.0, slope), 0.0001)
         return CGVector(dx: 1.0 / norm, dy: slope / norm)
     }
@@ -375,7 +395,7 @@ private struct V2MushafMetalCurlModifier: ViewModifier, Animatable {
                 .color(backfaceColor),
                 .float(spineShadowStrength)
             ),
-            maxSampleOffset: viewSize,
+            maxSampleOffset: V2MushafBookTurnMath.boundedSampleOffset(for: viewSize),
             isEnabled: isEnabled
         )
     }
@@ -427,44 +447,46 @@ public struct V2MushafBookPageTurnView: View {
             let curlRadius = V2MushafBookTurnMath.curlRadius(forWidth: containerWidth)
             let spineShadowStrength = palette.isLightPaper ? 0.28 : 0.48
 
+            let activeBasePage = turnState.isTurnActive ? turnState.basePage : viewModel.currentPage
+            let topPage: Int = {
+                guard isCurlActive, let target = turnState.targetPage else { return activeBasePage }
+                return (turnState.direction == .forward) ? turnState.basePage : target
+            }()
+            let bottomPage: Int? = {
+                guard isCurlActive, let target = turnState.targetPage else { return nil }
+                return (turnState.direction == .forward) ? target : turnState.basePage
+            }()
+            let rubberOffset: CGFloat = (turnState.isTurnActive && turnState.targetPage == nil)
+                ? (turnState.direction == .forward ? 1.0 : -1.0) * (turnState.progress * containerWidth * 0.35)
+                : 0
+
             ZStack {
                 palette.canvas
 
-                if isCurlActive, let targetPage = turnState.targetPage {
-                    let topPage = (turnState.direction == .forward) ? turnState.basePage : targetPage
-                    let bottomPage = (turnState.direction == .forward) ? targetPage : turnState.basePage
-
-                    // Bottom revealed live page (zero snapshot cache, always crisp QPC1 CoreText)
+                // Bottom revealed live page (mounted only while turning; zero idle cost)
+                if let bottomPage {
                     livePageCanvas(for: bottomPage)
-                        .id("book-curl-page-\(bottomPage)")
-
-                    // Top live page with true 2D finger-following Metal cylindrical curl shader
-                    livePageCanvas(for: topPage)
-                        .id("book-curl-page-\(topPage)")
-                        .modifier(
-                            V2MushafMetalCurlModifier(
-                                progress: turnState.progress,
-                                dragDeltaY: turnState.dragDeltaY,
-                                dragStartY: turnState.dragStartY,
-                                direction: turnState.direction,
-                                viewSize: geo.size,
-                                curlRadius: curlRadius,
-                                backfaceColor: backfaceColor,
-                                spineShadowStrength: spineShadowStrength,
-                                isEnabled: isCurlActive
-                            )
-                        )
-                } else if turnState.isTurnActive {
-                    // Boundary rubber-band feedback on Page 1 (R->L) or Page 604 (L->R)
-                    let rubberOffset = (turnState.direction == .forward ? 1.0 : -1.0) * (turnState.progress * containerWidth * 0.35)
-                    livePageCanvas(for: turnState.basePage)
-                        .id("book-curl-page-\(turnState.basePage)")
-                        .offset(x: rubberOffset)
-                } else {
-                    // Idle state: direct live V2MushafPageCanvas with 0 GPU shader cost
-                    livePageCanvas(for: viewModel.currentPage)
-                        .id("book-curl-page-\(viewModel.currentPage)")
+                        .id("book-curl-bottom-\(bottomPage)")
                 }
+
+                // Stable top live page: single structural identity across idle/drag/settle;
+                // Metal curl shader toggled cleanly via isEnabled (0 GPU shader cost when idle).
+                livePageCanvas(for: topPage)
+                    .id("book-curl-page-\(topPage)")
+                    .offset(x: rubberOffset)
+                    .modifier(
+                        V2MushafMetalCurlModifier(
+                            progress: turnState.progress,
+                            dragDeltaY: turnState.dragDeltaY,
+                            dragStartY: turnState.dragStartY,
+                            direction: turnState.direction,
+                            viewSize: geo.size,
+                            curlRadius: curlRadius,
+                            backfaceColor: backfaceColor,
+                            spineShadowStrength: spineShadowStrength,
+                            isEnabled: isCurlActive
+                        )
+                    )
             }
             .frame(width: geo.size.width, height: geo.size.height)
             .clipped()

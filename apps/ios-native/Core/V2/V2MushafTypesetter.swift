@@ -1,6 +1,6 @@
 // ============================================================================
 // V2MushafTypesetter.swift — CoreText 15-Line QPC1 / Uthmani Mushaf Typesetter
-// & 120fps `MushafCTLineView` canvas renderer.
+// & 120fps pure SwiftUI `MushafCTLineCanvasView` CoreText renderer.
 // - Primary path (QPC1): uses page-specific `V2QPC1ResolvedFont` (`CGFont` ->
 //   `CTFontCreateWithGraphicsFont`) + `code_v1` line glyphs with explicit RTL
 //   writing direction (`CTWritingDirection.rightToLeft`) and ONE uniform
@@ -390,7 +390,56 @@ public final class MushafTypesetter: @unchecked Sendable {
     }
 }
 
-// MARK: - CoreText Line Canvas View (Zero .minimumScaleFactor, 120fps)
+// MARK: - Pure SwiftUI CoreText Line Canvas View (Zero UIViewRepresentable, Metal layerEffect-safe)
+
+public struct MushafCTLineCanvasView: View {
+    /// Vertical overdraw bleed (pt) above & below the 1/15th row slot so tall diacritics and
+    /// descenders (e.g. Page 76 Line 14) render unclipped while layout stays strictly `slotHeight`.
+    public static let verticalOverflowBleed: CGFloat = 12.0
+
+    public let typesetLine: MushafTypesetLine
+
+    public init(typesetLine: MushafTypesetLine) {
+        self.typesetLine = typesetLine
+    }
+
+    public var body: some View {
+        let bleed = Self.verticalOverflowBleed
+        Canvas(opaque: false, colorMode: .nonLinear, rendersAsynchronously: false) { context, size in
+            guard size.width > 0, size.height > bleed * 2 else { return }
+            let slotSize = CGSize(width: size.width, height: size.height - (bleed * 2))
+            context.withCGContext { ctx in
+                Self.draw(typesetLine: typesetLine, in: ctx, slotSize: slotSize, verticalBleed: bleed)
+            }
+        }
+        .padding(.vertical, -bleed)
+        .allowsHitTesting(false)
+    }
+
+    /// Draws `typesetLine.ctLine` into a top-left-origin `CGContext` (flipped internally for CoreText),
+    /// preserving `MushafTypesetter.verticalBoundsInSlot` and optional vertical overflow bleed.
+    nonisolated public static func draw(
+        typesetLine line: MushafTypesetLine,
+        in ctx: CGContext,
+        slotSize: CGSize,
+        verticalBleed: CGFloat = 0
+    ) {
+        let canvasHeight = slotSize.height + (verticalBleed * 2)
+        ctx.saveGState()
+        ctx.textMatrix = .identity
+        ctx.translateBy(x: 0, y: canvasHeight)
+        ctx.scaleBy(x: 1.0, y: -1.0)
+        var ascent: CGFloat = 0, descent: CGFloat = 0, leading: CGFloat = 0
+        let width = CGFloat(CTLineGetTypographicBounds(line.ctLine, &ascent, &descent, &leading))
+        let xOffset = max(0, (slotSize.width - width) * 0.5)
+        let vBounds = MushafTypesetter.verticalBoundsInSlot(slotHeight: slotSize.height, ascent: ascent, descent: descent)
+        ctx.textPosition = CGPoint(x: xOffset, y: verticalBleed + vBounds.baselineFromBottom)
+        CTLineDraw(line.ctLine, ctx)
+        ctx.restoreGState()
+    }
+}
+
+public typealias MushafCTLineView = MushafCTLineCanvasView
 
 #if canImport(UIKit)
 public final class MushafCTLineUIView: UIView {
@@ -416,26 +465,7 @@ public final class MushafCTLineUIView: UIView {
 
     public override func draw(_ rect: CGRect) {
         guard let line = typesetLine, let ctx = UIGraphicsGetCurrentContext() else { return }
-        ctx.saveGState()
-        ctx.textMatrix = .identity
-        ctx.translateBy(x: 0, y: rect.height)
-        ctx.scaleBy(x: 1.0, y: -1.0)
-        var ascent: CGFloat = 0, descent: CGFloat = 0, leading: CGFloat = 0
-        let width = CGFloat(CTLineGetTypographicBounds(line.ctLine, &ascent, &descent, &leading))
-        let xOffset = max(0, (rect.width - width) * 0.5)
-        let vBounds = MushafTypesetter.verticalBoundsInSlot(slotHeight: rect.height, ascent: ascent, descent: descent)
-        ctx.textPosition = CGPoint(x: xOffset, y: vBounds.baselineFromBottom)
-        CTLineDraw(line.ctLine, ctx)
-        ctx.restoreGState()
+        MushafCTLineCanvasView.draw(typesetLine: line, in: ctx, slotSize: rect.size, verticalBleed: 0)
     }
-}
-
-public struct MushafCTLineView: UIViewRepresentable {
-    public let typesetLine: MushafTypesetLine
-    public init(typesetLine: MushafTypesetLine) { self.typesetLine = typesetLine }
-    public func makeUIView(context: Context) -> MushafCTLineUIView {
-        let view = MushafCTLineUIView(frame: .zero); view.typesetLine = typesetLine; return view
-    }
-    public func updateUIView(_ uiView: MushafCTLineUIView, context: Context) { uiView.typesetLine = typesetLine }
 }
 #endif
