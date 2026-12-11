@@ -63,6 +63,7 @@ public final class V2MushafPageSnapshotCache: @unchecked Sendable {
     private var entries: [V2MushafSnapshotKey: UIImage] = [:]
     private var recencyOrder: [V2MushafSnapshotKey] = []
     private var evictionCounter: Int = 0
+    private var prefetchGeneration: UInt64 = 0
 
     public init(maxCapacity: Int = defaultCapacity, prefetchRadius: Int = defaultPrefetchRadius, notificationCenter: NotificationCenter = .default) {
         self.maxCapacity = max(1, maxCapacity)
@@ -82,7 +83,33 @@ public final class V2MushafPageSnapshotCache: @unchecked Sendable {
     public var cachedPagesLRUOrder: [Int] { lock.withLock { recencyOrder.map(\.page) } }
 
     public func clear() {
-        lock.withLock { entries.removeAll(keepingCapacity: false); recencyOrder.removeAll(keepingCapacity: false) }
+        lock.withLock {
+            prefetchGeneration &+= 1
+            entries.removeAll(keepingCapacity: false)
+            recencyOrder.removeAll(keepingCapacity: false)
+        }
+    }
+
+    public func hasCachedSnapshot(for page: Int, spec: V2MushafSnapshotSpec) -> Bool {
+        let key = V2MushafSnapshotKey(page: page, spec: spec)
+        return lock.withLock { entries[key] != nil }
+    }
+
+    /// Priority order for curl responsiveness: current page first, then immediate +/-1, then +/-2.
+    public static func priorityPrefetchPages(around page: Int, radius: Int = defaultPrefetchRadius) -> [Int] {
+        let center = V2QPC1FontCache.clampedPage(page)
+        let r = max(0, radius)
+        var ordered: [Int] = [center]
+        ordered.reserveCapacity(r * 2 + 1)
+        if r > 0 {
+            for step in 1...r {
+                let next = center + step
+                let prev = center - step
+                if next <= V2QPC1FontCache.maxPage { ordered.append(next) }
+                if prev >= V2QPC1FontCache.minPage { ordered.append(prev) }
+            }
+        }
+        return ordered
     }
 
     public func cachedImage(for key: V2MushafSnapshotKey) -> UIImage? {
@@ -114,14 +141,63 @@ public final class V2MushafPageSnapshotCache: @unchecked Sendable {
     }
 
     public func prefetch(pages: [V2MushafPageData], spec: V2MushafSnapshotSpec, fontCache: V2QPC1FontCache) {
+        let gen = nextPrefetchGeneration()
         renderQueue.async { [weak self] in
             guard let self else { return }
             for pageData in pages {
+                guard self.isCurrentGeneration(gen) else { return }
                 let key = V2MushafSnapshotKey(page: pageData.pageNumber, spec: spec)
                 if self.cachedImage(for: key) != nil { continue }
                 if let img = Self.renderImage(pageData: pageData, spec: spec, fontCache: fontCache) { self.store(img, for: key) }
             }
         }
+    }
+
+    /// Off-main-thread prefetch pipeline: loads missing page data, warms QPC1 fonts & CoreText
+    /// typesetter cache, and rasterizes opaque RGBX snapshots for `page +/- prefetchRadius`.
+    public func prefetchAround(
+        page: Int,
+        preloadedPages: [Int: V2MushafPageData],
+        spec: V2MushafSnapshotSpec,
+        fontCache: V2QPC1FontCache,
+        pageLoader: @escaping @Sendable (Int) -> V2MushafPageData,
+        onPageLoaded: (@Sendable (V2MushafPageData) -> Void)? = nil,
+        onComplete: (@Sendable () -> Void)? = nil
+    ) {
+        let gen = nextPrefetchGeneration()
+        let orderedPages = Self.priorityPrefetchPages(around: page, radius: prefetchRadius)
+        renderQueue.async { [weak self] in
+            defer { onComplete?() }
+            guard let self else { return }
+            for p in orderedPages {
+                guard self.isCurrentGeneration(gen) else { return }
+                let key = V2MushafSnapshotKey(page: p, spec: spec)
+                let data: V2MushafPageData
+                if let existing = preloadedPages[p] {
+                    data = existing
+                } else {
+                    let loaded = pageLoader(p)
+                    onPageLoaded?(loaded)
+                    data = loaded
+                }
+                if self.cachedImage(for: key) != nil { continue }
+                guard self.isCurrentGeneration(gen) else { return }
+                if let img = Self.renderImage(pageData: data, spec: spec, fontCache: fontCache) {
+                    self.store(img, for: key)
+                }
+            }
+        }
+    }
+
+    private func nextPrefetchGeneration() -> UInt64 {
+        lock.withLock {
+            prefetchGeneration &+= 1
+            return prefetchGeneration
+        }
+    }
+
+    private func isCurrentGeneration(_ gen: UInt64) -> Bool {
+        lock.withLock { prefetchGeneration == gen }
     }
 
     private func touchKeyLocked(_ key: V2MushafSnapshotKey) {
@@ -135,7 +211,7 @@ public final class V2MushafPageSnapshotCache: @unchecked Sendable {
         let size = spec.size
         let pixelW = max(1, Int((size.width * spec.scale).rounded()))
         let pixelH = max(1, Int((size.height * spec.scale).rounded()))
-        let bitmapInfo = CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+        let bitmapInfo = CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
         guard let ctx = CGContext(data: nil, width: pixelW, height: pixelH, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: bitmapInfo.rawValue) else { return nil }
 
         ctx.scaleBy(x: spec.scale, y: spec.scale)

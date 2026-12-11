@@ -14,6 +14,7 @@ import CoreGraphics
 import CoreText
 import Foundation
 import SQLite3
+import SwiftUI
 import XCTest
 #if canImport(UIKit)
 import UIKit
@@ -361,6 +362,83 @@ final class V2Wave25QPC1MushafTests: XCTestCase {
         let img = try XCTUnwrap(V2MushafPageSnapshotCache.renderImage(pageData: page76, spec: spec, fontCache: fontCache))
         XCTAssertEqual(img.size.width, 393, accuracy: 1.0)
         XCTAssertEqual(img.size.height, 710, accuracy: 1.0)
+        XCTAssertEqual(img.cgImage?.alphaInfo, .noneSkipFirst, "PageCurl snapshot bitmap must be opaque RGBX")
+        #endif
+    }
+
+    // MARK: - 7. PageCurl Opaque Backing Contract Across Themes & Inner Line No-Clip
+
+    @MainActor
+    func testPageCurlOpaqueBackingAcrossAllThemesAndLineViewNoClip() throws {
+        #if canImport(UIKit)
+        for theme in V2MushafReadingTheme.allCases {
+            let canvasColor = V2MushafUIKitPagerRepresentable.opaqueUIColor(hex: theme.palette.canvasHex)
+            let backfaceColor = V2MushafUIKitPagerRepresentable.opaqueUIColor(hex: V2MushafPageTurnMode.curlBackfaceHex(for: theme.palette))
+            let host = V2MushafPageHostController(pageNumber: 76, rootView: AnyView(EmptyView()), backgroundColor: canvasColor)
+            host.loadViewIfNeeded(); host.view.frame = CGRect(x: 0, y: 0, width: 393, height: 710); host.viewDidLayoutSubviews()
+            for view: UIView in [try XCTUnwrap(host.view), try XCTUnwrap(host.hostingController.view), host.snapshotImageView] {
+                XCTAssertTrue(view.isOpaque && view.layer.isOpaque && view.clipsToBounds, "Opaque clipped backing required for \(theme.rawValue)")
+                XCTAssertEqual(view.backgroundColor, canvasColor, "Host background must match \(theme.rawValue)")
+            }
+            let backface = V2MushafCurlBackfaceViewController(beforePage: 77, afterPage: 76, tintColor: backfaceColor)
+            backface.loadViewIfNeeded()
+            XCTAssertTrue(backface.view.isOpaque && backface.view.layer.isOpaque && backface.view.clipsToBounds)
+            XCTAssertEqual(backface.view.backgroundColor, backfaceColor)
+            XCTAssertEqual(backfaceColor.cgColor.alpha, 1.0, accuracy: 0.001)
+        }
+        // Inner CoreText line view must keep clipsToBounds == false so Page 76 Line 14 descenders never clip.
+        XCTAssertFalse(MushafCTLineUIView(frame: .zero).clipsToBounds)
+        #endif
+    }
+
+    // MARK: - 8. PageCurl Re-Entry Guard, Bidirectional Backface & +/-2 Prefetch Readiness
+
+    @MainActor
+    func testPageCurlReentryGuardBidirectionalBackfaceAndAdjacentPrefetch() throws {
+        #if canImport(UIKit)
+        let vm = V2MushafViewModel(core: MockCoreAPI(), fontCache: V2QPC1FontCache(urlResolver: { _ in nil }), initialPage: 76)
+        let rep = V2MushafUIKitPagerRepresentable(
+            viewModel: vm, mode: .pageCurl, palette: AtharTheme.dark, useArabicIndicDigits: true,
+            onToggleCleanMode: {}, onSelectAyah: { _ in }, onLongPressSpine: {}
+        )
+        let coordinator = rep.makeCoordinator()
+        let pvc = UIPageViewController(
+            transitionStyle: .pageCurl, navigationOrientation: .horizontal,
+            options: [.spineLocation: NSNumber(value: UIPageViewController.SpineLocation.min.rawValue)]
+        )
+        pvc.isDoubleSided = true; pvc.dataSource = coordinator; pvc.delegate = coordinator
+        pvc.view.frame = CGRect(x: 0, y: 0, width: 393, height: 710)
+
+        coordinator.show(page: 76, animated: false, in: pvc)
+        XCTAssertEqual(coordinator.setViewControllersCallCount, 1); XCTAssertEqual(coordinator.displayedPage, 76)
+        coordinator.handleSwiftUIUpdate(in: pvc); coordinator.syncExternalPage(in: pvc)
+        XCTAssertEqual(coordinator.setViewControllersCallCount, 1, "Same-page update must not re-enter setViewControllers")
+
+        let host76 = try XCTUnwrap(pvc.viewControllers?.first as? V2MushafPageHostController)
+        let beforeBack = try XCTUnwrap(coordinator.pageViewController(pvc, viewControllerBefore: host76) as? V2MushafCurlBackfaceViewController)
+        let target77 = try XCTUnwrap(coordinator.pageViewController(pvc, viewControllerBefore: beforeBack) as? V2MushafPageHostController)
+        let reversed76 = try XCTUnwrap(coordinator.pageViewController(pvc, viewControllerAfter: beforeBack) as? V2MushafPageHostController)
+        XCTAssertEqual(target77.pageNumber, 77); XCTAssertEqual(reversed76.pageNumber, 76)
+
+        // Active curl transition blocks re-entrant setViewControllers until didFinishAnimating.
+        coordinator.pageViewController(pvc, willTransitionTo: [target77])
+        XCTAssertTrue(coordinator.isTransitionActive)
+        vm.goToPage(78); coordinator.handleSwiftUIUpdate(in: pvc)
+        XCTAssertEqual(coordinator.setViewControllersCallCount, 1, "Must never call setViewControllers mid-curl")
+        coordinator.pageViewController(pvc, didFinishAnimating: true, previousViewControllers: [host76], transitionCompleted: false)
+        XCTAssertFalse(coordinator.isTransitionActive)
+        XCTAssertEqual(coordinator.displayedPage, 78); XCTAssertEqual(coordinator.setViewControllersCallCount, 2)
+
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        let exp = expectation(description: "Adjacent +/-2 prefetch completes")
+        coordinator.prefetchAdjacent(around: 78, in: pvc) { exp.fulfill() }
+        wait(for: [exp], timeout: 5.0)
+        let scale = pvc.view.window?.screen.scale ?? pvc.traitCollection.displayScale
+        let spec = V2MushafSnapshotSpec(size: pvc.view.bounds.size, scale: scale > 0 ? scale : 2.0, palette: AtharTheme.dark, useArabicIndicDigits: true)
+        for p in 76...80 {
+            XCTAssertNotNil(vm.cachedPageData(for: p), "Expected prefetched pageData for page \(p)")
+            XCTAssertTrue(coordinator.snapshotCache.hasCachedSnapshot(for: p, spec: spec), "Expected prefetched snapshot for page \(p)")
+        }
         #endif
     }
 }

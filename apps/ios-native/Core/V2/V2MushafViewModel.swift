@@ -122,6 +122,7 @@ public final class V2MushafViewModel: ObservableObject {
     @Published public private(set) var undoJumpAnchorPage: Int?
 
     private var pageCache: [Int: V2MushafPageData] = [:]
+    private let pagePrefetchQueue = DispatchQueue(label: "app.sadaqa.v2.mushaf.pageDataPrefetch", qos: .userInitiated)
     private var undoJumpTracker = V2MushafUndoJumpTracker()
 
     public init(
@@ -145,7 +146,7 @@ public final class V2MushafViewModel: ObservableObject {
         self.activePageData = firstData
         self.pageCache[startPage] = firstData
         self.bookmarks = (try? core.listBookmarks()) ?? []
-        fontCache.prefetchAsync(around: startPage)
+        prefetchAdjacentPagesAsync(around: startPage)
     }
 
     // MARK: - RTL Page Navigation (1...604)
@@ -185,7 +186,7 @@ public final class V2MushafViewModel: ObservableObject {
         activePageData = data
         if changed { revealedHifzAyahs.removeAll() }
 
-        fontCache.prefetchAsync(around: clamped)
+        prefetchAdjacentPagesAsync(around: clamped)
         if var sunnah = ephemeralSunnahSession {
             // Isolated ephemeral Sunnah slot: track Sunnah page locally, NEVER overwrite primary Khatmah Wird.
             sunnah.sunnahPage = clamped
@@ -277,6 +278,61 @@ public final class V2MushafViewModel: ObservableObject {
         let loaded = contentProvider.loadPage(clamped)
         pageCache[clamped] = loaded
         return loaded
+    }
+
+    public func cachedPageData(for page: Int) -> V2MushafPageData? {
+        pageCache[V2QPC1FontCache.clampedPage(page)]
+    }
+
+    public func cachedPagesSnapshot(for pages: [Int]) -> [Int: V2MushafPageData] {
+        var result: [Int: V2MushafPageData] = [:]
+        result.reserveCapacity(pages.count)
+        for page in pages {
+            let clamped = V2QPC1FontCache.clampedPage(page)
+            if let data = pageCache[clamped] { result[clamped] = data }
+        }
+        return result
+    }
+
+    public func storePrefetchedPageData(_ data: V2MushafPageData) {
+        pageCache[data.pageNumber] = data
+        if pageCache.count > 32 {
+            let anchor = currentPage
+            let stale = pageCache.keys.filter { abs($0 - anchor) > 8 }
+            for key in stale { pageCache.removeValue(forKey: key) }
+        }
+    }
+
+    public func makeBackgroundPageLoader() -> @Sendable (Int) -> V2MushafPageData {
+        let provider = contentProvider
+        return { page in provider.loadPage(page) }
+    }
+
+    public func prefetchAdjacentPagesAsync(
+        around page: Int,
+        radius: Int = V2QPC1FontCache.defaultPrefetchRadius,
+        completion: (@Sendable () -> Void)? = nil
+    ) {
+        let center = V2QPC1FontCache.clampedPage(page)
+        fontCache.prefetchAsync(around: center)
+        let window = V2QPC1FontCache.prefetchWindow(around: center, radius: radius)
+        let missing = window.filter { pageCache[$0] == nil }
+        guard !missing.isEmpty else {
+            completion?()
+            return
+        }
+        let provider = contentProvider
+        pagePrefetchQueue.async { [weak self] in
+            let loaded = missing.map { provider.loadPage($0) }
+            DispatchQueue.main.async { [weak self] in
+                MainActor.assumeIsolated {
+                    if let self {
+                        for data in loaded { self.storePrefetchedPageData(data) }
+                    }
+                    completion?()
+                }
+            }
+        }
     }
 
     // MARK: - Reading Modes, Clean Mode & Hifz Hide/Reveal

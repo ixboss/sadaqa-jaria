@@ -395,7 +395,15 @@ public final class MushafTypesetter: @unchecked Sendable {
 #if canImport(UIKit)
 public final class MushafCTLineUIView: UIView {
     public var typesetLine: MushafTypesetLine? {
-        didSet { setNeedsDisplay() }
+        didSet {
+            if let old = oldValue, let current = typesetLine,
+               old.ctLine === current.ctLine,
+               old.lineNumber == current.lineNumber,
+               old.fontSize == current.fontSize {
+                return
+            }
+            setNeedsDisplay()
+        }
     }
 
     public override init(frame: CGRect) {
