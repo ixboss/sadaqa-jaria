@@ -55,6 +55,7 @@ public struct V2SettingsView: View {
     @AppStorage(V2MushafPageTurnMode.storageKey) private var pageTurnModeRaw: String = V2MushafPageTurnMode.horizontalSlide.rawValue
     @State private var showCityPicker: Bool = false
     @State private var diagnosticCopied: Bool = false
+    @State private var alertPreferences: V2AlertPreferences
     @StateObject private var gpsLocator = V2GPSCityLocator()
 
     private func txt(_ ar: String, _ en: String) -> String { l10n.isArabic ? ar : en }
@@ -74,6 +75,8 @@ public struct V2SettingsView: View {
         self.defaults = defaults
         self.palette = palette
         self.onOpenReliability = onOpenReliability
+        let notifService = V2AdhanNotificationService(defaults: defaults)
+        _alertPreferences = State(initialValue: notifService.loadPreferences())
     }
 
     private var themeBinding: Binding<V2ThemePreference> {
@@ -127,14 +130,67 @@ public struct V2SettingsView: View {
         )
     }
 
+    private func updateAlertPreferences(_ mutate: (inout V2AlertPreferences) -> Void) {
+        let service = V2AdhanNotificationService(defaults: defaults)
+        var latest = service.loadPreferences()
+        mutate(&latest)
+        latest.useArabicIndicDigits = todayViewModel.useArabicIndicDigits
+        alertPreferences = latest
+        service.savePreferences(latest)
+        Task { await todayViewModel.resyncAdhanAlerts(service: service) }
+    }
+
+    private var preAdhanBinding: Binding<Int> {
+        Binding(
+            get: {
+                let current = alertPreferences.preAdhanMinutes
+                return V2AlertPreferences.supportedPreAdhanOffsets.contains(current) ? current : 0
+            },
+            set: { newOffset in
+                updateAlertPreferences { $0.preAdhanMinutes = newOffset }
+            }
+        )
+    }
+
+    private var fridayAlKahfBinding: Binding<Bool> {
+        Binding(
+            get: { alertPreferences.fridayAlKahfEnabled },
+            set: { enabled in
+                updateAlertPreferences { $0.fridayAlKahfEnabled = enabled }
+            }
+        )
+    }
+
+    private var sunnahMonThuBinding: Binding<Bool> {
+        Binding(
+            get: { alertPreferences.sunnahMonThuEnabled },
+            set: { enabled in
+                updateAlertPreferences { $0.sunnahMonThuEnabled = enabled }
+            }
+        )
+    }
+
+    private var whiteDaysBinding: Binding<Bool> {
+        Binding(
+            get: { alertPreferences.whiteDaysEnabled },
+            set: { enabled in
+                updateAlertPreferences { $0.whiteDaysEnabled = enabled }
+            }
+        )
+    }
+
     public var body: some View {
         NavigationStack {
             List {
                 locationSection
                 calculationSection
+                religiousRemindersSection
                 displaySection
                 shortcutsSection
                 privacySupportAndDiagnosticsSection
+            }
+            .onAppear {
+                alertPreferences = V2AdhanNotificationService(defaults: defaults).loadPreferences()
             }
             .scrollContentBackground(.hidden)
             .background(palette.canvas.ignoresSafeArea())
@@ -239,6 +295,60 @@ public struct V2SettingsView: View {
             }
             .foregroundStyle(palette.primaryInk)
             .tint(palette.goldAccent)
+            .listRowBackground(palette.surface)
+        }
+    }
+
+    private var religiousRemindersSection: some View {
+        let arabicDigits = todayViewModel.useArabicIndicDigits
+        return Section(l10n.t(.religiousRemindersSection)) {
+            Picker(l10n.t(.preAdhanReminder), selection: preAdhanBinding) {
+                ForEach(V2AlertPreferences.supportedPreAdhanOffsets, id: \.self) { minutes in
+                    Text(l10n.preAdhanOptionLabel(minutes: minutes, useArabicIndic: arabicDigits))
+                        .tag(minutes)
+                }
+            }
+            .foregroundStyle(palette.primaryInk)
+            .tint(palette.goldAccent)
+            .listRowBackground(palette.surface)
+
+            Toggle(isOn: fridayAlKahfBinding) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(l10n.t(.fridayAlKahfReminder))
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(palette.primaryInk)
+                    Text(DigitFormatter.format(l10n.t(.fridayAlKahfSubtitle), useArabicIndic: arabicDigits))
+                        .font(.caption)
+                        .foregroundStyle(palette.secondaryInk)
+                }
+            }
+            .tint(palette.emeraldAccent)
+            .listRowBackground(palette.surface)
+
+            Toggle(isOn: sunnahMonThuBinding) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(l10n.t(.sunnahMonThuReminder))
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(palette.primaryInk)
+                    Text(DigitFormatter.format(l10n.t(.sunnahMonThuSubtitle), useArabicIndic: arabicDigits))
+                        .font(.caption)
+                        .foregroundStyle(palette.secondaryInk)
+                }
+            }
+            .tint(palette.emeraldAccent)
+            .listRowBackground(palette.surface)
+
+            Toggle(isOn: whiteDaysBinding) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(DigitFormatter.format(l10n.t(.whiteDaysReminder), useArabicIndic: arabicDigits))
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(palette.primaryInk)
+                    Text(DigitFormatter.format(l10n.t(.whiteDaysSubtitle), useArabicIndic: arabicDigits))
+                        .font(.caption)
+                        .foregroundStyle(palette.secondaryInk)
+                }
+            }
+            .tint(palette.emeraldAccent)
             .listRowBackground(palette.surface)
         }
     }

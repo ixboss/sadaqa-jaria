@@ -42,7 +42,7 @@ public struct V2NotificationRequestPayload: Equatable, Sendable {
     public let title: String
     public let body: String
     public let fireDate: Date
-    public let soundFileName: String
+    public let soundFileName: String?
     public let isTimeSensitive: Bool
 
     public init(
@@ -50,7 +50,7 @@ public struct V2NotificationRequestPayload: Equatable, Sendable {
         title: String,
         body: String,
         fireDate: Date,
-        soundFileName: String,
+        soundFileName: String?,
         isTimeSensitive: Bool = true
     ) {
         self.identifier = identifier
@@ -117,7 +117,11 @@ public final class V2SystemNotificationCenter: NotificationCenterProtocol, @unch
         let content = UNMutableNotificationContent()
         content.title = request.title
         content.body = request.body
-        content.sound = UNNotificationSound(named: UNNotificationSoundName(rawValue: request.soundFileName))
+        if let soundFileName = request.soundFileName, !soundFileName.isEmpty {
+            content.sound = UNNotificationSound(named: UNNotificationSoundName(rawValue: soundFileName))
+        } else {
+            content.sound = .default
+        }
         if request.isTimeSensitive {
             content.interruptionLevel = .timeSensitive
         }
@@ -262,7 +266,7 @@ public final class V2AdhanNotificationService: @unchecked Sendable {
         let alarmOwnedSlotId: String? = fajrOutcome.usesAlarmKit ? plan.nextFajrAlarmCandidate?.id : nil
         let notificationSlots = plan.slotsToSchedule.filter { $0.id != alarmOwnedSlotId }
 
-        // 2. Atomic remove-stale + schedule-fresh for `athar.prayer.*` IDs only.
+        // 2. Atomic remove-stale + schedule-fresh for managed `athar.prayer.*` / `athar.reminder.*` IDs only.
         notificationCenter.removePendingNotifications(withIdentifiers: plan.identifiersToRemove)
 
         var scheduledCount = 0
@@ -273,7 +277,7 @@ public final class V2AdhanNotificationService: @unchecked Sendable {
                 body: slot.body,
                 fireDate: slot.fireDate,
                 soundFileName: slot.soundFileName,
-                isTimeSensitive: true
+                isTimeSensitive: slot.isTimeSensitive
             )
             do {
                 try await notificationCenter.addNotificationRequest(payload)
@@ -296,7 +300,7 @@ public final class V2AdhanNotificationService: @unchecked Sendable {
         )
     }
 
-    /// Convenience helper computing a 15-day schedule from `CoreAPI` and syncing atomically.
+    /// Convenience helper computing a 15-day schedule from `CoreAPI` (honoring configured Hijri +/-2 offset) and syncing atomically.
     @discardableResult
     public func syncSchedule(
         core: any CoreAPI,
@@ -305,14 +309,17 @@ public final class V2AdhanNotificationService: @unchecked Sendable {
         preferences: V2AlertPreferences,
         now: Date = Date(),
         dayCount: Int = V2AdhanAlertPlanner.defaultHorizonDays,
+        hijriOffsetDays: Int? = nil,
         requestFajrAlarmAuthIfNeeded: Bool = false
     ) async -> V2AdhanSyncReport {
+        let resolvedHijriOffset = hijriOffsetDays ?? defaults.integer(forKey: V2HijriCalendarHelper.offsetStorageKey)
         let days = V2AdhanAlertPlanner.buildMultiDaySchedule(
             core: core,
             city: city,
             config: config,
             startDate: now,
-            dayCount: dayCount
+            dayCount: dayCount,
+            hijriOffsetDays: resolvedHijriOffset
         )
         return await syncSchedule(
             days: days,

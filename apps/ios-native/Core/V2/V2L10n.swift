@@ -55,6 +55,10 @@ public enum V2StringKey: String, CaseIterable, Sendable {
     case mushafAudioSpeed, mushafAudioRepeat, mushafRepeatOff, mushafRepeatInfinite
     case mushafSajdahBadge, mushafSajdahTilawah
     case alertsBackupAttribution, adhanReliabilityCenter, backupAndRestore, sourcesAndLicenses
+    case religiousRemindersSection, preAdhanReminder, preAdhanOff
+    case fridayAlKahfReminder, fridayAlKahfSubtitle
+    case sunnahMonThuReminder, sunnahMonThuSubtitle
+    case whiteDaysReminder, whiteDaysSubtitle
     case selectCity, searchCityOffline
 
     // Search & Favorites
@@ -190,6 +194,12 @@ public final class V2L10n: ObservableObject {
         case .dark: return t(.themeDark)
         case .light: return t(.themeLight)
         }
+    }
+
+    public func preAdhanOptionLabel(minutes: Int, useArabicIndic: Bool) -> String {
+        guard minutes > 0 else { return t(.preAdhanOff) }
+        let raw = isArabic ? "قبل \(minutes) د" : "\(minutes) min before"
+        return DigitFormatter.format(raw, useArabicIndic: useArabicIndic)
     }
 
     public func weekdayName(for date: Date, timeZone: TimeZone) -> String {
@@ -362,6 +372,15 @@ public final class V2L10n: ObservableObject {
         case .adhanReliabilityCenter: return ar ? "مركز موثوقية الأذان" : "Adhan Reliability Center"
         case .backupAndRestore: return ar ? "النسخ الاحتياطي والاستعادة (.sadaqa)" : ".sadaqa v1 Backup & Restore"
         case .sourcesAndLicenses: return ar ? "المصادر والتراخيص" : "Sources & Licenses"
+        case .religiousRemindersSection: return ar ? "التنبيهات الدينية" : "Religious Reminders"
+        case .preAdhanReminder: return ar ? "تنبيه قبل الأذان" : "Pre-Adhan Reminder"
+        case .preAdhanOff: return ar ? "إيقاف" : "Off"
+        case .fridayAlKahfReminder: return ar ? "سورة الكهف يوم الجمعة" : "Friday Surah Al-Kahf"
+        case .fridayAlKahfSubtitle: return ar ? "تذكير صباح الجمعة (9:00 ص)" : "Weekly Friday morning (9:00 AM)"
+        case .sunnahMonThuReminder: return ar ? "صيام الإثنين والخميس" : "Monday & Thursday Fasting"
+        case .sunnahMonThuSubtitle: return ar ? "تذكير مساء الأحد والأربعاء (8:00 م)" : "Evening before on Sun & Wed (8:00 PM)"
+        case .whiteDaysReminder: return ar ? "صيام الأيام البيض (13–15 هـ)" : "White Days Fasting (13–15 Hijri)"
+        case .whiteDaysSubtitle: return ar ? "تذكير مساء 12–14 هـ (8:00 م) وفق تعديل الهجري" : "Evening before 12–14 Hijri (8:00 PM), honors ±2 offset"
         case .selectCity: return ar ? "اختر المدينة" : "Select City"
         case .searchCityOffline: return ar ? "ابحث عن مدينة (دون إنترنت)" : "Search city (offline)"
 

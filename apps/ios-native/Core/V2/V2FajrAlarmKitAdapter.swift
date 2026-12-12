@@ -258,7 +258,7 @@ public final class V2FajrAlarmKitAdapter: @unchecked Sendable {
                 id: alarmId,
                 fireDate: fajrSlot.fireDate,
                 title: fajrSlot.title,
-                soundFileName: fajrSlot.soundFileName
+                soundFileName: fajrSlot.soundFileName ?? V2AdhanClip.makkah.fileName
             )
             storeAlarmId(alarmId)
             return .scheduledAlarmKit(alarmId: alarmId, fireDate: fajrSlot.fireDate)

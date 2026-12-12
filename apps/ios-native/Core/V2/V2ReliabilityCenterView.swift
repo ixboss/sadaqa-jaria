@@ -292,7 +292,11 @@ public final class V2ReliabilityCenterViewModel: ObservableObject {
         isSyncing = true
         defer { isSyncing = false }
 
-        preferences.useArabicIndicDigits = arabicIndicProvider()
+        var latest = service.loadPreferences()
+        latest.selectedClip = preferences.selectedClip
+        latest.fajrAlarmKitOptIn = preferences.fajrAlarmKitOptIn
+        latest.useArabicIndicDigits = arabicIndicProvider()
+        preferences = latest
         let report = await service.syncSchedule(
             core: core,
             city: cityProvider(),
