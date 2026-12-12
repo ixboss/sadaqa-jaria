@@ -2,10 +2,14 @@
 //!
 //! ZERO `async` functions or traits: avoids Swift 6 Sendable/continuation traps.
 
+use crate::alert_planner::{AlertPlanRequestV1, plan_alerts_v1_json};
 use crate::backup::{export_sadaqa_backup_v1, restore_sadaqa_backup_v1};
 use crate::hijri::{month_name_ar, to_hijri_with_offset};
 use crate::prayer::{Coordinates, compute_prayer_times, distance_to_kaaba_km, qibla_bearing};
 use crate::storage::{SqliteStorage, StoragePort, write_widget_snapshot_json};
+use crate::widget_snapshot::{
+    WidgetReadingProgressV1, WidgetSnapshotRequestV1, build_widget_snapshot_v1_json,
+};
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 
@@ -230,5 +234,28 @@ impl SadaqaCore {
         let mut guard = self.lock_storage()?;
         restore_sadaqa_backup_v1(&mut guard, &backup_json)?;
         Ok(())
+    }
+
+    pub fn build_widget_snapshot_v1(&self, request_json: String) -> Result<String, CoreFfiError> {
+        let mut req: WidgetSnapshotRequestV1 =
+            serde_json::from_str(&request_json).map_err(crate::CoreError::from)?;
+        if req.reading_progress.is_none() {
+            let guard = self.lock_storage()?;
+            if let Some(p) = guard.get_progress()? {
+                req.reading_progress = Some(WidgetReadingProgressV1 {
+                    page: p.page,
+                    surah: p.surah,
+                    ayah_number: p.ayah_number,
+                    updated_at_utc_ms: p.updated_at,
+                });
+            }
+        }
+        Ok(build_widget_snapshot_v1_json(&req)?)
+    }
+
+    pub fn plan_alerts_v1(&self, request_json: String) -> Result<String, CoreFfiError> {
+        let req: AlertPlanRequestV1 =
+            serde_json::from_str(&request_json).map_err(crate::CoreError::from)?;
+        Ok(plan_alerts_v1_json(&req)?)
     }
 }

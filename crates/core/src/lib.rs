@@ -5,6 +5,8 @@
 //! `widget_snapshot.json` writes, Batoul Apps Adhan v4.4.6 prayer/sunnah/Qibla
 //! math, offline Umm al-Qura Hijri calendar, and 5-step Arabic FTS5 search.
 
+pub mod alert_planner;
+mod alert_planner_types;
 pub mod backup;
 mod backup_types;
 pub mod ffi;
@@ -20,6 +22,7 @@ pub mod search;
 mod sha256;
 pub mod storage;
 mod storage_models;
+pub mod widget_snapshot;
 
 uniffi::setup_scaffolding!();
 
@@ -52,6 +55,12 @@ pub enum CoreError {
 
 pub type CoreResult<T> = Result<T, CoreError>;
 
+pub use alert_planner::{
+    ALERT_PLAN_SCHEMA_VERSION, AlertKindV1, AlertPlanRequestV1, AlertPlanV1, AlertPreferencesV1,
+    DEFAULT_HORIZON_DAYS, MAX_ALERT_SLOTS, MAX_HORIZON_DAYS, PRAYER_ID_PREFIX,
+    PlannedAlertSlotV1, REMINDER_ID_PREFIX, is_managed_alert_id, plan_alerts_v1,
+    plan_alerts_v1_json, prayer_name_key, stable_prayer_alert_id, stable_reminder_alert_id,
+};
 pub use backup::{
     BackupAyahHighlightV1, BackupAyahNoteV1, BackupBookmarkV1, BackupExemptionRangeV1,
     BackupKhatmahPlanV1, BackupPreferencesV1, BackupSalahEntryV1, MAX_BACKUP_PAYLOAD_BYTES,
@@ -78,4 +87,9 @@ pub use storage::{
     SalahStatus, SearchHitRecord, SqliteStorage, StoragePort, SurahRecord, USER_SCHEMA_SQL,
     UserProgress, WidgetPrayerItem, WidgetSnapshot, read_widget_snapshot_json,
     write_widget_snapshot_json,
+};
+pub use widget_snapshot::{
+    DigitMode, WIDGET_SNAPSHOT_SCHEMA_VERSION, WidgetHijriDateV1, WidgetPrayerEntryV1,
+    WidgetPreferencesV1, WidgetReadingProgressV1, WidgetSnapshotRequestV1, WidgetSnapshotV1,
+    build_widget_snapshot_v1, build_widget_snapshot_v1_json, islamic_weekday_name_ar,
 };

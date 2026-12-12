@@ -1,0 +1,75 @@
+{
+  "schema_version": 1,
+  "generated_at_utc_ms": 1775039400000,
+  "tz_id": "Africa/Cairo",
+  "locale": "en-US",
+  "city_name": "Cairo",
+  "digit_mode": "western",
+  "hijri_date": {
+    "year": 1447,
+    "month": 10,
+    "day": 13,
+    "month_name_ar": "شوال",
+    "islamic_day_name": "الأربعاء",
+    "hijri_offset": 0,
+    "is_post_maghrib": false,
+    "formatted_label": "13 شوال 1447"
+  },
+  "next_prayer": {
+    "id": "athar.prayer.6942cd1860f9176d",
+    "name_key": "asr",
+    "time_utc_ms": 1775050260000,
+    "formatted_12h": "3:31 PM",
+    "is_obligatory": true
+  },
+  "daily_prayers": [
+    {
+      "id": "athar.prayer.be9573d055b36d18",
+      "name_key": "fajr",
+      "time_utc_ms": 1775009820000,
+      "formatted_12h": "4:17 AM",
+      "is_obligatory": true
+    },
+    {
+      "id": "athar.prayer.d2f3b2f05944fdd8",
+      "name_key": "sunrise",
+      "time_utc_ms": 1775015100000,
+      "formatted_12h": "5:45 AM",
+      "is_obligatory": false
+    },
+    {
+      "id": "athar.prayer.218445eab30bff04",
+      "name_key": "dhuhr",
+      "time_utc_ms": 1775037600000,
+      "formatted_12h": "12:00 PM",
+      "is_obligatory": true
+    },
+    {
+      "id": "athar.prayer.6942cd1860f9176d",
+      "name_key": "asr",
+      "time_utc_ms": 1775050260000,
+      "formatted_12h": "3:31 PM",
+      "is_obligatory": true
+    },
+    {
+      "id": "athar.prayer.c0f726d396964546",
+      "name_key": "maghrib",
+      "time_utc_ms": 1775060040000,
+      "formatted_12h": "6:14 PM",
+      "is_obligatory": true
+    },
+    {
+      "id": "athar.prayer.d2754c16241ea029",
+      "name_key": "isha",
+      "time_utc_ms": 1775064720000,
+      "formatted_12h": "7:32 PM",
+      "is_obligatory": true
+    }
+  ],
+  "reading_progress": {
+    "page": 42,
+    "surah": 2,
+    "ayah_number": 255,
+    "updated_at_utc_ms": 1775035000000
+  }
+}
