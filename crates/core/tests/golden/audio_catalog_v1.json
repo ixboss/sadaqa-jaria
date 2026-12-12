@@ -1,0 +1,92 @@
+{
+  "schema_version": 1,
+  "everyayah_base_url": "https://everyayah.com/data",
+  "reciters": [
+    {
+      "id": "Alafasy_128kbps",
+      "arabic_name": "مشاري راشد العفاسي",
+      "english_name": "Mishary Alafasy",
+      "everyayah_folder": "Alafasy_128kbps",
+      "bitrate_kbps": 128
+    },
+    {
+      "id": "Husary_128kbps",
+      "arabic_name": "محمود خليل الحصري",
+      "english_name": "Mahmoud Al-Husary",
+      "everyayah_folder": "Husary_128kbps",
+      "bitrate_kbps": 128
+    },
+    {
+      "id": "Minshawy_Murattal_128kbps",
+      "arabic_name": "محمد صديق المنشاوي",
+      "english_name": "Muhammad Al-Minshawi",
+      "everyayah_folder": "Minshawy_Murattal_128kbps",
+      "bitrate_kbps": 128
+    },
+    {
+      "id": "Abdul_Basit_Murattal_192kbps",
+      "arabic_name": "عبد الباسط عبد الصمد",
+      "english_name": "Abdul Basit",
+      "everyayah_folder": "Abdul_Basit_Murattal_192kbps",
+      "bitrate_kbps": 192
+    },
+    {
+      "id": "Abdurrahmaan_As-Sudais_192kbps",
+      "arabic_name": "عبد الرحمن السديس",
+      "english_name": "Abdurrahman As-Sudais",
+      "everyayah_folder": "Abdurrahmaan_As-Sudais_192kbps",
+      "bitrate_kbps": 192
+    },
+    {
+      "id": "MaherAlMuaiqly128kbps",
+      "arabic_name": "ماهر المعيقلي",
+      "english_name": "Maher Al-Muaiqly",
+      "everyayah_folder": "MaherAlMuaiqly128kbps",
+      "bitrate_kbps": 128
+    }
+  ],
+  "sample_paths": [
+    {
+      "reciter_id": "Alafasy_128kbps",
+      "surah": 1,
+      "ayah": 1,
+      "relative_path": "audio/Alafasy_128kbps/001001.mp3",
+      "everyayah_url": "https://everyayah.com/data/Alafasy_128kbps/001001.mp3"
+    },
+    {
+      "reciter_id": "Husary_128kbps",
+      "surah": 2,
+      "ayah": 286,
+      "relative_path": "audio/Husary_128kbps/002286.mp3",
+      "everyayah_url": "https://everyayah.com/data/Husary_128kbps/002286.mp3"
+    },
+    {
+      "reciter_id": "Minshawy_Murattal_128kbps",
+      "surah": 18,
+      "ayah": 110,
+      "relative_path": "audio/Minshawy_Murattal_128kbps/018110.mp3",
+      "everyayah_url": "https://everyayah.com/data/Minshawy_Murattal_128kbps/018110.mp3"
+    },
+    {
+      "reciter_id": "Abdul_Basit_Murattal_192kbps",
+      "surah": 36,
+      "ayah": 83,
+      "relative_path": "audio/Abdul_Basit_Murattal_192kbps/036083.mp3",
+      "everyayah_url": "https://everyayah.com/data/Abdul_Basit_Murattal_192kbps/036083.mp3"
+    },
+    {
+      "reciter_id": "Abdurrahmaan_As-Sudais_192kbps",
+      "surah": 112,
+      "ayah": 4,
+      "relative_path": "audio/Abdurrahmaan_As-Sudais_192kbps/112004.mp3",
+      "everyayah_url": "https://everyayah.com/data/Abdurrahmaan_As-Sudais_192kbps/112004.mp3"
+    },
+    {
+      "reciter_id": "MaherAlMuaiqly128kbps",
+      "surah": 114,
+      "ayah": 6,
+      "relative_path": "audio/MaherAlMuaiqly128kbps/114006.mp3",
+      "everyayah_url": "https://everyayah.com/data/MaherAlMuaiqly128kbps/114006.mp3"
+    }
+  ]
+}

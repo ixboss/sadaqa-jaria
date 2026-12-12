@@ -3,6 +3,7 @@
 //! ZERO `async` functions or traits: avoids Swift 6 Sendable/continuation traps.
 
 use crate::alert_planner::{AlertPlanRequestV1, plan_alerts_v1_json};
+use crate::audio_catalog::{list_reciters_v1, resolve_ayah_audio_path_v1};
 use crate::backup::{export_sadaqa_backup_v1, restore_sadaqa_backup_v1};
 use crate::hijri::{month_name_ar, to_hijri_with_offset};
 use crate::prayer::{Coordinates, compute_prayer_times, distance_to_kaaba_km, qibla_bearing};
@@ -13,6 +14,7 @@ use crate::widget_snapshot::{
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 
+pub use crate::audio_catalog::AudioReciterV1;
 pub use crate::storage::{
     AthkarGroupRecord, AthkarItemRecord, AyahTafsirRecord, MushafAyahRecord, MushafLineRecord,
     MushafPageRecord, SearchHitRecord,
@@ -257,5 +259,18 @@ impl SadaqaCore {
         let req: AlertPlanRequestV1 =
             serde_json::from_str(&request_json).map_err(crate::CoreError::from)?;
         Ok(plan_alerts_v1_json(&req)?)
+    }
+
+    pub fn list_reciters_v1(&self) -> Result<Vec<AudioReciterV1>, CoreFfiError> {
+        Ok(list_reciters_v1())
+    }
+
+    pub fn resolve_ayah_audio_path_v1(
+        &self,
+        reciter_id: String,
+        surah: u32,
+        ayah: u32,
+    ) -> Result<String, CoreFfiError> {
+        Ok(resolve_ayah_audio_path_v1(&reciter_id, surah, ayah)?)
     }
 }

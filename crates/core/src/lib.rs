@@ -7,6 +7,7 @@
 
 pub mod alert_planner;
 mod alert_planner_types;
+pub mod audio_catalog;
 pub mod backup;
 mod backup_types;
 pub mod ffi;
@@ -60,6 +61,11 @@ pub use alert_planner::{
     DEFAULT_HORIZON_DAYS, MAX_ALERT_SLOTS, MAX_HORIZON_DAYS, PRAYER_ID_PREFIX,
     PlannedAlertSlotV1, REMINDER_ID_PREFIX, is_managed_alert_id, plan_alerts_v1,
     plan_alerts_v1_json, prayer_name_key, stable_prayer_alert_id, stable_reminder_alert_id,
+};
+pub use audio_catalog::{
+    AUDIO_CATALOG_SCHEMA_VERSION, AudioReciterV1, EVERYAYAH_BASE_URL, SURAH_AYAH_COUNTS,
+    find_reciter_v1, list_reciters_v1, resolve_ayah_audio_path_v1, resolve_everyayah_url_v1,
+    surah_ayah_count,
 };
 pub use backup::{
     BackupAyahHighlightV1, BackupAyahNoteV1, BackupBookmarkV1, BackupExemptionRangeV1,
