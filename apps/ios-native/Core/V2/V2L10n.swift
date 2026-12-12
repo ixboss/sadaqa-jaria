@@ -52,6 +52,8 @@ public enum V2StringKey: String, CaseIterable, Sendable {
     case appLanguage, arabicIndicNumerals, arabicIndicSubtitle
     case mushafSettingsTitle, mushafPageTurnSection, mushafDisplaySection, mushafReduceMotionNotice
     case mushafJuzLabel, mushafHizbLabel, mushafQuarterLabel, dailyAthkarTitle
+    case mushafAudioSpeed, mushafAudioRepeat, mushafRepeatOff, mushafRepeatInfinite
+    case mushafSajdahBadge, mushafSajdahTilawah
     case alertsBackupAttribution, adhanReliabilityCenter, backupAndRestore, sourcesAndLicenses
     case selectCity, searchCityOffline
 
@@ -347,6 +349,12 @@ public final class V2L10n: ObservableObject {
         case .mushafJuzLabel: return ar ? "الجزء" : "Juz"
         case .mushafHizbLabel: return ar ? "الحزب" : "Hizb"
         case .mushafQuarterLabel: return ar ? "الربع" : "Q"
+        case .mushafAudioSpeed: return ar ? "سرعة التلاوة" : "Playback Speed"
+        case .mushafAudioRepeat: return ar ? "تكرار الآية" : "Ayah Repeat"
+        case .mushafRepeatOff: return ar ? "بدون تكرار (١×)" : "Off (1x)"
+        case .mushafRepeatInfinite: return ar ? "مستمر (∞)" : "Infinite (∞)"
+        case .mushafSajdahBadge: return ar ? "سجدة" : "Sajdah"
+        case .mushafSajdahTilawah: return ar ? "سجدة تلاوة" : "Sajdah Tilawah"
         case .dailyAthkarTitle: return ar ? "الأذكار اليومية" : "Daily Athkar"
         case .alertsBackupAttribution: return ar ? "التنبيهات والنسخ الاحتياطي والمصادر" : "Alerts, Backup & Attribution"
         case .adhanReliabilityCenter: return ar ? "مركز موثوقية الأذان" : "Adhan Reliability Center"

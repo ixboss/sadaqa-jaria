@@ -25,6 +25,7 @@ public struct V2MushafPagerView: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.scenePhase) private var scenePhase
     @AppStorage(V2MushafPageTurnMode.storageKey) private var preferredTurnModeRaw: String = V2MushafPageTurnMode.horizontalSlide.rawValue
     @AppStorage(V2MushafReadingTheme.storageKey) private var readingThemeRaw: String = ""
     @AppStorage(V2MushafPagerView.keepScreenAwakeStorageKey) private var keepScreenAwake: Bool = false
@@ -32,9 +33,29 @@ public struct V2MushafPagerView: View {
     @State private var showMushafSettings: Bool = false
     @State private var showOfflineSearch: Bool = false
     @State private var scrubPreviewPage: Int? = nil
+    @State private var isMushafVisible: Bool = false
+
+    private var activeTheme: V2MushafReadingTheme {
+        V2MushafReadingTheme.resolved(rawValue: readingThemeRaw, fallbackPalette: palette)
+    }
 
     private var activePalette: AtharTheme.Palette {
-        readingThemeRaw.isEmpty ? palette : V2MushafReadingTheme.resolved(rawValue: readingThemeRaw, fallbackPalette: palette).palette
+        readingThemeRaw.isEmpty ? palette : activeTheme.palette
+    }
+
+    /// Strict lifecycle scoping for Keep Screen Awake: only active while Mushaf is visible and foregrounded.
+    nonisolated public static func shouldDisableIdleTimer(keepScreenAwake: Bool, scenePhase: ScenePhase, isVisible: Bool) -> Bool {
+        isVisible && keepScreenAwake && scenePhase == .active
+    }
+
+    private func syncIdleTimer() {
+        #if canImport(UIKit)
+        UIApplication.shared.isIdleTimerDisabled = Self.shouldDisableIdleTimer(
+            keepScreenAwake: keepScreenAwake,
+            scenePhase: scenePhase,
+            isVisible: isMushafVisible
+        )
+        #endif
     }
 
     @MainActor
@@ -67,14 +88,18 @@ public struct V2MushafPagerView: View {
     }
 
     private var hudLocationSubtitle: String {
-        let meta = V2MushafCatalog.hizbAndQuarter(
+        let meta = V2MushafCatalog.rubQuarter(
             forPage: viewModel.currentPage,
             overrideHizb: viewModel.activePageData.hizb
         )
-        let raw = l10n.isArabic
-            ? "\(l10n.t(.mushafJuzLabel)) \(meta.juz) · \(l10n.t(.mushafHizbLabel)) \(meta.hizb) · \(l10n.t(.mushafQuarterLabel)) \(meta.quarter)"
-            : "\(l10n.t(.mushafJuzLabel)) \(meta.juz) · \(l10n.t(.mushafHizbLabel)) \(meta.hizb) · \(l10n.t(.mushafQuarterLabel))\(meta.quarter)"
-        return DigitFormatter.format(raw, useArabicIndic: useArabicIndicDigits)
+        let hizbQuarter = V2MushafCatalog.formattedHizbQuarterLabel(
+            forPage: viewModel.currentPage,
+            overrideHizb: viewModel.activePageData.hizb,
+            isArabic: l10n.isArabic,
+            useArabicIndicDigits: useArabicIndicDigits
+        )
+        let juzText = DigitFormatter.format("\(l10n.t(.mushafJuzLabel)) \(meta.juz)", useArabicIndic: useArabicIndicDigits)
+        return "\(juzText) · \(hizbQuarter)"
     }
 
     public var body: some View {
@@ -133,16 +158,17 @@ public struct V2MushafPagerView: View {
         .toolbar(.hidden, for: .tabBar)
         .onAppear {
             viewModel.setCleanMode(true)
-            #if canImport(UIKit)
-            UIApplication.shared.isIdleTimerDisabled = keepScreenAwake
-            #endif
+            isMushafVisible = true
+            syncIdleTimer()
         }
-        .onChange(of: keepScreenAwake) { _, newValue in
-            #if canImport(UIKit)
-            UIApplication.shared.isIdleTimerDisabled = newValue
-            #endif
+        .onChange(of: keepScreenAwake) { _, _ in
+            syncIdleTimer()
+        }
+        .onChange(of: scenePhase) { _, _ in
+            syncIdleTimer()
         }
         .onDisappear {
+            isMushafVisible = false
             #if canImport(UIKit)
             UIApplication.shared.isIdleTimerDisabled = false
             #endif
@@ -391,6 +417,7 @@ public struct V2MushafPagerView: View {
             ? V2MushafCatalog.surah(forPage: viewModel.currentPage).nameAr
             : viewModel.activePageData.surahNameAr
         let marked = viewModel.isBookmarked(page: viewModel.currentPage)
+        let hasSajdah = V2MushafCatalog.pageContainsSajdah(viewModel.activePageData)
 
         return HStack(spacing: 8) {
             if let onClose {
@@ -408,14 +435,35 @@ public struct V2MushafPagerView: View {
             }
 
             Button { showSpineNavigator = true } label: {
-                HStack(spacing: 5) {
-                    Text(surahTitle)
-                        .font(.subheadline.weight(.bold))
-                        .foregroundStyle(activePalette.primaryInk)
+                VStack(alignment: .leading, spacing: 1) {
+                    HStack(spacing: 5) {
+                        Text(surahTitle)
+                            .font(.subheadline.weight(.bold))
+                            .foregroundStyle(activePalette.primaryInk)
+                            .lineLimit(1)
+                        Image(systemName: "chevron.down")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(activePalette.goldAccent)
+                        if hasSajdah {
+                            HStack(spacing: 3) {
+                                Text("۩")
+                                    .font(.caption2.weight(.bold))
+                                Text(l10n.t(.mushafSajdahBadge))
+                                    .font(.system(size: 10, weight: .bold))
+                            }
+                            .foregroundStyle(activePalette.goldAccent)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(activePalette.canvas, in: Capsule())
+                            .overlay(Capsule().strokeBorder(activePalette.goldAccent.opacity(0.5), lineWidth: 0.8))
+                            .accessibilityLabel(l10n.t(.mushafSajdahTilawah))
+                        }
+                    }
+                    Text(hudLocationSubtitle)
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(activePalette.secondaryInk)
                         .lineLimit(1)
-                    Image(systemName: "chevron.down")
-                        .font(.caption2.weight(.bold))
-                        .foregroundStyle(activePalette.goldAccent)
+                        .atharMonospacedDigits()
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .frame(minHeight: 44)
@@ -681,6 +729,77 @@ public struct V2MushafPagerView: View {
                 }.buttonStyle(.plain).accessibilityLabel(l10n.isArabic ? "إغلاق المشغل" : "Close Player")
             }
 
+            HStack(spacing: 8) {
+                Menu {
+                    ForEach(V2QuranPlaybackSpeed.allCases) { speed in
+                        Button { audioPlayer.setPlaybackSpeed(speed) } label: {
+                            let label = speed.formattedLabel(useArabicIndic: useArabicIndicDigits)
+                            if speed == audioPlayer.playbackSpeed {
+                                Label(label, systemImage: "checkmark")
+                            } else {
+                                Text(label)
+                            }
+                        }
+                    }
+                } label: {
+                    let isCustomSpeed = audioPlayer.playbackSpeed != .x100
+                    HStack(spacing: 4) {
+                        Image(systemName: "gauge.with.needle")
+                            .font(.system(size: 10, weight: .semibold))
+                        Text(audioPlayer.playbackSpeed.formattedLabel(useArabicIndic: useArabicIndicDigits))
+                            .font(.caption2.weight(.bold))
+                            .atharMonospacedDigits()
+                    }
+                    .foregroundStyle(isCustomSpeed ? activePalette.emeraldAccent : activePalette.primaryInk)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background(activePalette.canvas, in: Capsule())
+                    .overlay(
+                        Capsule().strokeBorder(
+                            isCustomSpeed ? activePalette.emeraldAccent.opacity(0.6) : activePalette.border,
+                            lineWidth: 1
+                        )
+                    )
+                }
+                .accessibilityLabel(l10n.t(.mushafAudioSpeed))
+
+                Menu {
+                    ForEach(V2QuranAyahRepeatMode.allCases) { mode in
+                        Button { audioPlayer.setRepeatMode(mode) } label: {
+                            let label = mode.displayLabel(isArabic: l10n.isArabic, useArabicIndic: useArabicIndicDigits)
+                            if mode == audioPlayer.repeatMode {
+                                Label(label, systemImage: "checkmark")
+                            } else {
+                                Text(label)
+                            }
+                        }
+                    }
+                } label: {
+                    let isRepeating = audioPlayer.repeatMode != .off
+                    let badge = audioPlayer.repeatBadgeText(useArabicIndic: useArabicIndicDigits)
+                    HStack(spacing: 4) {
+                        Image(systemName: audioPlayer.repeatMode == .infinite ? "repeat.1" : "repeat")
+                            .font(.system(size: 10, weight: .semibold))
+                        Text(badge ?? audioPlayer.repeatMode.shortLabel(useArabicIndic: useArabicIndicDigits))
+                            .font(.caption2.weight(.bold))
+                            .atharMonospacedDigits()
+                    }
+                    .foregroundStyle(isRepeating ? activePalette.goldAccent : activePalette.primaryInk)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background(activePalette.canvas, in: Capsule())
+                    .overlay(
+                        Capsule().strokeBorder(
+                            isRepeating ? activePalette.goldAccent.opacity(0.65) : activePalette.border,
+                            lineWidth: 1
+                        )
+                    )
+                }
+                .accessibilityLabel(l10n.t(.mushafAudioRepeat))
+
+                Spacer(minLength: 0)
+            }
+
             if let err = audioPlayer.errorMessage {
                 Text(err).font(.caption2.weight(.medium)).foregroundStyle(activePalette.goldAccent).lineLimit(2)
             }
@@ -688,6 +807,7 @@ public struct V2MushafPagerView: View {
         .padding(.horizontal, 12).padding(.vertical, 8)
         .background(activePalette.surface.opacity(0.97), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(activePalette.border, lineWidth: 1))
+        .environment(\.colorScheme, activeTheme.colorScheme)
         .environment(\.layoutDirection, l10n.layoutDirection)
     }
 }

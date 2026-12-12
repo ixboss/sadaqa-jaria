@@ -68,6 +68,93 @@ public enum V2MushafReadingTheme: String, CaseIterable, Identifiable, Codable, S
         self == .emeraldDark || self == .oledPitch
     }
 
+    public var colorScheme: ColorScheme {
+        isDark ? .dark : .light
+    }
+
+    /// Explicit high-contrast (>= 4.5:1 WCAG AA) control tokens for the Reading Settings sheet
+    /// so Warm Paper and Sepia never inherit dark-mode white pills or invisible OFF toggle tracks.
+    public var settingsStyle: V2MushafSettingsStyle {
+        switch self {
+        case .emeraldDark:
+            return V2MushafSettingsStyle(
+                colorScheme: .dark,
+                sheetBackgroundHex: AtharTheme.Hex.darkCanvas,
+                cardSurfaceHex: AtharTheme.Hex.darkSurface,
+                primaryInkHex: AtharTheme.Hex.darkPrimaryInk,
+                sectionLabelHex: AtharTheme.Hex.darkSecondaryInk,
+                goldAccentHex: AtharTheme.Hex.darkGoldAccent,
+                borderHex: AtharTheme.Hex.darkBorder,
+                segmentedTrackHex: AtharTheme.Hex.darkSurface,
+                segmentedSelectedBackgroundHex: AtharTheme.Hex.darkActivePrayerHero,
+                segmentedSelectedForegroundHex: AtharTheme.Hex.darkActivePrayerInk,
+                segmentedUnselectedForegroundHex: "#C7D6CE",
+                toggleOnTrackHex: AtharTheme.Hex.darkActivePrayerHero,
+                toggleOffTrackHex: "#243B30",
+                toggleOffBorderHex: "#3A5A4A",
+                toggleThumbOnHex: AtharTheme.Hex.darkActivePrayerInk,
+                toggleThumbOffHex: AtharTheme.Hex.darkPrimaryInk
+            )
+        case .oledPitch:
+            return V2MushafSettingsStyle(
+                colorScheme: .dark,
+                sheetBackgroundHex: AtharTheme.Hex.oledCanvas,
+                cardSurfaceHex: AtharTheme.Hex.oledSurface,
+                primaryInkHex: AtharTheme.Hex.darkPrimaryInk,
+                sectionLabelHex: AtharTheme.Hex.darkSecondaryInk,
+                goldAccentHex: AtharTheme.Hex.darkGoldAccent,
+                borderHex: AtharTheme.Hex.oledBorder,
+                segmentedTrackHex: "#121A16",
+                segmentedSelectedBackgroundHex: AtharTheme.Hex.darkActivePrayerHero,
+                segmentedSelectedForegroundHex: "#000000",
+                segmentedUnselectedForegroundHex: "#C7D6CE",
+                toggleOnTrackHex: AtharTheme.Hex.darkActivePrayerHero,
+                toggleOffTrackHex: "#25322B",
+                toggleOffBorderHex: "#3E5247",
+                toggleThumbOnHex: "#000000",
+                toggleThumbOffHex: AtharTheme.Hex.darkPrimaryInk
+            )
+        case .warmPaper:
+            return V2MushafSettingsStyle(
+                colorScheme: .light,
+                sheetBackgroundHex: AtharTheme.Hex.lightCanvas,
+                cardSurfaceHex: AtharTheme.Hex.lightSurface,
+                primaryInkHex: AtharTheme.Hex.lightPrimaryInk,
+                sectionLabelHex: AtharTheme.Hex.lightSecondaryInk,
+                goldAccentHex: AtharTheme.Hex.lightGoldAccent,
+                borderHex: AtharTheme.Hex.lightBorder,
+                segmentedTrackHex: "#E3DDD0",
+                segmentedSelectedBackgroundHex: AtharTheme.Hex.lightEmeraldAccent,
+                segmentedSelectedForegroundHex: "#FFFFFF",
+                segmentedUnselectedForegroundHex: "#1E2B24",
+                toggleOnTrackHex: AtharTheme.Hex.lightEmeraldAccent,
+                toggleOffTrackHex: "#6B6558",
+                toggleOffBorderHex: "#555045",
+                toggleThumbOnHex: "#FFFFFF",
+                toggleThumbOffHex: "#FFFFFF"
+            )
+        case .sepia:
+            return V2MushafSettingsStyle(
+                colorScheme: .light,
+                sheetBackgroundHex: AtharTheme.Hex.sepiaCanvas,
+                cardSurfaceHex: AtharTheme.Hex.sepiaSurface,
+                primaryInkHex: AtharTheme.Hex.lightMushafInk,
+                sectionLabelHex: AtharTheme.Hex.sepiaSecondaryInk,
+                goldAccentHex: AtharTheme.Hex.lightGoldAccent,
+                borderHex: AtharTheme.Hex.sepiaBorder,
+                segmentedTrackHex: "#E0D4B7",
+                segmentedSelectedBackgroundHex: AtharTheme.Hex.lightEmeraldAccent,
+                segmentedSelectedForegroundHex: "#FFFFFF",
+                segmentedUnselectedForegroundHex: "#2B2319",
+                toggleOnTrackHex: AtharTheme.Hex.lightEmeraldAccent,
+                toggleOffTrackHex: "#6E614C",
+                toggleOffBorderHex: "#574C3A",
+                toggleThumbOnHex: "#FFFFFF",
+                toggleThumbOffHex: "#FFFDF8"
+            )
+        }
+    }
+
     public var palette: AtharTheme.Palette {
         switch self {
         case .emeraldDark:
@@ -107,6 +194,41 @@ public enum V2MushafReadingTheme: String, CaseIterable, Identifiable, Codable, S
         }
         return fallbackPalette.isLightPaper ? .warmPaper : .emeraldDark
     }
+}
+
+public struct V2MushafSettingsStyle: Equatable, Sendable {
+    public let colorScheme: ColorScheme
+    public let sheetBackgroundHex: String
+    public let cardSurfaceHex: String
+    public let primaryInkHex: String
+    public let sectionLabelHex: String
+    public let goldAccentHex: String
+    public let borderHex: String
+    public let segmentedTrackHex: String
+    public let segmentedSelectedBackgroundHex: String
+    public let segmentedSelectedForegroundHex: String
+    public let segmentedUnselectedForegroundHex: String
+    public let toggleOnTrackHex: String
+    public let toggleOffTrackHex: String
+    public let toggleOffBorderHex: String
+    public let toggleThumbOnHex: String
+    public let toggleThumbOffHex: String
+
+    public var sheetBackground: Color { AtharTheme.color(hex: sheetBackgroundHex) }
+    public var cardSurface: Color { AtharTheme.color(hex: cardSurfaceHex) }
+    public var primaryInk: Color { AtharTheme.color(hex: primaryInkHex) }
+    public var sectionLabel: Color { AtharTheme.color(hex: sectionLabelHex) }
+    public var goldAccent: Color { AtharTheme.color(hex: goldAccentHex) }
+    public var border: Color { AtharTheme.color(hex: borderHex) }
+    public var segmentedTrack: Color { AtharTheme.color(hex: segmentedTrackHex) }
+    public var segmentedSelectedBackground: Color { AtharTheme.color(hex: segmentedSelectedBackgroundHex) }
+    public var segmentedSelectedForeground: Color { AtharTheme.color(hex: segmentedSelectedForegroundHex) }
+    public var segmentedUnselectedForeground: Color { AtharTheme.color(hex: segmentedUnselectedForegroundHex) }
+    public var toggleOnTrack: Color { AtharTheme.color(hex: toggleOnTrackHex) }
+    public var toggleOffTrack: Color { AtharTheme.color(hex: toggleOffTrackHex) }
+    public var toggleOffBorder: Color { AtharTheme.color(hex: toggleOffBorderHex) }
+    public var toggleThumbOn: Color { AtharTheme.color(hex: toggleThumbOnHex) }
+    public var toggleThumbOff: Color { AtharTheme.color(hex: toggleThumbOffHex) }
 }
 
 public extension AtharTheme.Palette {

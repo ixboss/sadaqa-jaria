@@ -16,10 +16,94 @@ public struct V2QuranReciter: Identifiable, Equatable, Sendable {
     }
 }
 
+public enum V2QuranPlaybackSpeed: Double, CaseIterable, Identifiable, Codable, Sendable {
+    case x075 = 0.75
+    case x100 = 1.0
+    case x125 = 1.25
+    case x150 = 1.5
+
+    public var id: Double { rawValue }
+    public var rate: Float { Float(rawValue) }
+
+    public var shortLabel: String {
+        switch self {
+        case .x075: return "0.75x"
+        case .x100: return "1.0x"
+        case .x125: return "1.25x"
+        case .x150: return "1.5x"
+        }
+    }
+
+    public func formattedLabel(useArabicIndic: Bool) -> String {
+        DigitFormatter.format(shortLabel, useArabicIndic: useArabicIndic)
+    }
+
+    public var next: V2QuranPlaybackSpeed {
+        let all = Self.allCases
+        guard let idx = all.firstIndex(of: self) else { return .x100 }
+        return all[(idx + 1) % all.count]
+    }
+}
+
+public enum V2QuranAyahRepeatMode: String, CaseIterable, Identifiable, Codable, Sendable {
+    case off = "off"
+    case three = "3x"
+    case five = "5x"
+    case infinite = "infinite"
+
+    public var id: String { rawValue }
+
+    /// Total plays per ayah (`nil` means infinite repeat).
+    public var targetCount: Int? {
+        switch self {
+        case .off: return 1
+        case .three: return 3
+        case .five: return 5
+        case .infinite: return nil
+        }
+    }
+
+    public func shortLabel(useArabicIndic: Bool) -> String {
+        let raw: String
+        switch self {
+        case .off: raw = "1x"
+        case .three: raw = "3x"
+        case .five: raw = "5x"
+        case .infinite: raw = "∞"
+        }
+        return DigitFormatter.format(raw, useArabicIndic: useArabicIndic)
+    }
+
+    public func displayLabel(isArabic: Bool, useArabicIndic: Bool) -> String {
+        let raw: String
+        switch self {
+        case .off: raw = isArabic ? "بدون تكرار (1×)" : "Off (1x)"
+        case .three: raw = isArabic ? "تكرار 3 مرات" : "Repeat 3x"
+        case .five: raw = isArabic ? "تكرار 5 مرات" : "Repeat 5x"
+        case .infinite: raw = isArabic ? "تكرار مستمر (∞)" : "Infinite (∞)"
+        }
+        return DigitFormatter.format(raw, useArabicIndic: useArabicIndic)
+    }
+
+    public var next: V2QuranAyahRepeatMode {
+        let all = Self.allCases
+        guard let idx = all.firstIndex(of: self) else { return .off }
+        return all[(idx + 1) % all.count]
+    }
+}
+
+public enum V2QuranRepeatDecision: Equatable, Sendable {
+    case replayCurrentAyah(nextIteration: Int)
+    case advanceToNextAyah
+    case stopPlayback
+}
+
 @MainActor
 public final class V2QuranAudioPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
     public static let shared = V2QuranAudioPlayer()
     public static let reciterStorageKey = "sadaqa.v2.mushaf.reciterId"
+    public static let playbackSpeedStorageKey = "sadaqa.v2.mushaf.audioPlaybackSpeed"
+    public static let repeatModeStorageKey = "sadaqa.v2.mushaf.audioRepeatMode"
 
     public static let reciters: [V2QuranReciter] = [
         .init(id: "Alafasy_128kbps", folder: "Alafasy_128kbps", nameAr: "مشاري راشد العفاسي", nameEn: "Mishary Alafasy"),
@@ -35,6 +119,10 @@ public final class V2QuranAudioPlayer: NSObject, ObservableObject, AVAudioPlayer
     @Published public private(set) var isLoading: Bool = false
     @Published public private(set) var errorMessage: String? = nil
     @Published public private(set) var selectedReciterId: String
+    @Published public private(set) var playbackSpeed: V2QuranPlaybackSpeed
+    @Published public private(set) var repeatMode: V2QuranAyahRepeatMode
+    /// 1-based play count for the currently active ayah (e.g. 1 of 3).
+    @Published public private(set) var currentAyahIteration: Int = 1
 
     private let userDefaults: UserDefaults
     private let session: URLSession
@@ -58,11 +146,48 @@ public final class V2QuranAudioPlayer: NSObject, ObservableObject, AVAudioPlayer
         self.cacheBaseDirectory = cacheBaseDirectory; self.fileManager = fileManager
         let saved = userDefaults.string(forKey: Self.reciterStorageKey)
         self.selectedReciterId = (saved != nil && Self.reciters.contains(where: { $0.id == saved })) ? saved! : Self.reciters[0].id
+        let savedSpeed = userDefaults.double(forKey: Self.playbackSpeedStorageKey)
+        self.playbackSpeed = V2QuranPlaybackSpeed(rawValue: savedSpeed) ?? .x100
+        let savedRepeat = userDefaults.string(forKey: Self.repeatModeStorageKey)
+        self.repeatMode = savedRepeat.flatMap(V2QuranAyahRepeatMode.init(rawValue:)) ?? .off
         super.init()
     }
 
     public var selectedReciter: V2QuranReciter {
         Self.reciters.first(where: { $0.id == selectedReciterId }) ?? Self.reciters[0]
+    }
+
+    public func repeatBadgeText(useArabicIndic: Bool) -> String? {
+        switch repeatMode {
+        case .off:
+            return nil
+        case .three:
+            return DigitFormatter.format("\(min(max(currentAyahIteration, 1), 3))/3", useArabicIndic: useArabicIndic)
+        case .five:
+            return DigitFormatter.format("\(min(max(currentAyahIteration, 1), 5))/5", useArabicIndic: useArabicIndic)
+        case .infinite:
+            return "∞"
+        }
+    }
+
+    nonisolated public static func completionDecision(
+        repeatMode: V2QuranAyahRepeatMode,
+        completedIterations: Int,
+        isContinuous: Bool
+    ) -> V2QuranRepeatDecision {
+        let completed = max(1, completedIterations)
+        switch repeatMode {
+        case .infinite:
+            return .replayCurrentAyah(nextIteration: completed + 1)
+        case .three:
+            if completed < 3 { return .replayCurrentAyah(nextIteration: completed + 1) }
+            return isContinuous ? .advanceToNextAyah : .stopPlayback
+        case .five:
+            if completed < 5 { return .replayCurrentAyah(nextIteration: completed + 1) }
+            return isContinuous ? .advanceToNextAyah : .stopPlayback
+        case .off:
+            return isContinuous ? .advanceToNextAyah : .stopPlayback
+        }
     }
 
     // MARK: - Pure Static URL & Offline Cache Path Helpers
@@ -106,6 +231,7 @@ public final class V2QuranAudioPlayer: NSObject, ObservableObject, AVAudioPlayer
             audioPlayer?.pause(); isPlaying = false
         } else if let player = audioPlayer {
             configureAudioSession()
+            player.rate = playbackSpeed.rate
             if player.play() { isPlaying = true; errorMessage = nil }
         } else if let ayah = activeAyah {
             startLoadingAndPlaying(ayah)
@@ -126,7 +252,8 @@ public final class V2QuranAudioPlayer: NSObject, ObservableObject, AVAudioPlayer
         if currentIndex > 0 {
             currentIndex -= 1; startLoadingAndPlaying(queue[currentIndex])
         } else if let player = audioPlayer {
-            player.currentTime = 0; configureAudioSession()
+            currentAyahIteration = 1
+            player.currentTime = 0; player.rate = playbackSpeed.rate; configureAudioSession()
             if player.play() { isPlaying = true; errorMessage = nil }
         } else if let ayah = activeAyah {
             startLoadingAndPlaying(ayah)
@@ -137,7 +264,7 @@ public final class V2QuranAudioPlayer: NSObject, ObservableObject, AVAudioPlayer
         loadTask?.cancel(); loadTask = nil
         audioPlayer?.stop(); audioPlayer = nil
         activeAyah = nil; isPlaying = false; isLoading = false; errorMessage = nil
-        queue = []; currentIndex = 0; isContinuous = false; onNeedNextPage = nil
+        queue = []; currentIndex = 0; isContinuous = false; onNeedNextPage = nil; currentAyahIteration = 1
     }
 
     public func selectReciter(_ id: String) {
@@ -147,11 +274,38 @@ public final class V2QuranAudioPlayer: NSObject, ObservableObject, AVAudioPlayer
         if let current = activeAyah { startLoadingAndPlaying(current) }
     }
 
+    public func setPlaybackSpeed(_ speed: V2QuranPlaybackSpeed) {
+        guard speed != playbackSpeed else { return }
+        playbackSpeed = speed
+        userDefaults.set(speed.rawValue, forKey: Self.playbackSpeedStorageKey)
+        if let player = audioPlayer {
+            player.enableRate = true
+            player.rate = speed.rate
+        }
+    }
+
+    public func cyclePlaybackSpeed() {
+        setPlaybackSpeed(playbackSpeed.next)
+    }
+
+    public func setRepeatMode(_ mode: V2QuranAyahRepeatMode) {
+        guard mode != repeatMode else { return }
+        repeatMode = mode
+        userDefaults.set(mode.rawValue, forKey: Self.repeatModeStorageKey)
+        if let target = mode.targetCount, currentAyahIteration > target {
+            currentAyahIteration = 1
+        }
+    }
+
+    public func cycleRepeatMode() {
+        setRepeatMode(repeatMode.next)
+    }
+
     // MARK: - On-Demand Download & Atomic Offline Disk Cache
 
     private func startLoadingAndPlaying(_ ayah: V2MushafAyah) {
         loadTask?.cancel(); audioPlayer?.stop(); audioPlayer = nil
-        activeAyah = ayah; isPlaying = false; errorMessage = nil
+        activeAyah = ayah; isPlaying = false; errorMessage = nil; currentAyahIteration = 1
 
         let reciter = selectedReciter
         let surah = Int(ayah.surah), ayahNum = Int(ayah.numberInSurah)
@@ -195,7 +349,10 @@ public final class V2QuranAudioPlayer: NSObject, ObservableObject, AVAudioPlayer
         configureAudioSession()
         do {
             let player = try AVAudioPlayer(contentsOf: fileURL)
-            player.delegate = self; player.prepareToPlay()
+            player.delegate = self
+            player.enableRate = true
+            player.rate = playbackSpeed.rate
+            player.prepareToPlay()
             audioPlayer = player; isPlaying = player.play()
             if !isPlaying { errorMessage = "تعذّر تشغيل الصوت • Unable to start playback" }
         } catch {
@@ -212,10 +369,44 @@ public final class V2QuranAudioPlayer: NSObject, ObservableObject, AVAudioPlayer
         #endif
     }
 
+    /// Handles completion of the active ayah according to `repeatMode` and `isContinuous`.
+    @discardableResult
+    public func handleAyahDidFinishPlaying(successfully flag: Bool) -> V2QuranRepeatDecision {
+        guard flag else {
+            isPlaying = false
+            return .stopPlayback
+        }
+        let decision = Self.completionDecision(
+            repeatMode: repeatMode,
+            completedIterations: currentAyahIteration,
+            isContinuous: isContinuous
+        )
+        switch decision {
+        case .replayCurrentAyah(let nextIteration):
+            currentAyahIteration = nextIteration
+            if let player = audioPlayer {
+                configureAudioSession()
+                player.currentTime = 0
+                player.enableRate = true
+                player.rate = playbackSpeed.rate
+                isPlaying = player.play()
+            } else if let ayah = activeAyah {
+                let preservedIteration = nextIteration
+                startLoadingAndPlaying(ayah)
+                currentAyahIteration = preservedIteration
+            }
+        case .advanceToNextAyah:
+            playNext()
+        case .stopPlayback:
+            isPlaying = false
+        }
+        return decision
+    }
+
     nonisolated public func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
         Task { @MainActor [weak self] in
             guard let self, self.audioPlayer === player else { return }
-            if flag && self.isContinuous { self.playNext() } else { self.isPlaying = false }
+            _ = self.handleAyahDidFinishPlaying(successfully: flag)
         }
     }
 }

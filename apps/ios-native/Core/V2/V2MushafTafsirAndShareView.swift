@@ -255,6 +255,8 @@ public struct V2MushafTafsirAndShareView: View {
             }
         }
         .background(palette.canvas.ignoresSafeArea())
+        .preferredColorScheme(palette.isLightPaper ? .light : .dark)
+        .environment(\.colorScheme, palette.isLightPaper ? .light : .dark)
         .environment(\.layoutDirection, l10n.layoutDirection)
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
@@ -263,11 +265,27 @@ public struct V2MushafTafsirAndShareView: View {
     // MARK: - (a) Surah + Ayah Header & Close Button
 
     private var actionSheetHeader: some View {
-        HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
+        let isSajdah = V2MushafCatalog.isSajdahAyah(ayah)
+        return HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
                 Text(headerTitle).font(.subheadline.weight(.bold)).foregroundStyle(palette.primaryInk).lineLimit(1)
-                Text(DigitFormatter.format(l10n.isArabic ? "صفحة \(ayah.page)" : "Page \(ayah.page)", useArabicIndic: useArabicIndicDigits))
-                    .font(.caption2.weight(.medium)).foregroundStyle(palette.secondaryInk)
+                HStack(spacing: 6) {
+                    Text(DigitFormatter.format(l10n.isArabic ? "صفحة \(ayah.page)" : "Page \(ayah.page)", useArabicIndic: useArabicIndicDigits))
+                        .font(.caption2.weight(.medium)).foregroundStyle(palette.secondaryInk)
+                    if isSajdah {
+                        HStack(spacing: 3) {
+                            Text("۩")
+                                .font(.caption2.weight(.bold))
+                            Text(l10n.t(.mushafSajdahTilawah))
+                                .font(.caption2.weight(.bold))
+                        }
+                        .foregroundStyle(palette.goldAccent)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(palette.surface, in: Capsule())
+                        .overlay(Capsule().strokeBorder(palette.goldAccent.opacity(0.5), lineWidth: 0.9))
+                    }
+                }
             }
             Spacer()
             Button { dismiss() } label: {

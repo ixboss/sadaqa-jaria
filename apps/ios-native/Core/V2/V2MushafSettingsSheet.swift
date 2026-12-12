@@ -24,16 +24,20 @@ public struct V2MushafSettingsSheet: View {
         V2MushafReadingTheme.resolved(rawValue: readingThemeRaw, fallbackPalette: palette)
     }
 
+    private var style: V2MushafSettingsStyle {
+        activeTheme.settingsStyle
+    }
+
     public var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 Text(l10n.isArabic ? "إعدادات القراءة" : "Reading Settings")
                     .font(.subheadline.weight(.bold))
-                    .foregroundStyle(palette.primaryInk)
+                    .foregroundStyle(style.primaryInk)
                 Spacer()
                 Button(l10n.t(.done)) { dismiss() }
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(palette.goldAccent)
+                    .foregroundStyle(style.goldAccent)
             }
 
             // 1. Live Reader Themes: Emerald Dark / OLED Pitch / Warm Paper / Sepia
@@ -49,25 +53,25 @@ public struct V2MushafSettingsSheet: View {
                                 .frame(width: 28, height: 28)
                                 .overlay(
                                     Circle().strokeBorder(
-                                        isSelected ? palette.goldAccent : palette.border,
+                                        isSelected ? style.goldAccent : style.border,
                                         lineWidth: isSelected ? 2.2 : 1
                                     )
                                 )
                             Text(l10n.isArabic ? theme.titleAr : theme.titleEn)
                                 .font(.caption2.weight(isSelected ? .bold : .medium))
-                                .foregroundStyle(isSelected ? palette.goldAccent : palette.secondaryInk)
+                                .foregroundStyle(isSelected ? style.goldAccent : style.sectionLabel)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.8)
                         }
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 6)
                         .background(
-                            isSelected ? palette.surface : palette.canvas.opacity(0.6),
+                            isSelected ? style.cardSurface : style.sheetBackground.opacity(0.6),
                             in: RoundedRectangle(cornerRadius: 12, style: .continuous)
                         )
                         .overlay(
                             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .strokeBorder(isSelected ? palette.goldAccent.opacity(0.75) : palette.border, lineWidth: 1)
+                                .strokeBorder(isSelected ? style.goldAccent.opacity(0.85) : style.border, lineWidth: isSelected ? 1.4 : 1)
                         )
                     }
                     .buttonStyle(.plain)
@@ -78,20 +82,17 @@ public struct V2MushafSettingsSheet: View {
             HStack(spacing: 8) {
                 Text(l10n.isArabic ? "نمط العرض" : "Layout")
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(palette.secondaryInk)
+                    .foregroundStyle(style.sectionLabel)
                 Spacer()
-                Picker(
-                    l10n.isArabic ? "نمط العرض" : "Layout",
-                    selection: Binding(
-                        get: { viewModel.readingMode },
-                        set: { viewModel.setReadingMode($0) }
-                    )
-                ) {
-                    Text(l10n.isArabic ? "مصحف ١٥ سطراً" : "15-Line").tag(V2MushafReadingMode.qpc15Line)
-                    Text(l10n.isArabic ? "نص متجاوب" : "Reflow").tag(V2MushafReadingMode.reflowDynamicType)
-                }
-                .pickerStyle(.segmented)
-                .frame(maxWidth: 210)
+                mushafSegmentedControl(
+                    options: [
+                        (V2MushafReadingMode.qpc15Line, l10n.isArabic ? "مصحف ١٥ سطراً" : "15-Line"),
+                        (V2MushafReadingMode.reflowDynamicType, l10n.isArabic ? "نص متجاوب" : "Reflow")
+                    ],
+                    selection: viewModel.readingMode,
+                    onSelect: { viewModel.setReadingMode($0) }
+                )
+                .frame(maxWidth: 224)
             }
 
             // 3. Page Turn Mode
@@ -99,26 +100,23 @@ public struct V2MushafSettingsSheet: View {
                 HStack(spacing: 8) {
                     Text(l10n.isArabic ? "تقليب الصفحات" : "Page Turn")
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(palette.secondaryInk)
+                        .foregroundStyle(style.sectionLabel)
                     Spacer()
-                    Picker(
-                        l10n.isArabic ? "تقليب الصفحات" : "Page Turn",
-                        selection: Binding(
-                            get: { preferredMode },
-                            set: { preferredTurnModeRaw = $0.rawValue }
-                        )
-                    ) {
-                        Text(l10n.isArabic ? "أفقي" : "Slide").tag(V2MushafPageTurnMode.horizontalSlide)
-                        Text(l10n.isArabic ? "ورقي" : "Curl").tag(V2MushafPageTurnMode.pageCurl)
-                        Text(l10n.isArabic ? "تلاشي" : "Fade").tag(V2MushafPageTurnMode.fastFade)
-                    }
-                    .pickerStyle(.segmented)
-                    .frame(maxWidth: 210)
+                    mushafSegmentedControl(
+                        options: [
+                            (V2MushafPageTurnMode.horizontalSlide, l10n.isArabic ? "أفقي" : "Slide"),
+                            (V2MushafPageTurnMode.pageCurl, l10n.isArabic ? "ورقي" : "Curl"),
+                            (V2MushafPageTurnMode.fastFade, l10n.isArabic ? "تلاشي" : "Fade")
+                        ],
+                        selection: preferredMode,
+                        onSelect: { preferredTurnModeRaw = $0.rawValue }
+                    )
+                    .frame(maxWidth: 224)
                 }
                 if isReduceMotionEnabled {
                     Text(l10n.t(.mushafReduceMotionNotice))
                         .font(.caption2)
-                        .foregroundStyle(palette.goldAccent)
+                        .foregroundStyle(style.goldAccent)
                         .lineLimit(1)
                 }
             }
@@ -130,17 +128,91 @@ public struct V2MushafSettingsSheet: View {
                     systemImage: "sun.max.fill"
                 )
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(palette.primaryInk)
+                .foregroundStyle(style.primaryInk)
             }
-            .tint(palette.emeraldAccent)
+            .toggleStyle(V2MushafHighContrastToggleStyle(style: style))
         }
         .padding(.horizontal, 18)
         .padding(.top, 16)
         .padding(.bottom, 12)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(palette.canvas.ignoresSafeArea())
+        .background(style.sheetBackground.ignoresSafeArea())
+        .preferredColorScheme(style.colorScheme)
+        .environment(\.colorScheme, style.colorScheme)
         .environment(\.layoutDirection, l10n.layoutDirection)
         .presentationDetents([.height(310)])
         .presentationDragIndicator(.visible)
+    }
+
+    private func mushafSegmentedControl<Value: Hashable>(
+        options: [(Value, String)],
+        selection: Value,
+        onSelect: @escaping (Value) -> Void
+    ) -> some View {
+        HStack(spacing: 3) {
+            ForEach(options, id: \.0) { item in
+                let isSelected = (item.0 == selection)
+                Button {
+                    onSelect(item.0)
+                } label: {
+                    Text(item.1)
+                        .font(.caption.weight(isSelected ? .bold : .semibold))
+                        .foregroundStyle(isSelected ? style.segmentedSelectedForeground : style.segmentedUnselectedForeground)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                        .padding(.horizontal, 6)
+                        .background(
+                            isSelected ? style.segmentedSelectedBackground : Color.clear,
+                            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        )
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+            }
+        }
+        .padding(3)
+        .background(style.segmentedTrack, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(style.border, lineWidth: 1)
+        )
+    }
+}
+
+private struct V2MushafHighContrastToggleStyle: ToggleStyle {
+    let style: V2MushafSettingsStyle
+
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 12) {
+            configuration.label
+            Spacer()
+            Button {
+                withAnimation(.easeInOut(duration: 0.16)) {
+                    configuration.isOn.toggle()
+                }
+            } label: {
+                ZStack(alignment: configuration.isOn ? .trailing : .leading) {
+                    Capsule(style: .continuous)
+                        .fill(configuration.isOn ? style.toggleOnTrack : style.toggleOffTrack)
+                        .overlay(
+                            Capsule(style: .continuous)
+                                .strokeBorder(configuration.isOn ? style.toggleOnTrack : style.toggleOffBorder, lineWidth: 1)
+                        )
+                        .frame(width: 48, height: 28)
+
+                    Circle()
+                        .fill(configuration.isOn ? style.toggleThumbOn : style.toggleThumbOff)
+                        .frame(width: 22, height: 22)
+                        .padding(3)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(configuration.isOn ? "On" : "Off")
+            .accessibilityAddTraits(.isButton)
+        }
     }
 }

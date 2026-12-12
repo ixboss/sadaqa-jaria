@@ -10,6 +10,7 @@
 // ============================================================================
 
 import Foundation
+import SwiftUI
 import XCTest
 @testable import SadaqaJaria
 
@@ -275,5 +276,186 @@ final class V2Slice17MushafTests: XCTestCase {
         let rendered = V2AyahShareCardRenderer.renderUIImage(payload: payload, palette: AtharTheme.light)
         XCTAssertNotNil(rendered)
         #endif
+    }
+
+    // MARK: - 7. Reading Settings Light/Sepia WCAG Contrast & Keep Screen Awake Lifecycle
+
+    func testReadingSettingsAllThemesWCAGContrastAndIdleTimerLifecycle() {
+        XCTAssertEqual(V2MushafReadingTheme.allCases.count, 4)
+
+        for theme in V2MushafReadingTheme.allCases {
+            let style = theme.settingsStyle
+            XCTAssertEqual(style.colorScheme, theme.isDark ? .dark : .light, "ColorScheme mismatch for \(theme.rawValue)")
+
+            XCTAssertGreaterThanOrEqual(
+                AtharTheme.contrastRatio(foregroundHex: style.primaryInkHex, backgroundHex: style.sheetBackgroundHex),
+                4.5,
+                "Primary ink contrast < 4.5:1 for \(theme.rawValue)"
+            )
+            XCTAssertGreaterThanOrEqual(
+                AtharTheme.contrastRatio(foregroundHex: style.sectionLabelHex, backgroundHex: style.sheetBackgroundHex),
+                4.5,
+                "Section label contrast < 4.5:1 for \(theme.rawValue)"
+            )
+            XCTAssertGreaterThanOrEqual(
+                AtharTheme.contrastRatio(foregroundHex: style.goldAccentHex, backgroundHex: style.sheetBackgroundHex),
+                4.5,
+                "Gold accent contrast < 4.5:1 for \(theme.rawValue)"
+            )
+            XCTAssertGreaterThanOrEqual(
+                AtharTheme.contrastRatio(foregroundHex: style.segmentedSelectedForegroundHex, backgroundHex: style.segmentedSelectedBackgroundHex),
+                4.5,
+                "Selected segmented pill contrast < 4.5:1 for \(theme.rawValue)"
+            )
+            XCTAssertGreaterThanOrEqual(
+                AtharTheme.contrastRatio(foregroundHex: style.segmentedUnselectedForegroundHex, backgroundHex: style.segmentedTrackHex),
+                4.5,
+                "Unselected segmented pill contrast < 4.5:1 for \(theme.rawValue)"
+            )
+            XCTAssertGreaterThanOrEqual(
+                AtharTheme.contrastRatio(foregroundHex: style.toggleThumbOnHex, backgroundHex: style.toggleOnTrackHex),
+                4.5,
+                "Toggle ON track/thumb contrast < 4.5:1 for \(theme.rawValue)"
+            )
+            XCTAssertGreaterThanOrEqual(
+                AtharTheme.contrastRatio(foregroundHex: style.toggleThumbOffHex, backgroundHex: style.toggleOffTrackHex),
+                4.5,
+                "Toggle OFF track/thumb contrast < 4.5:1 for \(theme.rawValue)"
+            )
+            XCTAssertNotEqual(style.segmentedSelectedBackgroundHex, style.segmentedTrackHex)
+            XCTAssertNotEqual(style.toggleOnTrackHex, style.toggleOffTrackHex)
+
+            if !theme.isDark {
+                // Warm Paper & Sepia: OFF toggle track must remain clearly visible against light sheet background (no white-on-white).
+                XCTAssertGreaterThanOrEqual(
+                    AtharTheme.contrastRatio(foregroundHex: style.toggleOffTrackHex, backgroundHex: style.sheetBackgroundHex),
+                    4.5,
+                    "Light/Sepia toggle OFF track must contrast >= 4.5:1 against sheet background for \(theme.rawValue)"
+                )
+            }
+        }
+
+        // Keep Screen Awake lifecycle scoping: active ONLY when visible + enabled + scenePhase == .active
+        XCTAssertTrue(V2MushafPagerView.shouldDisableIdleTimer(keepScreenAwake: true, scenePhase: .active, isVisible: true))
+        XCTAssertFalse(V2MushafPagerView.shouldDisableIdleTimer(keepScreenAwake: false, scenePhase: .active, isVisible: true))
+        XCTAssertFalse(V2MushafPagerView.shouldDisableIdleTimer(keepScreenAwake: true, scenePhase: .inactive, isVisible: true))
+        XCTAssertFalse(V2MushafPagerView.shouldDisableIdleTimer(keepScreenAwake: true, scenePhase: .background, isVisible: true))
+        XCTAssertFalse(V2MushafPagerView.shouldDisableIdleTimer(keepScreenAwake: true, scenePhase: .active, isVisible: false))
+    }
+
+    // MARK: - 8. Audio Playback Speed (0.75x..1.5x) & Ayah Repeat Transitions
+
+    @MainActor
+    func testAudioPlaybackSpeedAndAyahRepeatStateTransitions() throws {
+        XCTAssertEqual(V2QuranPlaybackSpeed.allCases.map(\.rawValue), [0.75, 1.0, 1.25, 1.5])
+        XCTAssertEqual(V2QuranAyahRepeatMode.allCases, [.off, .three, .five, .infinite])
+
+        let suiteName = "sadaqa.test.audioSpeedRepeat.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let player = V2QuranAudioPlayer(userDefaults: defaults)
+        XCTAssertEqual(player.playbackSpeed, .x100)
+        XCTAssertEqual(player.repeatMode, .off)
+        XCTAssertNil(player.repeatBadgeText(useArabicIndic: false))
+
+        player.setPlaybackSpeed(.x125)
+        player.setRepeatMode(.three)
+        XCTAssertEqual(player.playbackSpeed, .x125)
+        XCTAssertEqual(player.repeatMode, .three)
+        XCTAssertEqual(player.repeatBadgeText(useArabicIndic: false), "1/3")
+        XCTAssertEqual(player.repeatBadgeText(useArabicIndic: true), "١/٣")
+
+        // Verify persistence across re-instantiation
+        let reloaded = V2QuranAudioPlayer(userDefaults: defaults)
+        XCTAssertEqual(reloaded.playbackSpeed, .x125)
+        XCTAssertEqual(reloaded.repeatMode, .three)
+
+        reloaded.setRepeatMode(.infinite)
+        XCTAssertEqual(reloaded.repeatBadgeText(useArabicIndic: false), "∞")
+
+        // Pure repeat state transitions: Off / 3x / 5x / Infinite
+        XCTAssertEqual(V2QuranAudioPlayer.completionDecision(repeatMode: .off, completedIterations: 1, isContinuous: true), .advanceToNextAyah)
+        XCTAssertEqual(V2QuranAudioPlayer.completionDecision(repeatMode: .off, completedIterations: 1, isContinuous: false), .stopPlayback)
+
+        XCTAssertEqual(V2QuranAudioPlayer.completionDecision(repeatMode: .three, completedIterations: 1, isContinuous: true), .replayCurrentAyah(nextIteration: 2))
+        XCTAssertEqual(V2QuranAudioPlayer.completionDecision(repeatMode: .three, completedIterations: 2, isContinuous: true), .replayCurrentAyah(nextIteration: 3))
+        XCTAssertEqual(V2QuranAudioPlayer.completionDecision(repeatMode: .three, completedIterations: 3, isContinuous: true), .advanceToNextAyah)
+        XCTAssertEqual(V2QuranAudioPlayer.completionDecision(repeatMode: .three, completedIterations: 3, isContinuous: false), .stopPlayback)
+
+        XCTAssertEqual(V2QuranAudioPlayer.completionDecision(repeatMode: .five, completedIterations: 4, isContinuous: true), .replayCurrentAyah(nextIteration: 5))
+        XCTAssertEqual(V2QuranAudioPlayer.completionDecision(repeatMode: .five, completedIterations: 5, isContinuous: true), .advanceToNextAyah)
+        XCTAssertEqual(V2QuranAudioPlayer.completionDecision(repeatMode: .five, completedIterations: 5, isContinuous: false), .stopPlayback)
+
+        XCTAssertEqual(V2QuranAudioPlayer.completionDecision(repeatMode: .infinite, completedIterations: 1, isContinuous: true), .replayCurrentAyah(nextIteration: 2))
+        XCTAssertEqual(V2QuranAudioPlayer.completionDecision(repeatMode: .infinite, completedIterations: 99, isContinuous: false), .replayCurrentAyah(nextIteration: 100))
+    }
+
+    // MARK: - 9. Offline 15 Tilawah Sajdah Metadata & Rub' al-Hizb Quarter Formatting
+
+    func testCanonical15SajdahAyahsAndRubAlHizbQuarterFormatting() {
+        let canonical15: [(Int, Int)] = [
+            (7, 206), (13, 15), (16, 50), (17, 109), (19, 58),
+            (22, 18), (22, 77), (25, 60), (27, 26), (32, 15),
+            (38, 24), (41, 38), (53, 62), (84, 21), (96, 19)
+        ]
+        XCTAssertEqual(V2MushafCatalog.sajdahAyahs.count, 15)
+
+        for (surah, ayah) in canonical15 {
+            XCTAssertTrue(
+                V2MushafCatalog.isSajdahAyah(surah: surah, ayah: ayah),
+                "Expected canonical Sajdah ayah \(surah):\(ayah) to return true"
+            )
+        }
+
+        let nonSajdah: [(Int, Int)] = [
+            (1, 1), (2, 255), (7, 205), (13, 14), (22, 19), (32, 14), (53, 61), (96, 18), (114, 6)
+        ]
+        for (surah, ayah) in nonSajdah {
+            XCTAssertFalse(
+                V2MushafCatalog.isSajdahAyah(surah: surah, ayah: ayah),
+                "Expected non-Sajdah ayah \(surah):\(ayah) to return false"
+            )
+        }
+
+        let sajdahAyah = V2MushafAyah(
+            ayahNumber: 3518, surah: 32, numberInSurah: 15, page: 416,
+            surahNameAr: "سورة السجدة", surahNameEn: "As-Sajdah",
+            textQPCHafs: "إِنَّمَا يُؤْمِنُ بِآيَاتِنَا", codeV1Glyphs: ""
+        )
+        let normalAyah = V2MushafAyah(
+            ayahNumber: 1, surah: 1, numberInSurah: 1, page: 1,
+            surahNameAr: "سورة الفاتحة", surahNameEn: "Al-Fatihah",
+            textQPCHafs: "بِسْمِ ٱللَّهِ", codeV1Glyphs: ""
+        )
+        let sajdahPage = V2MushafPageData(
+            pageNumber: 416, juz: 21, hizb: 42, surahNumber: 32,
+            surahNameAr: "سورة السجدة", surahNameEn: "As-Sajdah",
+            lines: [], ayahs: [sajdahAyah]
+        )
+        let normalPage = V2MushafPageData(
+            pageNumber: 1, juz: 1, hizb: 1, surahNumber: 1,
+            surahNameAr: "سورة الفاتحة", surahNameEn: "Al-Fatihah",
+            lines: [], ayahs: [normalAyah]
+        )
+        XCTAssertTrue(V2MushafCatalog.isSajdahAyah(sajdahAyah))
+        XCTAssertFalse(V2MushafCatalog.isSajdahAyah(normalAyah))
+        XCTAssertTrue(V2MushafCatalog.pageContainsSajdah(sajdahPage))
+        XCTAssertFalse(V2MushafCatalog.pageContainsSajdah(normalPage))
+
+        // Rub' al-Hizb quarter labels across all 4 quarters in a Juz (e.g., Juz 2: pages 22..41)
+        let q1 = V2MushafCatalog.rubQuarter(forPage: 22)
+        let q2 = V2MushafCatalog.rubQuarter(forPage: 25)
+        let q3 = V2MushafCatalog.rubQuarter(forPage: 27)
+        let q4 = V2MushafCatalog.rubQuarter(forPage: 30)
+        XCTAssertEqual(q1.rubQuarter, .hizbStart)
+        XCTAssertEqual(q2.rubQuarter, .rub)
+        XCTAssertEqual(q3.rubQuarter, .nisf)
+        XCTAssertEqual(q4.rubQuarter, .thalathatArba)
+
+        XCTAssertEqual(V2MushafCatalog.formattedHizbQuarterLabel(forPage: 22, isArabic: true, useArabicIndicDigits: true), "بداية الحزب ٣")
+        XCTAssertEqual(V2MushafCatalog.formattedHizbQuarterLabel(forPage: 25, isArabic: true, useArabicIndicDigits: false), "ربع الحزب 3")
+        XCTAssertEqual(V2MushafCatalog.formattedHizbQuarterLabel(forPage: 27, isArabic: false, useArabicIndicDigits: false), "Hizb 3 · Nisf")
+        XCTAssertEqual(V2MushafCatalog.formattedHizbQuarterLabel(forPage: 30, isArabic: false, useArabicIndicDigits: false), "Hizb 3 · Thalathat Arba'")
     }
 }

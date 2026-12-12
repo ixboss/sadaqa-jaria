@@ -228,12 +228,27 @@ public struct V2MushafPageCanvas: View {
 
     private func cleanTopHeaderChrome(horizontalMargin: CGFloat = 12) -> some View {
         let surahTitle = pageData.surahNameAr.isEmpty ? V2MushafCatalog.surah(forPage: pageData.pageNumber).nameAr : pageData.surahNameAr
-        return HStack {
+        let hasSajdah = V2MushafCatalog.pageContainsSajdah(pageData)
+        return HStack(spacing: 6) {
             Text(surahTitle)
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(palette.goldAccent)
                 .lineLimit(1)
             Spacer(minLength: 8)
+            if hasSajdah {
+                HStack(spacing: 3) {
+                    Text("۩")
+                        .font(.caption2.weight(.bold))
+                    Text("سجدة")
+                        .font(.system(size: 10, weight: .bold))
+                }
+                .foregroundStyle(palette.goldAccent)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 1.5)
+                .background(palette.surface, in: Capsule())
+                .overlay(Capsule().strokeBorder(palette.goldAccent.opacity(0.45), lineWidth: 0.8))
+                .accessibilityLabel("سجدة تلاوة")
+            }
             Text(DigitFormatter.format("الجزء \(pageData.juz)", useArabicIndic: useArabicIndicDigits))
                 .font(.caption2.weight(.semibold))
                 .foregroundStyle(palette.secondaryInk)
@@ -243,10 +258,17 @@ public struct V2MushafPageCanvas: View {
     }
 
     private func cleanBottomPagePill(horizontalMargin: CGFloat = 12) -> some View {
-        HStack {
-            Text(DigitFormatter.format("الحزب \(pageData.hizb)", useArabicIndic: useArabicIndicDigits))
+        let hizbQuarterText = V2MushafCatalog.formattedHizbQuarterLabel(
+            forPage: pageData.pageNumber,
+            overrideHizb: pageData.hizb,
+            isArabic: true,
+            useArabicIndicDigits: useArabicIndicDigits
+        )
+        return HStack {
+            Text(hizbQuarterText)
                 .font(.caption2.weight(.medium))
                 .foregroundStyle(palette.secondaryInk)
+                .lineLimit(1)
                 .atharMonospacedDigits()
             Spacer()
             Text(DigitFormatter.format("\(pageData.pageNumber)", useArabicIndic: useArabicIndicDigits))

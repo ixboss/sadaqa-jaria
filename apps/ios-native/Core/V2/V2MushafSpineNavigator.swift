@@ -25,7 +25,74 @@ public struct V2SurahMeta: Identifiable, Equatable, Sendable {
     }
 }
 
+public struct V2SajdahAyahRef: Hashable, Sendable {
+    public let surah: Int
+    public let ayah: Int
+
+    public init(surah: Int, ayah: Int) {
+        self.surah = surah
+        self.ayah = ayah
+    }
+}
+
+public enum V2MushafRubQuarter: Int, CaseIterable, Equatable, Sendable {
+    case hizbStart = 1
+    case rub = 2
+    case nisf = 3
+    case thalathatArba = 4
+
+    public var labelAr: String {
+        switch self {
+        case .hizbStart: return "بداية الحزب"
+        case .rub: return "ربع الحزب"
+        case .nisf: return "نصف الحزب"
+        case .thalathatArba: return "ثلاثة أرباع الحزب"
+        }
+    }
+
+    public var labelEn: String {
+        switch self {
+        case .hizbStart: return "Hizb Start"
+        case .rub: return "Rub'"
+        case .nisf: return "Nisf"
+        case .thalathatArba: return "Thalathat Arba'"
+        }
+    }
+}
+
 public enum V2MushafCatalog {
+    /// Canonical offline 15 Tilawah Sajdah Surah:Ayah pairs.
+    public static let sajdahAyahs: [V2SajdahAyahRef] = [
+        .init(surah: 7, ayah: 206),
+        .init(surah: 13, ayah: 15),
+        .init(surah: 16, ayah: 50),
+        .init(surah: 17, ayah: 109),
+        .init(surah: 19, ayah: 58),
+        .init(surah: 22, ayah: 18),
+        .init(surah: 22, ayah: 77),
+        .init(surah: 25, ayah: 60),
+        .init(surah: 27, ayah: 26),
+        .init(surah: 32, ayah: 15),
+        .init(surah: 38, ayah: 24),
+        .init(surah: 41, ayah: 38),
+        .init(surah: 53, ayah: 62),
+        .init(surah: 84, ayah: 21),
+        .init(surah: 96, ayah: 19)
+    ]
+
+    private static let sajdahAyahSet: Set<V2SajdahAyahRef> = Set(sajdahAyahs)
+
+    public static func isSajdahAyah(surah: Int, ayah: Int) -> Bool {
+        sajdahAyahSet.contains(.init(surah: surah, ayah: ayah))
+    }
+
+    public static func isSajdahAyah(_ ayah: V2MushafAyah) -> Bool {
+        isSajdahAyah(surah: Int(ayah.surah), ayah: Int(ayah.numberInSurah))
+    }
+
+    public static func pageContainsSajdah(_ pageData: V2MushafPageData) -> Bool {
+        pageData.ayahs.contains(where: { isSajdahAyah($0) })
+    }
     /// Canonical 30-Juz start pages in the 604-page Madina Mushaf.
     public static let juzStartPages: [Int] = [
         1, 22, 42, 62, 82, 102, 121, 142, 162, 182,
@@ -68,6 +135,32 @@ public enum V2MushafCatalog {
         let resolvedHizb = (overrideHizb ?? 0) > 0 ? min(60, max(1, overrideHizb!)) : computedHizb
         let quarter = (eighth % 4) + 1
         return (resolvedJuz, resolvedHizb, quarter)
+    }
+
+    /// Exact Rub' al-Hizb quarter (Hizb Start / Rub' / Nisf / Thalathat Arba') derived offline.
+    public static func rubQuarter(forPage page: Int, overrideHizb: Int? = nil) -> (juz: Int, hizb: Int, rubQuarter: V2MushafRubQuarter) {
+        let meta = hizbAndQuarter(forPage: page, overrideHizb: overrideHizb)
+        let rub = V2MushafRubQuarter(rawValue: meta.quarter) ?? .hizbStart
+        return (meta.juz, meta.hizb, rub)
+    }
+
+    /// Concise bilingual Hizb & Rub' al-Hizb metadata label for Mushaf header/footer pills.
+    public static func formattedHizbQuarterLabel(
+        forPage page: Int,
+        overrideHizb: Int? = nil,
+        isArabic: Bool,
+        useArabicIndicDigits: Bool
+    ) -> String {
+        let meta = rubQuarter(forPage: page, overrideHizb: overrideHizb)
+        let raw: String
+        if isArabic {
+            raw = "\(meta.rubQuarter.labelAr) \(meta.hizb)"
+        } else {
+            raw = meta.rubQuarter == .hizbStart
+                ? "Hizb \(meta.hizb) · Start"
+                : "Hizb \(meta.hizb) · \(meta.rubQuarter.labelEn)"
+        }
+        return DigitFormatter.format(raw, useArabicIndic: useArabicIndicDigits)
     }
 
     private static let rawTuples: [(Int, String, String, Bool, Int, Int)] = [
