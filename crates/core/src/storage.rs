@@ -7,10 +7,10 @@ use std::fs;
 use std::path::Path;
 
 pub use crate::storage_models::{
-    AthkarGroupRecord, AthkarItemRecord, AthkarSearchHit, AyahRecord, AyahSearchHit,
-    AyahTafsirRecord, BookmarkRecord, CitySearchHit, ExemptionRange, MushafAyahRecord,
-    MushafLineRecord, MushafPageRecord, SalahLogEntry, SalahName, SalahStatus, SearchHitRecord,
-    StoragePort, SurahRecord, UserProgress, WidgetPrayerItem, WidgetSnapshot,
+    AthkarGroupRecord, AthkarItemRecord, AthkarSearchHit, AyahHighlightRecord, AyahNoteRecord,
+    AyahRecord, AyahSearchHit, AyahTafsirRecord, BookmarkRecord, CitySearchHit, ExemptionRange,
+    MushafAyahRecord, MushafLineRecord, MushafPageRecord, SalahLogEntry, SalahName, SalahStatus,
+    SearchHitRecord, StoragePort, SurahRecord, UserProgress, WidgetPrayerItem, WidgetSnapshot,
     read_widget_snapshot_json, write_widget_snapshot_json,
 };
 
@@ -58,6 +58,10 @@ impl SqliteStorage {
 
     pub fn user_conn(&self) -> &Connection {
         &self.user
+    }
+
+    pub fn user_conn_mut(&mut self) -> &mut Connection {
+        &mut self.user
     }
 
     fn validate_page(page: u32) -> CoreResult<()> {
@@ -637,6 +641,152 @@ impl StoragePort for SqliteStorage {
         rows.collect::<Result<Vec<_>, _>>().map_err(CoreError::from)
     }
 
+    fn upsert_ayah_note(&self, note: &AyahNoteRecord) -> CoreResult<()> {
+        if !(1..=114).contains(&note.surah_number) || note.ayah_number == 0 {
+            return Err(CoreError::InvalidInput(format!(
+                "invalid surah:ayah {}:{}",
+                note.surah_number, note.ayah_number
+            )));
+        }
+        Self::validate_page(note.page_number)?;
+        let trimmed = note.text.trim();
+        if trimmed.is_empty() {
+            return Err(CoreError::InvalidInput("ayah note text must not be empty".into()));
+        }
+        let id = if note.id.trim().is_empty() {
+            format!("{}:{}", note.surah_number, note.ayah_number)
+        } else {
+            note.id.trim().to_string()
+        };
+        self.user.execute(
+            "INSERT INTO ayah_notes (id, surah_number, ayah_number, page_number, text, created_at_ms, updated_at_ms)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT(surah_number, ayah_number) DO UPDATE SET
+               id = excluded.id,
+               page_number = excluded.page_number,
+               text = excluded.text,
+               updated_at_ms = excluded.updated_at_ms",
+            params![
+                id,
+                note.surah_number,
+                note.ayah_number,
+                note.page_number,
+                trimmed,
+                note.created_at_ms,
+                note.updated_at_ms
+            ],
+        )?;
+        Ok(())
+    }
+
+    fn delete_ayah_note(&self, surah_number: u32, ayah_number: u32) -> CoreResult<bool> {
+        if !(1..=114).contains(&surah_number) || ayah_number == 0 {
+            return Err(CoreError::InvalidInput(format!(
+                "invalid surah:ayah {surah_number}:{ayah_number}"
+            )));
+        }
+        let affected = self.user.execute(
+            "DELETE FROM ayah_notes WHERE surah_number = ?1 AND ayah_number = ?2",
+            params![surah_number, ayah_number],
+        )?;
+        Ok(affected > 0)
+    }
+
+    fn list_ayah_notes(&self) -> CoreResult<Vec<AyahNoteRecord>> {
+        let mut stmt = self.user.prepare(
+            "SELECT id, surah_number, ayah_number, page_number, text, created_at_ms, updated_at_ms
+             FROM ayah_notes ORDER BY surah_number ASC, ayah_number ASC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok(AyahNoteRecord {
+                id: row.get(0)?,
+                surah_number: row.get(1)?,
+                ayah_number: row.get(2)?,
+                page_number: row.get(3)?,
+                text: row.get(4)?,
+                created_at_ms: row.get(5)?,
+                updated_at_ms: row.get(6)?,
+            })
+        })?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(CoreError::from)
+    }
+
+    fn upsert_ayah_highlight(&self, h: &AyahHighlightRecord) -> CoreResult<()> {
+        if !(1..=114).contains(&h.surah_number) || h.ayah_number == 0 {
+            return Err(CoreError::InvalidInput(format!(
+                "invalid surah:ayah {}:{}",
+                h.surah_number, h.ayah_number
+            )));
+        }
+        Self::validate_page(h.page_number)?;
+        let id = if h.id.trim().is_empty() {
+            format!("{}:{}", h.surah_number, h.ayah_number)
+        } else {
+            h.id.trim().to_string()
+        };
+        self.user.execute(
+            "INSERT INTO ayah_highlights (id, surah_number, ayah_number, page_number, color_key, created_at_ms, updated_at_ms)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT(surah_number, ayah_number) DO UPDATE SET
+               id = excluded.id,
+               page_number = excluded.page_number,
+               color_key = excluded.color_key,
+               updated_at_ms = excluded.updated_at_ms",
+            params![
+                id,
+                h.surah_number,
+                h.ayah_number,
+                h.page_number,
+                h.color_key,
+                h.created_at_ms,
+                h.updated_at_ms
+            ],
+        )?;
+        Ok(())
+    }
+
+    fn list_ayah_highlights(&self) -> CoreResult<Vec<AyahHighlightRecord>> {
+        let mut stmt = self.user.prepare(
+            "SELECT id, surah_number, ayah_number, page_number, color_key, created_at_ms, updated_at_ms
+             FROM ayah_highlights ORDER BY surah_number ASC, ayah_number ASC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok(AyahHighlightRecord {
+                id: row.get(0)?,
+                surah_number: row.get(1)?,
+                ayah_number: row.get(2)?,
+                page_number: row.get(3)?,
+                color_key: row.get(4)?,
+                created_at_ms: row.get(5)?,
+                updated_at_ms: row.get(6)?,
+            })
+        })?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(CoreError::from)
+    }
+
+    fn set_preference(&self, key: &str, value_json: &str, updated_at_ms: i64) -> CoreResult<()> {
+        if key.trim().is_empty() {
+            return Err(CoreError::InvalidInput("preference key must not be empty".into()));
+        }
+        self.user.execute(
+            "INSERT INTO user_preferences (key, value_json, updated_at_ms) VALUES (?1, ?2, ?3)
+             ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at_ms = excluded.updated_at_ms",
+            params![key, value_json, updated_at_ms],
+        )?;
+        Ok(())
+    }
+
+    fn get_preference(&self, key: &str) -> CoreResult<Option<String>> {
+        self.user
+            .query_row(
+                "SELECT value_json FROM user_preferences WHERE key = ?1",
+                params![key],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(CoreError::from)
+    }
+
     fn set_setting(&self, key: &str, value_json: &str, updated_at: i64) -> CoreResult<()> {
         self.user.execute(
             "INSERT INTO user_settings (key, value, updated_at) VALUES (?1, ?2, ?3)
@@ -709,6 +859,34 @@ impl StoragePort for SqliteStorage {
             });
         }
         Ok(out)
+    }
+
+    fn upsert_exemption_range(&self, range: &ExemptionRange) -> CoreResult<()> {
+        if range.uuid.trim().is_empty() || range.start_date.trim().is_empty() {
+            return Err(CoreError::InvalidInput(
+                "exemption range uuid and start_date must not be empty".into(),
+            ));
+        }
+        self.user.execute(
+            "INSERT INTO exemption_ranges (uuid, start_date, end_date, reason, created_at, updated_at, deleted)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT(uuid) DO UPDATE SET
+               start_date = excluded.start_date,
+               end_date = excluded.end_date,
+               reason = excluded.reason,
+               updated_at = excluded.updated_at,
+               deleted = excluded.deleted",
+            params![
+                range.uuid,
+                range.start_date,
+                range.end_date,
+                range.reason,
+                range.created_at,
+                range.updated_at,
+                i32::from(range.deleted)
+            ],
+        )?;
+        Ok(())
     }
 
     fn list_exemption_ranges(&self) -> CoreResult<Vec<ExemptionRange>> {

@@ -4,7 +4,17 @@
 -- referential bounds enforced via CHECK constraints + Rust StoragePort.
 -- ============================================================================
 
+PRAGMA journal_mode = WAL;
 PRAGMA foreign_keys = ON;
+
+CREATE TABLE IF NOT EXISTS schema_version (
+  version     INTEGER PRIMARY KEY CHECK (version >= 1),
+  applied_at  INTEGER NOT NULL DEFAULT 0,
+  description TEXT    NOT NULL DEFAULT ''
+);
+
+INSERT OR IGNORE INTO schema_version (version, applied_at, description) VALUES
+  (1, 0, 'sadaqa-user-db-v1');
 
 CREATE TABLE IF NOT EXISTS user_meta (
   key   TEXT PRIMARY KEY,
@@ -194,3 +204,75 @@ CREATE TABLE IF NOT EXISTS exemption_ranges (
   deleted    INTEGER NOT NULL DEFAULT 0 CHECK (deleted IN (0,1))
 );
 CREATE INDEX IF NOT EXISTS idx_exemption_ranges_dates ON exemption_ranges(start_date, end_date);
+
+-- ============================================================================
+-- WAVE 1 UNIFIED CROSS-PLATFORM TABLES (iOS V1.0 + Android Compose + Desktop)
+-- Idempotent additive tables; Rust crates/core is sole writer.
+-- ============================================================================
+
+-- 15. Ayah-level highlights (surah:ayah keyed)
+CREATE TABLE IF NOT EXISTS ayah_highlights (
+  id            TEXT    PRIMARY KEY,
+  surah_number  INTEGER NOT NULL CHECK (surah_number BETWEEN 1 AND 114),
+  ayah_number   INTEGER NOT NULL CHECK (ayah_number >= 1),
+  page_number   INTEGER NOT NULL CHECK (page_number BETWEEN 1 AND 604),
+  color_key     TEXT    NOT NULL DEFAULT 'gold' CHECK (color_key IN ('gold','emerald','rose','sky','amber','none')),
+  created_at_ms INTEGER NOT NULL,
+  updated_at_ms INTEGER NOT NULL,
+  UNIQUE(surah_number, ayah_number)
+);
+CREATE INDEX IF NOT EXISTS idx_ayah_highlights_page ON ayah_highlights(page_number);
+
+-- 16. Personal Ayah Tadabbur notes (unique per surah:ayah)
+CREATE TABLE IF NOT EXISTS ayah_notes (
+  id            TEXT    PRIMARY KEY,
+  surah_number  INTEGER NOT NULL CHECK (surah_number BETWEEN 1 AND 114),
+  ayah_number   INTEGER NOT NULL CHECK (ayah_number >= 1),
+  page_number   INTEGER NOT NULL CHECK (page_number BETWEEN 1 AND 604),
+  text          TEXT    NOT NULL CHECK (length(trim(text)) > 0),
+  created_at_ms INTEGER NOT NULL,
+  updated_at_ms INTEGER NOT NULL,
+  UNIQUE(surah_number, ayah_number)
+);
+CREATE INDEX IF NOT EXISTS idx_ayah_notes_page ON ayah_notes(page_number);
+
+-- 17. Reading progress (current page, daily wird, khatmah state)
+CREATE TABLE IF NOT EXISTS reading_progress (
+  id                      TEXT    PRIMARY KEY DEFAULT 'default',
+  current_page            INTEGER NOT NULL DEFAULT 1 CHECK (current_page BETWEEN 1 AND 604),
+  daily_wird_pages        INTEGER NOT NULL DEFAULT 20 CHECK (daily_wird_pages BETWEEN 1 AND 604),
+  khatmah_target_days     INTEGER NOT NULL DEFAULT 30 CHECK (khatmah_target_days BETWEEN 1 AND 365),
+  khatmah_completed_pages INTEGER NOT NULL DEFAULT 0 CHECK (khatmah_completed_pages BETWEEN 0 AND 604),
+  updated_at_ms           INTEGER NOT NULL DEFAULT 0
+);
+
+-- 18. Tasbih state (unified cross-platform counter state)
+CREATE TABLE IF NOT EXISTS tasbih_state (
+  id             TEXT    PRIMARY KEY,
+  label_ar       TEXT    NOT NULL,
+  dhikr_text     TEXT    NOT NULL DEFAULT '',
+  target         INTEGER NOT NULL DEFAULT 33 CHECK (target BETWEEN 1 AND 100000),
+  count          INTEGER NOT NULL DEFAULT 0 CHECK (count >= 0),
+  total_lifetime INTEGER NOT NULL DEFAULT 0 CHECK (total_lifetime >= 0),
+  sort_order     INTEGER NOT NULL DEFAULT 0,
+  updated_at_ms  INTEGER NOT NULL DEFAULT 0
+);
+
+-- 19. Personal Duas (offline user-authored supplications)
+CREATE TABLE IF NOT EXISTS personal_duas (
+  id            TEXT    PRIMARY KEY,
+  title         TEXT    NOT NULL DEFAULT '',
+  body          TEXT    NOT NULL CHECK (length(trim(body)) > 0),
+  category      TEXT    NOT NULL DEFAULT 'general',
+  pinned        INTEGER NOT NULL DEFAULT 0 CHECK (pinned IN (0,1)),
+  created_at_ms INTEGER NOT NULL,
+  updated_at_ms INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_personal_duas_updated ON personal_duas(updated_at_ms DESC);
+
+-- 20. User preferences (JSON key/value: alerts, digits 123/Arabic-Indic, audio speed/repeat, theme)
+CREATE TABLE IF NOT EXISTS user_preferences (
+  key           TEXT    PRIMARY KEY,
+  value_json    TEXT    NOT NULL,
+  updated_at_ms INTEGER NOT NULL DEFAULT 0
+) WITHOUT ROWID;

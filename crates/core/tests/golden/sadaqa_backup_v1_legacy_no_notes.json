@@ -1,0 +1,40 @@
+{
+  "format": "sadaqa",
+  "payload": {
+    "bookmarks": [
+      {
+        "ayahNumber": 1,
+        "createdAt": 1773900000000,
+        "deleted": false,
+        "labelAr": "الفاتحة",
+        "lineNumber": 1,
+        "page": 1,
+        "updatedAt": 1773950000000,
+        "uuid": "bm-legacy-1"
+      }
+    ],
+    "exportedAtMs": 1774000000000,
+    "khatmah": {
+      "completedPages": 10,
+      "targetDays": 30
+    },
+    "preferences": {
+      "hijriMaghribRollover": true,
+      "hijriOffsetDays": 0,
+      "useArabicIndicDigits": false
+    },
+    "salahLog": [
+      {
+        "dayKey": "2026-03-20",
+        "deleted": false,
+        "loggedAt": 1773990000000,
+        "prayerName": "maghrib",
+        "status": "prayed",
+        "updatedAt": 1773990000000,
+        "uuid": "salah-legacy-1"
+      }
+    ]
+  },
+  "schemaVersion": 1,
+  "sha256": "89b4a8ee91b04d93a74b9fd79be1ae8adec94a0a517f766e747cec1dde8bb47d"
+}

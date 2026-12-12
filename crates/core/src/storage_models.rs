@@ -80,6 +80,28 @@ pub struct BookmarkRecord {
     pub deleted: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AyahNoteRecord {
+    pub id: String,
+    pub surah_number: u32,
+    pub ayah_number: u32,
+    pub page_number: u32,
+    pub text: String,
+    pub created_at_ms: i64,
+    pub updated_at_ms: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AyahHighlightRecord {
+    pub id: String,
+    pub surah_number: u32,
+    pub ayah_number: u32,
+    pub page_number: u32,
+    pub color_key: String,
+    pub created_at_ms: i64,
+    pub updated_at_ms: i64,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SalahName {
@@ -281,10 +303,18 @@ pub trait StoragePort {
     fn get_progress(&self) -> CoreResult<Option<UserProgress>>;
     fn upsert_bookmark(&self, bookmark: &BookmarkRecord) -> CoreResult<()>;
     fn list_bookmarks(&self) -> CoreResult<Vec<BookmarkRecord>>;
+    fn upsert_ayah_note(&self, note: &AyahNoteRecord) -> CoreResult<()>;
+    fn delete_ayah_note(&self, surah_number: u32, ayah_number: u32) -> CoreResult<bool>;
+    fn list_ayah_notes(&self) -> CoreResult<Vec<AyahNoteRecord>>;
+    fn upsert_ayah_highlight(&self, highlight: &AyahHighlightRecord) -> CoreResult<()>;
+    fn list_ayah_highlights(&self) -> CoreResult<Vec<AyahHighlightRecord>>;
+    fn set_preference(&self, key: &str, value_json: &str, updated_at_ms: i64) -> CoreResult<()>;
+    fn get_preference(&self, key: &str) -> CoreResult<Option<String>>;
     fn set_setting(&self, key: &str, value_json: &str, updated_at: i64) -> CoreResult<()>;
     fn get_setting(&self, key: &str) -> CoreResult<Option<String>>;
     fn log_salah(&self, entry: &SalahLogEntry) -> CoreResult<()>;
     fn list_salah_log(&self, day_key: &str) -> CoreResult<Vec<SalahLogEntry>>;
+    fn upsert_exemption_range(&self, range: &ExemptionRange) -> CoreResult<()>;
     fn list_exemption_ranges(&self) -> CoreResult<Vec<ExemptionRange>>;
 }
 

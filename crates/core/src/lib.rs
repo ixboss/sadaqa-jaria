@@ -5,6 +5,8 @@
 //! `widget_snapshot.json` writes, Batoul Apps Adhan v4.4.6 prayer/sunnah/Qibla
 //! math, offline Umm al-Qura Hijri calendar, and 5-step Arabic FTS5 search.
 
+pub mod backup;
+mod backup_types;
 pub mod ffi;
 mod ffi_storage_types;
 mod ffi_types;
@@ -15,6 +17,7 @@ mod prayer_math;
 mod prayer_polar;
 mod prayer_types;
 pub mod search;
+mod sha256;
 pub mod storage;
 mod storage_models;
 
@@ -49,6 +52,14 @@ pub enum CoreError {
 
 pub type CoreResult<T> = Result<T, CoreError>;
 
+pub use backup::{
+    BackupAyahHighlightV1, BackupAyahNoteV1, BackupBookmarkV1, BackupExemptionRangeV1,
+    BackupKhatmahPlanV1, BackupPreferencesV1, BackupSalahEntryV1, MAX_BACKUP_PAYLOAD_BYTES,
+    SADAQA_BACKUP_FORMAT, SADAQA_BACKUP_SCHEMA_VERSION, SadaqaBackupEnvelopeV1,
+    SadaqaBackupPayloadV1, compute_payload_sha256, export_sadaqa_backup_v1,
+    export_sadaqa_backup_v1_at, restore_sadaqa_backup_v1, restore_sadaqa_backup_v1_with_hook,
+    validate_sadaqa_backup_v1,
+};
 pub use hijri::{
     HIJRI_OFFSET_MAX, HIJRI_OFFSET_MIN, HijriDate, clamp_hijri_offset, from_hijri, month_name_ar,
     to_hijri, to_hijri_for_instant, to_hijri_with_offset,
@@ -61,9 +72,10 @@ pub use prayer::{
 };
 pub use search::{fts_query, normalize_arabic, normalize_arabic_strict};
 pub use storage::{
-    AthkarGroupRecord, AthkarItemRecord, AthkarSearchHit, AyahRecord, AyahSearchHit,
-    AyahTafsirRecord, BookmarkRecord, CONTENT_SCHEMA_SQL, CitySearchHit, ExemptionRange,
-    MushafAyahRecord, MushafLineRecord, MushafPageRecord, SalahLogEntry, SalahName, SalahStatus,
-    SearchHitRecord, SqliteStorage, StoragePort, SurahRecord, USER_SCHEMA_SQL, UserProgress,
-    WidgetPrayerItem, WidgetSnapshot, read_widget_snapshot_json, write_widget_snapshot_json,
+    AthkarGroupRecord, AthkarItemRecord, AthkarSearchHit, AyahHighlightRecord, AyahNoteRecord,
+    AyahRecord, AyahSearchHit, AyahTafsirRecord, BookmarkRecord, CONTENT_SCHEMA_SQL, CitySearchHit,
+    ExemptionRange, MushafAyahRecord, MushafLineRecord, MushafPageRecord, SalahLogEntry, SalahName,
+    SalahStatus, SearchHitRecord, SqliteStorage, StoragePort, SurahRecord, USER_SCHEMA_SQL,
+    UserProgress, WidgetPrayerItem, WidgetSnapshot, read_widget_snapshot_json,
+    write_widget_snapshot_json,
 };

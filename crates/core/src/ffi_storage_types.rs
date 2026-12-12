@@ -2,8 +2,8 @@
 
 use crate::ffi_types::FfiPrayerName;
 use crate::{
-    AthkarSearchHit, AyahSearchHit, BookmarkRecord, CitySearchHit, SalahLogEntry, SalahName,
-    SalahStatus, UserProgress, WidgetPrayerItem, WidgetSnapshot,
+    AthkarSearchHit, AyahNoteRecord, AyahSearchHit, BookmarkRecord, CitySearchHit, SalahLogEntry,
+    SalahName, SalahStatus, UserProgress, WidgetPrayerItem, WidgetSnapshot,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -208,6 +208,45 @@ impl From<FfiBookmarkRecord> for BookmarkRecord {
             created_at: b.created_at,
             updated_at: b.updated_at,
             deleted: b.deleted,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiAyahNoteRecord {
+    pub id: String,
+    pub surah_number: u32,
+    pub ayah_number: u32,
+    pub page_number: u32,
+    pub text: String,
+    pub created_at_ms: i64,
+    pub updated_at_ms: i64,
+}
+
+impl From<AyahNoteRecord> for FfiAyahNoteRecord {
+    fn from(n: AyahNoteRecord) -> Self {
+        Self {
+            id: n.id,
+            surah_number: n.surah_number,
+            ayah_number: n.ayah_number,
+            page_number: n.page_number,
+            text: n.text,
+            created_at_ms: n.created_at_ms,
+            updated_at_ms: n.updated_at_ms,
+        }
+    }
+}
+
+impl From<FfiAyahNoteRecord> for AyahNoteRecord {
+    fn from(n: FfiAyahNoteRecord) -> Self {
+        Self {
+            id: n.id,
+            surah_number: n.surah_number,
+            ayah_number: n.ayah_number,
+            page_number: n.page_number,
+            text: n.text,
+            created_at_ms: n.created_at_ms,
+            updated_at_ms: n.updated_at_ms,
         }
     }
 }

@@ -2,6 +2,7 @@
 //!
 //! ZERO `async` functions or traits: avoids Swift 6 Sendable/continuation traps.
 
+use crate::backup::{export_sadaqa_backup_v1, restore_sadaqa_backup_v1};
 use crate::hijri::{month_name_ar, to_hijri_with_offset};
 use crate::prayer::{Coordinates, compute_prayer_times, distance_to_kaaba_km, qibla_bearing};
 use crate::storage::{SqliteStorage, StoragePort, write_widget_snapshot_json};
@@ -14,8 +15,9 @@ pub use crate::storage::{
 };
 
 pub use crate::ffi_storage_types::{
-    FfiAthkarSearchHit, FfiAyahSearchHit, FfiBookmarkRecord, FfiCitySearchHit, FfiSalahLogEntry,
-    FfiSalahName, FfiSalahStatus, FfiUserProgress, FfiWidgetPrayerItem, FfiWidgetSnapshot,
+    FfiAthkarSearchHit, FfiAyahNoteRecord, FfiAyahSearchHit, FfiBookmarkRecord, FfiCitySearchHit,
+    FfiSalahLogEntry, FfiSalahName, FfiSalahStatus, FfiUserProgress, FfiWidgetPrayerItem,
+    FfiWidgetSnapshot,
 };
 pub use crate::ffi_types::{
     CoreFfiError, FfiCalculationMethod, FfiDayPrayerTimes, FfiHighLatitudeRule, FfiHijriDate,
@@ -192,6 +194,41 @@ impl SadaqaCore {
         snapshot: FfiWidgetSnapshot,
     ) -> Result<(), CoreFfiError> {
         write_widget_snapshot_json(Path::new(&path), &snapshot.into())?;
+        Ok(())
+    }
+
+    pub fn upsert_ayah_note(&self, note: FfiAyahNoteRecord) -> Result<(), CoreFfiError> {
+        let guard = self.lock_storage()?;
+        guard.upsert_ayah_note(&note.into())?;
+        Ok(())
+    }
+
+    pub fn delete_ayah_note(
+        &self,
+        surah_number: u32,
+        ayah_number: u32,
+    ) -> Result<bool, CoreFfiError> {
+        let guard = self.lock_storage()?;
+        Ok(guard.delete_ayah_note(surah_number, ayah_number)?)
+    }
+
+    pub fn list_ayah_notes(&self) -> Result<Vec<FfiAyahNoteRecord>, CoreFfiError> {
+        let guard = self.lock_storage()?;
+        Ok(guard
+            .list_ayah_notes()?
+            .into_iter()
+            .map(Into::into)
+            .collect())
+    }
+
+    pub fn export_sadaqa_backup_v1(&self) -> Result<String, CoreFfiError> {
+        let guard = self.lock_storage()?;
+        Ok(export_sadaqa_backup_v1(&guard)?)
+    }
+
+    pub fn restore_sadaqa_backup_v1(&self, backup_json: String) -> Result<(), CoreFfiError> {
+        let mut guard = self.lock_storage()?;
+        restore_sadaqa_backup_v1(&mut guard, &backup_json)?;
         Ok(())
     }
 }

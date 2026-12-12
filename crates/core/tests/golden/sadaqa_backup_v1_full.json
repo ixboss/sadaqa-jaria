@@ -1,0 +1,86 @@
+{
+  "format": "sadaqa",
+  "payload": {
+    "ayahHighlights": [
+      {
+        "ayahNumber": 255,
+        "colorKey": "gold",
+        "createdAt": 1774910000000,
+        "id": "2:255",
+        "pageNumber": 42,
+        "surahNumber": 2,
+        "updatedAt": 1774960000000
+      }
+    ],
+    "ayahNotes": [
+      {
+        "ayahNumber": 255,
+        "createdAt": 1774910000000,
+        "id": "2:255",
+        "pageNumber": 42,
+        "surahNumber": 2,
+        "text": "أعظم آية في كتاب الله، حفظ وتدبر قبل النوم.",
+        "updatedAt": 1774960000000
+      }
+    ],
+    "bookmarks": [
+      {
+        "ayahNumber": 262,
+        "createdAt": 1774900000000,
+        "deleted": false,
+        "labelAr": "آية الكرسي",
+        "lineNumber": 5,
+        "page": 42,
+        "updatedAt": 1774950000000,
+        "uuid": "bm-001"
+      }
+    ],
+    "exemptionRanges": [
+      {
+        "createdAt": 1773100000000,
+        "deleted": false,
+        "endDate": "2026-03-15",
+        "reason": "travel",
+        "startDate": "2026-03-10",
+        "updatedAt": 1773500000000,
+        "uuid": "ex-001"
+      }
+    ],
+    "exportedAtMs": 1775000000000,
+    "extraPreferences": {
+      "audioPlaybackSpeed": "1.25",
+      "theme": "\"parchment\""
+    },
+    "khatmah": {
+      "completedPages": 42,
+      "targetDays": 30
+    },
+    "preferences": {
+      "hijriMaghribRollover": true,
+      "hijriOffsetDays": -1,
+      "useArabicIndicDigits": true
+    },
+    "salahLog": [
+      {
+        "dayKey": "2026-04-01",
+        "deleted": false,
+        "loggedAt": 1774990000000,
+        "prayerName": "fajr",
+        "status": "prayed",
+        "updatedAt": 1774990000000,
+        "uuid": "salah-001"
+      },
+      {
+        "dayKey": "2026-04-01",
+        "deleted": false,
+        "loggedAt": 1774995000000,
+        "prayerName": "dhuhr",
+        "status": "late",
+        "updatedAt": 1774995000000,
+        "uuid": "salah-002"
+      }
+    ]
+  },
+  "schemaVersion": 1,
+  "sha256": "1e7fa974828533d7acded670ad1d4bef3dd8896d83054761d63e22ed6e18a7de"
+}
