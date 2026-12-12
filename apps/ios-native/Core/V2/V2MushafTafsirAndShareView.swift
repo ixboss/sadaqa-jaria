@@ -168,11 +168,14 @@ public struct V2MushafTafsirAndShareView: View {
     private let tafsir: V2AyahTafsirEntry
     private let isBookmarked: Bool
     private let highlightHex: String?
+    private let existingNote: V2AyahNote?
     @ObservedObject private var l10n: V2L10n
     private let palette: AtharTheme.Palette
     private let useArabicIndicDigits: Bool
     private let onToggleBookmark: () -> Void
     private let onSelectHighlight: ((String?) -> Void)?
+    private let onSaveNote: ((String) -> Void)?
+    private let onDeleteNote: (() -> Void)?
     private let onPlayAyah: (() -> Void)?
     private let onPlayContinuous: (() -> Void)?
 
@@ -182,6 +185,9 @@ public struct V2MushafTafsirAndShareView: View {
     @State private var isTranslationExpanded: Bool = false
     @State private var isShareCardExpanded: Bool = false
     @State private var didCopyAyah: Bool = false
+    @State private var isNoteEditorExpanded: Bool = false
+    @State private var noteDraft: String
+    @State private var savedNoteText: String
 
     @MainActor
     public init(
@@ -189,19 +195,27 @@ public struct V2MushafTafsirAndShareView: View {
         tafsir: V2AyahTafsirEntry,
         isBookmarked: Bool,
         highlightHex: String? = nil,
+        existingNote: V2AyahNote? = nil,
         l10n: V2L10n? = nil,
         palette: AtharTheme.Palette,
         useArabicIndicDigits: Bool,
         onToggleBookmark: @escaping () -> Void,
         onSelectHighlight: ((String?) -> Void)? = nil,
+        onSaveNote: ((String) -> Void)? = nil,
+        onDeleteNote: (() -> Void)? = nil,
         onPlayAyah: (() -> Void)? = nil,
         onPlayContinuous: (() -> Void)? = nil
     ) {
         self.ayah = ayah; self.tafsir = tafsir; self.isBookmarked = isBookmarked
-        self.highlightHex = highlightHex; self.l10n = l10n ?? V2L10n()
+        self.highlightHex = highlightHex; self.existingNote = existingNote
+        self.l10n = l10n ?? V2L10n()
         self.palette = palette; self.useArabicIndicDigits = useArabicIndicDigits
         self.onToggleBookmark = onToggleBookmark; self.onSelectHighlight = onSelectHighlight
+        self.onSaveNote = onSaveNote; self.onDeleteNote = onDeleteNote
         self.onPlayAyah = onPlayAyah; self.onPlayContinuous = onPlayContinuous
+        let initialNote = existingNote?.text ?? ""
+        _noteDraft = State(initialValue: initialNote)
+        _savedNoteText = State(initialValue: initialNote)
     }
 
     private func txt(_ ar: String, _ en: String) -> String { l10n.isArabic ? ar : en }
@@ -229,6 +243,7 @@ public struct V2MushafTafsirAndShareView: View {
                     ayahPreviewCard
                     highlightSwatchRow
                     bookmarkToggleRow
+                    tadabburNoteSection
                     recitationSection
                     expandableCard(
                         icon: "text.book.closed", title: tafsir.tafsirSourceAr,
@@ -367,6 +382,119 @@ public struct V2MushafTafsirAndShareView: View {
             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(palette.border, lineWidth: 1))
         }
         .buttonStyle(.plain)
+    }
+
+    // MARK: - (b2) Offline Personal Tadabbur Note Section
+
+    private var tadabburNoteSection: some View {
+        let hasSavedNote = !savedNoteText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+
+        return VStack(alignment: .leading, spacing: 10) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    if !isNoteEditorExpanded {
+                        noteDraft = savedNoteText
+                    }
+                    isNoteEditorExpanded.toggle()
+                }
+            } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: hasSavedNote ? "note.text" : "square.and.pencil")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(palette.goldAccent)
+                        .frame(width: 28, height: 28)
+                        .background(palette.canvas, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(l10n.t(.tadabburNote))
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(palette.primaryInk)
+                        if hasSavedNote && !isNoteEditorExpanded {
+                            Text(savedNoteText)
+                                .font(.caption)
+                                .foregroundStyle(palette.secondaryInk)
+                                .lineLimit(2)
+                                .multilineTextAlignment(.leading)
+                        }
+                    }
+                    Spacer()
+                    Text(hasSavedNote ? l10n.t(.editNote) : l10n.t(.addNote))
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(palette.goldAccent)
+                    Image(systemName: isNoteEditorExpanded ? "chevron.up" : "chevron.down")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(palette.secondaryInk)
+                }
+            }
+            .buttonStyle(.plain)
+
+            if isNoteEditorExpanded {
+                ZStack(alignment: .topLeading) {
+                    TextEditor(text: $noteDraft)
+                        .font(.subheadline)
+                        .foregroundStyle(palette.primaryInk)
+                        .scrollContentBackground(.hidden)
+                        .padding(8)
+                        .frame(minHeight: 88)
+                        .background(palette.canvas, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(palette.border, lineWidth: 1))
+
+                    if noteDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        Text(l10n.t(.notePlaceholder))
+                            .font(.caption)
+                            .foregroundStyle(palette.secondaryInk)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 16)
+                            .allowsHitTesting(false)
+                    }
+                }
+
+                HStack(spacing: 10) {
+                    if hasSavedNote {
+                        Button(role: .destructive) {
+                            savedNoteText = ""
+                            noteDraft = ""
+                            onDeleteNote?()
+                            withAnimation(.easeInOut(duration: 0.2)) { isNoteEditorExpanded = false }
+                        } label: {
+                            Label(l10n.t(.deleteNote), systemImage: "trash")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.red)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 9)
+                                .background(palette.canvas, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.red.opacity(0.35), lineWidth: 1))
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    Button {
+                        let trimmed = noteDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if trimmed.isEmpty {
+                            savedNoteText = ""
+                            noteDraft = ""
+                            onDeleteNote?()
+                        } else {
+                            savedNoteText = trimmed
+                            noteDraft = trimmed
+                            onSaveNote?(trimmed)
+                        }
+                        withAnimation(.easeInOut(duration: 0.2)) { isNoteEditorExpanded = false }
+                    } label: {
+                        Label(l10n.t(.saveNote), systemImage: "checkmark")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(palette.activePrayerInk)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 9)
+                            .background(palette.activePrayerHero, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
+        .background(palette.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(palette.border, lineWidth: 1))
     }
 
     // MARK: - (c) Recitation Section (callbacks wired in Slice 2)

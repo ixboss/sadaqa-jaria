@@ -12,6 +12,7 @@ import SwiftUI
 public enum V2MushafHubSegment: String, CaseIterable, Identifiable, Sendable {
     case mushaf
     case myReads
+    case myNotes
     public var id: String { rawValue }
 }
 
@@ -72,20 +73,31 @@ public struct V2MushafHubView: View {
             Picker("", selection: $segment) {
                 Text(l10n.isArabic ? "المصحف" : "Mushaf").tag(V2MushafHubSegment.mushaf)
                 Text(l10n.isArabic ? "قراءاتي" : "My Reads").tag(V2MushafHubSegment.myReads)
+                Text(l10n.t(.myNotes)).tag(V2MushafHubSegment.myNotes)
             }
             .pickerStyle(.segmented)
             .padding(.horizontal, 16)
             .padding(.top, 8)
 
-            if segment == .mushaf {
+            switch segment {
+            case .mushaf:
                 mushafIndexBody
-            } else {
+            case .myReads:
                 myReadsBody
+            case .myNotes:
+                V2AyahNotesBrowserView(
+                    notesStore: viewModel.ayahNotesStore,
+                    l10n: l10n,
+                    palette: palette,
+                    useArabicIndicDigits: useArabicIndicDigits,
+                    onJumpToPage: onOpenPage
+                )
             }
         }
         .background(palette.canvas.ignoresSafeArea())
         .onAppear {
             khatmahState = V2KhatmahPlannerStorage.load(defaults: defaults, core: core)
+            viewModel.reloadAyahNotes()
         }
         .sheet(isPresented: $showKhatmahSheet) {
             NavigationStack {

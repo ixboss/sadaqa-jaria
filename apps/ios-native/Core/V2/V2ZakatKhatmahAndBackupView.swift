@@ -170,7 +170,8 @@ public struct V2BackupManagerView: View {
                     do {
                         let env = try V2SadaqaBackupService.restore(data: data, core: core, defaults: defaults)
                         isError = false
-                        statusMessage = txt("تمت الاستعادة بنجاح (\(env.payload.bookmarks.count) علامة مرجعية).", "Restored schema v\(env.schemaVersion) (\(env.payload.bookmarks.count) bookmarks).")
+                        let notesCount = env.payload.ayahNotes?.count ?? 0
+                        statusMessage = txt("تمت الاستعادة بنجاح (\(env.payload.bookmarks.count) علامة، \(notesCount) ملاحظة).", "Restored schema v\(env.schemaVersion) (\(env.payload.bookmarks.count) bookmarks, \(notesCount) notes).")
                         onRestored?()
                     } catch { isError = true; statusMessage = txt("تم الرفض والتراجع: \(error)", "Rejected & rolled back: \(error)") }
                 }.buttonStyle(.bordered).tint(palette.goldAccent)

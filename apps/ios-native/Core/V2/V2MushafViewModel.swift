@@ -135,6 +135,7 @@ public final class V2MushafViewModel: ObservableObject {
     private let contentProvider: any V2MushafContentProvider
     private let userDefaults: UserDefaults
     public let fontCache: V2QPC1FontCache
+    public let ayahNotesStore: V2AyahNotesStore
     public var onProgressSynced: (@MainActor () -> Void)?
 
     @Published public private(set) var currentPage: Int
@@ -152,6 +153,7 @@ public final class V2MushafViewModel: ObservableObject {
     private var pageCache: [Int: V2MushafPageData] = [:]
     private let pagePrefetchQueue = DispatchQueue(label: "app.sadaqa.v2.mushaf.pageDataPrefetch", qos: .userInitiated)
     private var undoJumpTracker = V2MushafUndoJumpTracker()
+    private var notesCancellable: AnyCancellable?
 
     public init(
         core: any CoreAPI,
@@ -164,6 +166,7 @@ public final class V2MushafViewModel: ObservableObject {
         self.core = core
         self.fontCache = fontCache
         self.userDefaults = userDefaults
+        self.ayahNotesStore = V2AyahNotesStore(defaults: userDefaults)
         let resolvedProvider = contentProvider ?? V2OfflineMushafContentProvider(core: core)
         self.contentProvider = resolvedProvider
         self.onProgressSynced = onProgressSynced
@@ -177,6 +180,11 @@ public final class V2MushafViewModel: ObservableObject {
         self.pageCache[startPage] = firstData
         self.bookmarks = (try? core.listBookmarks()) ?? []
         self.ayahHighlights = Self.loadAyahHighlights(from: userDefaults)
+        self.notesCancellable = self.ayahNotesStore.objectWillChange.sink { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.objectWillChange.send()
+            }
+        }
         prefetchAdjacentPagesAsync(around: startPage)
     }
 
@@ -435,6 +443,33 @@ public final class V2MushafViewModel: ObservableObject {
     }
 
     // MARK: - Ayah Highlights (UserDefaults-persisted)
+
+    public func ayahNote(for ayah: V2MushafAyah) -> V2AyahNote? {
+        ayahNotesStore.note(for: Int(ayah.surah), ayah: Int(ayah.numberInSurah))
+    }
+
+    public func ayahNotes(onPage page: Int) -> [V2AyahNote] {
+        ayahNotesStore.notes(onPage: page)
+    }
+
+    @discardableResult
+    public func upsertAyahNote(for ayah: V2MushafAyah, text: String, now: Date = Date()) -> V2AyahNote? {
+        ayahNotesStore.upsert(
+            surah: Int(ayah.surah),
+            ayah: Int(ayah.numberInSurah),
+            page: ayah.page,
+            text: text,
+            now: now
+        )
+    }
+
+    public func deleteAyahNote(for ayah: V2MushafAyah) {
+        ayahNotesStore.delete(surah: Int(ayah.surah), ayah: Int(ayah.numberInSurah))
+    }
+
+    public func reloadAyahNotes() {
+        ayahNotesStore.reload()
+    }
 
     public func highlightHex(for ayahNumber: UInt32) -> String? {
         ayahHighlights[ayahNumber]

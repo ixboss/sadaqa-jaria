@@ -122,6 +122,11 @@ public enum V2MushafCatalog {
         return surahs.last(where: { $0.startPage <= p }) ?? surahs[0]
     }
 
+    public static func surah(number: Int) -> V2SurahMeta {
+        let clamped = min(max(number, 1), surahs.count)
+        return surahs[clamped - 1]
+    }
+
     /// Canonical Madina Mushaf Juz (1...30), Hizb (1...60), and Quarter (1...4) metadata for a page.
     public static func hizbAndQuarter(forPage page: Int, overrideHizb: Int? = nil) -> (juz: Int, hizb: Int, quarter: Int) {
         let p = V2QPC1FontCache.clampedPage(page)

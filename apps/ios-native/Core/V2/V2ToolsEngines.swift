@@ -262,6 +262,23 @@ public struct V2SadaqaBackupPayload: Codable, Equatable, Sendable {
     public let salahLog: [V2BackupSalahEntry]
     public let khatmah: V2KhatmahPlan
     public let preferences: V2BackupPreferences
+    public let ayahNotes: [V2AyahNote]?
+
+    public init(
+        exportedAtMs: Int64,
+        bookmarks: [V2BackupBookmark],
+        salahLog: [V2BackupSalahEntry],
+        khatmah: V2KhatmahPlan,
+        preferences: V2BackupPreferences,
+        ayahNotes: [V2AyahNote]? = nil
+    ) {
+        self.exportedAtMs = exportedAtMs
+        self.bookmarks = bookmarks
+        self.salahLog = salahLog
+        self.khatmah = khatmah
+        self.preferences = preferences
+        self.ayahNotes = ayahNotes
+    }
 }
 
 public struct V2SadaqaBackupEnvelope: Codable, Equatable, Sendable {
@@ -314,12 +331,14 @@ public enum V2SadaqaBackupService {
                 ? true : defaults.bool(forKey: V2HijriCalendarHelper.maghribRolloverKey)
         )
 
+        let ayahNotes = V2AyahNotesStore.loadAll(from: defaults)
         let payload = V2SadaqaBackupPayload(
             exportedAtMs: Int64(now.timeIntervalSince1970 * 1000),
             bookmarks: bookmarks,
             salahLog: salahEntries,
             khatmah: khatmah,
-            preferences: prefs
+            preferences: prefs,
+            ayahNotes: ayahNotes
         )
         let checksum = try computeSHA256(for: payload)
         let envelope = V2SadaqaBackupEnvelope(
@@ -741,6 +760,23 @@ public enum V2SadaqaBackupService {
             try validateRecordIdentifier(entry.uuid)
             try validateRecordIdentifier(entry.dayKey)
         }
+        if let ayahNotes = envelope.payload.ayahNotes {
+            for note in ayahNotes {
+                guard !note.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                    throw V2SadaqaBackupError.invalidRecord("empty ayah note id")
+                }
+                try validateRecordIdentifier(note.id)
+                guard (1...114).contains(note.surahNumber), note.ayahNumber >= 1 else {
+                    throw V2SadaqaBackupError.invalidRecord("ayah note surah/ayah out of range")
+                }
+                guard (1...V2KhatmahPlan.totalMushafPages).contains(note.pageNumber) else {
+                    throw V2SadaqaBackupError.invalidRecord("ayah note page out of range")
+                }
+                guard !note.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                    throw V2SadaqaBackupError.invalidRecord("empty ayah note text")
+                }
+            }
+        }
         return envelope
     }
 
@@ -768,6 +804,7 @@ public enum V2SadaqaBackupService {
         let prevMaghribRollover = defaults.object(forKey: V2HijriCalendarHelper.maghribRolloverKey)
         let prevTargetDays = defaults.integer(forKey: V2KhatmahStorage.targetDaysKey)
         let prevCompletedPages = defaults.integer(forKey: V2KhatmahStorage.completedPagesKey)
+        let prevAyahNotesData = defaults.data(forKey: V2AyahNotesStore.storageKey)
 
         do {
             for bm in envelope.payload.bookmarks {
@@ -790,6 +827,9 @@ public enum V2SadaqaBackupService {
             )
             defaults.set(envelope.payload.preferences.hijriMaghribRollover, forKey: V2HijriCalendarHelper.maghribRolloverKey)
             V2KhatmahStorage.save(envelope.payload.khatmah, defaults: defaults, core: core)
+            if let restoredNotes = envelope.payload.ayahNotes {
+                V2AyahNotesStore.saveAll(restoredNotes, to: defaults)
+            }
 
             try onBeforeCommit?()
             return envelope
@@ -827,6 +867,11 @@ public enum V2SadaqaBackupService {
             }
             defaults.set(prevTargetDays, forKey: V2KhatmahStorage.targetDaysKey)
             defaults.set(prevCompletedPages, forKey: V2KhatmahStorage.completedPagesKey)
+            if let prevAyahNotesData {
+                defaults.set(prevAyahNotesData, forKey: V2AyahNotesStore.storageKey)
+            } else {
+                defaults.removeObject(forKey: V2AyahNotesStore.storageKey)
+            }
             throw V2SadaqaBackupError.restoreFailedRolledBack(String(describing: error))
         }
     }

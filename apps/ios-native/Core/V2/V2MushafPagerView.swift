@@ -206,11 +206,14 @@ public struct V2MushafPagerView: View {
                 tafsir: viewModel.tafsirAndTranslation(for: ayah),
                 isBookmarked: viewModel.isBookmarked(page: ayah.page, ayahNumber: ayah.ayahNumber),
                 highlightHex: viewModel.highlightHex(for: ayah.ayahNumber),
+                existingNote: viewModel.ayahNote(for: ayah),
                 l10n: l10n,
                 palette: activePalette,
                 useArabicIndicDigits: useArabicIndicDigits,
                 onToggleBookmark: { viewModel.toggleBookmark(ayah: ayah) },
                 onSelectHighlight: { hex in viewModel.setHighlight(hex: hex, for: ayah.ayahNumber) },
+                onSaveNote: { text in _ = viewModel.upsertAyahNote(for: ayah, text: text) },
+                onDeleteNote: { viewModel.deleteAyahNote(for: ayah) },
                 onPlayAyah: {
                     viewModel.selectedAyahForSheet = nil
                     audioPlayer.playAyah(ayah)
@@ -418,6 +421,7 @@ public struct V2MushafPagerView: View {
             : viewModel.activePageData.surahNameAr
         let marked = viewModel.isBookmarked(page: viewModel.currentPage)
         let hasSajdah = V2MushafCatalog.pageContainsSajdah(viewModel.activePageData)
+        let pageNotesCount = viewModel.ayahNotes(onPage: viewModel.currentPage).count
 
         return HStack(spacing: 8) {
             if let onClose {
@@ -457,6 +461,21 @@ public struct V2MushafPagerView: View {
                             .background(activePalette.canvas, in: Capsule())
                             .overlay(Capsule().strokeBorder(activePalette.goldAccent.opacity(0.5), lineWidth: 0.8))
                             .accessibilityLabel(l10n.t(.mushafSajdahTilawah))
+                        }
+                        if pageNotesCount > 0 {
+                            HStack(spacing: 3) {
+                                Image(systemName: "note.text")
+                                    .font(.system(size: 9, weight: .bold))
+                                Text(DigitFormatter.format("\(pageNotesCount)", useArabicIndic: useArabicIndicDigits))
+                                    .font(.system(size: 10, weight: .bold))
+                                    .atharMonospacedDigits()
+                            }
+                            .foregroundStyle(activePalette.goldAccent)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(activePalette.canvas, in: Capsule())
+                            .overlay(Capsule().strokeBorder(activePalette.goldAccent.opacity(0.5), lineWidth: 0.8))
+                            .accessibilityLabel("\(l10n.t(.notesOnPageBadge)): \(pageNotesCount)")
                         }
                     }
                     Text(hudLocationSubtitle)

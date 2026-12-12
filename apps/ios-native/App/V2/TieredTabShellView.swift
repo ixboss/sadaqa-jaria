@@ -133,7 +133,7 @@ public struct TieredTabShellView: View {
         let localization = V2L10n(defaults: defaults)
         let onboarding = V2OnboardingStore(core: core, defaults: defaults)
         let todayVM = V2TodayViewModel(core: core, defaults: defaults)
-        let mushafVM = V2MushafViewModel(core: core) { [weak todayVM] in todayVM?.refresh() }
+        let mushafVM = V2MushafViewModel(core: core, userDefaults: defaults) { [weak todayVM] in todayVM?.refresh() }
         let athkarVM = V2AthkarViewModel(core: core, defaults: defaults)
         let tasbih = V2TasbihStore(defaults: defaults)
         _l10n = StateObject(wrappedValue: localization)
@@ -154,7 +154,7 @@ public struct TieredTabShellView: View {
         }
         .sheet(isPresented: $showFavoritesSheet) {
             V2FavoritesSheetView(
-                core: core, athkarViewModel: athkarViewModel, l10n: l10n, palette: palette,
+                core: core, athkarViewModel: athkarViewModel, ayahNotesStore: mushafViewModel.ayahNotesStore, l10n: l10n, palette: palette,
                 useArabicIndicDigits: todayViewModel.useArabicIndicDigits,
                 onSelectAyahPage: { page in
                     mushafViewModel.openPrimaryWirdPage(page)

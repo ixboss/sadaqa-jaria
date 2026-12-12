@@ -445,4 +445,119 @@ final class V2Slice18ToolsTests: XCTestCase {
         let src = try String(contentsOf: viewURL, encoding: .utf8)
         for token in [".safeAreaInset(edge: .bottom", "bottomSummaryActionRail", ".ultraThinMaterial", "Spacer(minLength:"] { XCTAssertTrue(src.contains(token), "Missing Khatmah ergonomics token: \(token)") }
     }
+
+    // MARK: - 8. `.sadaqa` v1 Backup Ayah Notes Round-Trip & Legacy Compatibility
+
+    @MainActor
+    func testSadaqaV1BackupAyahNotesRoundTripRollbackAndLegacyCompatibility() throws {
+        let (sourceDefaults, sourceSuite) = makeIsolatedDefaults()
+        let (targetDefaults, targetSuite) = makeIsolatedDefaults()
+        defer {
+            sourceDefaults.removePersistentDomain(forName: sourceSuite)
+            targetDefaults.removePersistentDomain(forName: targetSuite)
+        }
+
+        let sourceCore = MockCoreAPI()
+        let sourceNotes = V2AyahNotesStore(defaults: sourceDefaults)
+        sourceNotes.upsert(
+            surah: 2, ayah: 255, page: 42,
+            text: "تأمل في اسم الله الحي القيوم",
+            now: Date(timeIntervalSince1970: 1_700_100_000)
+        )
+        sourceNotes.upsert(
+            surah: 18, ayah: 10, page: 294,
+            text: "دعاء أهل الكهف بالرحمة والرشد",
+            now: Date(timeIntervalSince1970: 1_700_200_000)
+        )
+
+        // 1. Export includes ayahNotes and round-trips into a fresh target
+        let exportedData = try V2SadaqaBackupService.exportBackup(core: sourceCore, defaults: sourceDefaults)
+        let targetCore = MockCoreAPI()
+        let restoredEnv = try V2SadaqaBackupService.restore(data: exportedData, core: targetCore, defaults: targetDefaults)
+        XCTAssertEqual(restoredEnv.payload.ayahNotes?.count, 2)
+
+        let targetNotes = V2AyahNotesStore(defaults: targetDefaults)
+        XCTAssertEqual(targetNotes.allNotes.map(\.id), ["18:10", "2:255"])
+        XCTAssertEqual(targetNotes.note(for: 2, ayah: 255)?.text, "تأمل في اسم الله الحي القيوم")
+        XCTAssertEqual(targetNotes.note(for: 18, ayah: 10)?.pageNumber, 294)
+
+        // 2. Transactional rollback restores previous ayahNotes on failure
+        let (rollbackDefaults, rollbackSuite) = makeIsolatedDefaults()
+        defer { rollbackDefaults.removePersistentDomain(forName: rollbackSuite) }
+        let priorNotes = V2AyahNotesStore(defaults: rollbackDefaults)
+        priorNotes.upsert(surah: 1, ayah: 1, page: 1, text: "ملاحظة قديمة", now: Date(timeIntervalSince1970: 1_700_000_000))
+
+        enum SyntheticNotesRollbackError: Error { case forced }
+        XCTAssertThrowsError(
+            try V2SadaqaBackupService.restore(data: exportedData, core: MockCoreAPI(), defaults: rollbackDefaults) {
+                throw SyntheticNotesRollbackError.forced
+            }
+        )
+        let afterRollback = V2AyahNotesStore(defaults: rollbackDefaults)
+        XCTAssertEqual(afterRollback.allNotes.map(\.id), ["1:1"])
+        XCTAssertEqual(afterRollback.note(for: 1, ayah: 1)?.text, "ملاحظة قديمة")
+
+        // 3. Strictly backward-compatible: legacy v1 payload WITHOUT ayahNotes decodes & restores cleanly
+        let legacyPayload = V2SadaqaBackupPayload(
+            exportedAtMs: 1_700_000_000_000,
+            bookmarks: [
+                V2BackupBookmark(
+                    uuid: "legacy-bm-1", page: 10, lineNumber: 1, ayahNumber: 70,
+                    labelAr: "سورة البقرة", createdAt: 100, updatedAt: 200, deleted: false
+                )
+            ],
+            salahLog: [],
+            khatmah: V2KhatmahPlan(targetDays: 30, completedPages: 10),
+            preferences: V2BackupPreferences(
+                useArabicIndicDigits: false,
+                hijriOffsetDays: 0,
+                hijriMaghribRollover: true
+            ),
+            ayahNotes: nil
+        )
+        let legacyHash = try V2SadaqaBackupService.computeSHA256(for: legacyPayload)
+        let legacyJSON = Data("""
+        {
+          "format": "sadaqa",
+          "schemaVersion": 1,
+          "sha256": "\(legacyHash)",
+          "payload": {
+            "exportedAtMs": 1700000000000,
+            "bookmarks": [
+              {
+                "uuid": "legacy-bm-1",
+                "page": 10,
+                "lineNumber": 1,
+                "ayahNumber": 70,
+                "labelAr": "سورة البقرة",
+                "createdAt": 100,
+                "updatedAt": 200,
+                "deleted": false
+              }
+            ],
+            "salahLog": [],
+            "khatmah": {
+              "targetDays": 30,
+              "completedPages": 10
+            },
+            "preferences": {
+              "useArabicIndicDigits": false,
+              "hijriOffsetDays": 0,
+              "hijriMaghribRollover": true
+            }
+          }
+        }
+        """.utf8)
+
+        let legacyTargetCore = MockCoreAPI()
+        let decodedLegacy = try V2SadaqaBackupService.restore(
+            data: legacyJSON,
+            core: legacyTargetCore,
+            defaults: targetDefaults
+        )
+        XCTAssertNil(decodedLegacy.payload.ayahNotes)
+        XCTAssertTrue(try legacyTargetCore.listBookmarks().contains(where: { $0.uuid == "legacy-bm-1" }))
+        // Existing notes remain untouched when restoring a legacy backup that has no ayahNotes key
+        XCTAssertEqual(V2AyahNotesStore(defaults: targetDefaults).allNotes.count, 2)
+    }
 }

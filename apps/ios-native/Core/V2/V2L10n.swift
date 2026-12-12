@@ -63,6 +63,8 @@ public enum V2StringKey: String, CaseIterable, Sendable {
     case favoritesAyahs, favoritesAthkar
     case emptyAyahsTitle, emptyAyahsSubtitle
     case emptyAthkarTitle, emptyAthkarSubtitle
+    case tadabburNote, myNotes, addNote, editNote, saveNote, deleteNote
+    case notePlaceholder, emptyNotesTitle, emptyNotesSubtitle, notesOnPageBadge
 
     // Tools Hub & Qibla
     case toolQiblaTitle, toolQiblaSubtitle
@@ -379,6 +381,16 @@ public final class V2L10n: ObservableObject {
         case .emptyAyahsSubtitle: return ar ? "احفظ أي صفحة أو آية من المصحف لتصل إليها بسرعة من هنا." : "Bookmark any page or ayah in the Mushaf to revisit it quickly here."
         case .emptyAthkarTitle: return ar ? "لا توجد أذكار مفضلة بعد" : "No Favorite Athkar Yet"
         case .emptyAthkarSubtitle: return ar ? "اضغط على أيقونة القلب بجانب أي ذكر لحفظه في مفضلتك." : "Tap the heart icon on any dhikr to keep it in your favorites."
+        case .tadabburNote: return ar ? "ملاحظة تدبّر" : "Tadabbur Note"
+        case .myNotes: return ar ? "ملاحظاتي" : "My Notes"
+        case .addNote: return ar ? "إضافة ملاحظة" : "Add Note"
+        case .editNote: return ar ? "تعديل" : "Edit"
+        case .saveNote: return ar ? "حفظ" : "Save"
+        case .deleteNote: return ar ? "حذف" : "Delete"
+        case .notePlaceholder: return ar ? "اكتب تدبّرك أو خاطرتك حول هذه الآية..." : "Write your reflection or tadabbur on this ayah..."
+        case .emptyNotesTitle: return ar ? "لا توجد ملاحظات تدبّر بعد" : "No Tadabbur Notes Yet"
+        case .emptyNotesSubtitle: return ar ? "اضغط مطوّلاً على أي آية في المصحف لإضافة ملاحظة شخصية محفوظة دون إنترنت." : "Long-press any ayah in the Mushaf to save a private offline reflection."
+        case .notesOnPageBadge: return ar ? "ملاحظات على هذه الصفحة" : "Notes on this page"
 
         case .toolQiblaTitle: return ar ? "بوصلة القبلة" : "Offline Qibla Compass"
         case .toolQiblaSubtitle: return ar ? "اتجاه الكعبة والمسافة" : "Kaaba bearing & distance"

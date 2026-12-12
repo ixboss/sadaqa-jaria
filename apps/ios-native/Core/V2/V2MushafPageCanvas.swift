@@ -229,12 +229,28 @@ public struct V2MushafPageCanvas: View {
     private func cleanTopHeaderChrome(horizontalMargin: CGFloat = 12) -> some View {
         let surahTitle = pageData.surahNameAr.isEmpty ? V2MushafCatalog.surah(forPage: pageData.pageNumber).nameAr : pageData.surahNameAr
         let hasSajdah = V2MushafCatalog.pageContainsSajdah(pageData)
+        let pageNotesCount = viewModel.ayahNotes(onPage: pageData.pageNumber).count
         return HStack(spacing: 6) {
             Text(surahTitle)
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(palette.goldAccent)
                 .lineLimit(1)
             Spacer(minLength: 8)
+            if pageNotesCount > 0 {
+                HStack(spacing: 3) {
+                    Image(systemName: "note.text")
+                        .font(.system(size: 9, weight: .bold))
+                    Text(DigitFormatter.format("\(pageNotesCount)", useArabicIndic: useArabicIndicDigits))
+                        .font(.system(size: 10, weight: .bold))
+                        .atharMonospacedDigits()
+                }
+                .foregroundStyle(palette.goldAccent)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 1.5)
+                .background(palette.surface, in: Capsule())
+                .overlay(Capsule().strokeBorder(palette.goldAccent.opacity(0.45), lineWidth: 0.8))
+                .accessibilityLabel("ملاحظات تدبّر: \(pageNotesCount)")
+            }
             if hasSajdah {
                 HStack(spacing: 3) {
                     Text("۩")

@@ -458,4 +458,64 @@ final class V2Slice17MushafTests: XCTestCase {
         XCTAssertEqual(V2MushafCatalog.formattedHizbQuarterLabel(forPage: 27, isArabic: false, useArabicIndicDigits: false), "Hizb 3 · Nisf")
         XCTAssertEqual(V2MushafCatalog.formattedHizbQuarterLabel(forPage: 30, isArabic: false, useArabicIndicDigits: false), "Hizb 3 · Thalathat Arba'")
     }
+
+    // MARK: - 10. Offline Personal Ayah Tadabbur Notes Store (CRUD, Page Lookup, Sort & Reload)
+
+    @MainActor
+    func testAyahNotesStoreCRUDPageLookupSortOrderAndPersistenceReload() throws {
+        let suiteName = "sadaqa.test.ayahNotes.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = V2AyahNotesStore(defaults: defaults)
+        XCTAssertTrue(store.allNotes.isEmpty)
+
+        // Whitespace-only upsert skips creating an empty note
+        XCTAssertNil(store.upsert(surah: 1, ayah: 1, page: 1, text: "   \n\t  "))
+        XCTAssertTrue(store.allNotes.isEmpty)
+
+        let t1 = Date(timeIntervalSince1970: 1_700_000_100)
+        let t2 = Date(timeIntervalSince1970: 1_700_000_200)
+        let t3 = Date(timeIntervalSince1970: 1_700_000_300)
+
+        let note1 = try XCTUnwrap(store.upsert(surah: 1, ayah: 1, page: 1, text: "  الحمد مفتاح السورة  ", now: t1))
+        XCTAssertEqual(note1.id, "1:1")
+        XCTAssertEqual(note1.text, "الحمد مفتاح السورة")
+        XCTAssertEqual(note1.createdAt, Int64(t1.timeIntervalSince1970 * 1000))
+        XCTAssertEqual(note1.updatedAt, note1.createdAt)
+
+        let note2 = try XCTUnwrap(store.upsert(surah: 2, ayah: 255, page: 42, text: "آية الكرسي أعظم آية", now: t2))
+        XCTAssertEqual(note2.id, "2:255")
+
+        // Sorted by updatedAt descending
+        XCTAssertEqual(store.allNotes.map(\.id), ["2:255", "1:1"])
+
+        // Update existing note preserves createdAt, updates updatedAt, and promotes to top
+        let updated1 = try XCTUnwrap(store.upsert(surah: 1, ayah: 1, page: 1, text: "فاتحة الكتاب وأم القرآن", now: t3))
+        XCTAssertEqual(updated1.createdAt, note1.createdAt)
+        XCTAssertEqual(updated1.updatedAt, Int64(t3.timeIntervalSince1970 * 1000))
+        XCTAssertEqual(store.allNotes.map(\.id), ["1:1", "2:255"])
+
+        // Lookup by surah/ayah & page
+        XCTAssertEqual(store.note(for: 2, ayah: 255)?.text, "آية الكرسي أعظم آية")
+        XCTAssertNil(store.note(for: 18, ayah: 10))
+        XCTAssertEqual(store.notes(onPage: 42).map(\.id), ["2:255"])
+        XCTAssertEqual(store.notes(onPage: 1).map(\.id), ["1:1"])
+        XCTAssertTrue(store.notes(onPage: 293).isEmpty)
+
+        // Persistence reload across fresh store instance
+        let reloaded = V2AyahNotesStore(defaults: defaults)
+        XCTAssertEqual(reloaded.allNotes.map(\.id), ["1:1", "2:255"])
+        XCTAssertEqual(reloaded.note(for: 1, ayah: 1)?.text, "فاتحة الكتاب وأم القرآن")
+
+        // Whitespace-only upsert on existing note deletes it cleanly
+        XCTAssertNil(reloaded.upsert(surah: 1, ayah: 1, page: 1, text: "   \n  "))
+        XCTAssertNil(reloaded.note(for: 1, ayah: 1))
+        XCTAssertEqual(reloaded.allNotes.map(\.id), ["2:255"])
+
+        // Explicit delete removes remaining note and persists empty state
+        reloaded.delete(surah: 2, ayah: 255)
+        XCTAssertTrue(reloaded.allNotes.isEmpty)
+        XCTAssertTrue(V2AyahNotesStore(defaults: defaults).allNotes.isEmpty)
+    }
 }

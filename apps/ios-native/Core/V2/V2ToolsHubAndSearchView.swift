@@ -219,10 +219,10 @@ public struct V2GlobalSearchView: View {
     }
 }
 
-// MARK: - 2. Segmented Favorites Sheet (الآيات | الأذكار)
+// MARK: - 2. Segmented Favorites Sheet (الآيات | الأذكار | ملاحظاتي)
 
 public enum V2FavoritesSegment: String, CaseIterable, Identifiable, Sendable {
-    case ayahs, athkar
+    case ayahs, athkar, notes
     public var id: String { rawValue }
 }
 
@@ -231,6 +231,7 @@ public struct V2FavoritesSheetView: View {
 
     private let core: any CoreAPI
     @ObservedObject private var athkarViewModel: V2AthkarViewModel
+    @ObservedObject private var ayahNotesStore: V2AyahNotesStore
     @ObservedObject private var l10n: V2L10n
     private let palette: AtharTheme.Palette
     private let useArabicIndicDigits: Bool
@@ -238,11 +239,13 @@ public struct V2FavoritesSheetView: View {
     private let onSelectAthkarCollection: (V2AthkarCollectionKind) -> Void
     @State private var segment: V2FavoritesSegment = .ayahs
 
+    @MainActor
     public init(
-        core: any CoreAPI, athkarViewModel: V2AthkarViewModel, l10n: V2L10n, palette: AtharTheme.Palette,
+        core: any CoreAPI, athkarViewModel: V2AthkarViewModel, ayahNotesStore: V2AyahNotesStore? = nil, l10n: V2L10n, palette: AtharTheme.Palette,
         useArabicIndicDigits: Bool, onSelectAyahPage: @escaping (Int) -> Void, onSelectAthkarCollection: @escaping (V2AthkarCollectionKind) -> Void
     ) {
-        self.core = core; self.athkarViewModel = athkarViewModel; self.l10n = l10n; self.palette = palette
+        self.core = core; self.athkarViewModel = athkarViewModel; self.ayahNotesStore = ayahNotesStore ?? V2AyahNotesStore()
+        self.l10n = l10n; self.palette = palette
         self.useArabicIndicDigits = useArabicIndicDigits; self.onSelectAyahPage = onSelectAyahPage; self.onSelectAthkarCollection = onSelectAthkarCollection
     }
 
@@ -267,9 +270,24 @@ public struct V2FavoritesSheetView: View {
                 Picker("", selection: $segment) {
                     Text(l10n.t(.favoritesAyahs)).tag(V2FavoritesSegment.ayahs)
                     Text(l10n.t(.favoritesAthkar)).tag(V2FavoritesSegment.athkar)
+                    Text(l10n.t(.myNotes)).tag(V2FavoritesSegment.notes)
                 }
                 .pickerStyle(.segmented).padding(.horizontal, 16).padding(.top, 8)
-                if segment == .ayahs { ayahsContent } else { athkarContent }
+                switch segment {
+                case .ayahs: ayahsContent
+                case .athkar: athkarContent
+                case .notes:
+                    V2AyahNotesBrowserView(
+                        notesStore: ayahNotesStore,
+                        l10n: l10n,
+                        palette: palette,
+                        useArabicIndicDigits: useArabicIndicDigits,
+                        onJumpToPage: { page in
+                            dismiss()
+                            onSelectAyahPage(page)
+                        }
+                    )
+                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(palette.canvas.ignoresSafeArea())
